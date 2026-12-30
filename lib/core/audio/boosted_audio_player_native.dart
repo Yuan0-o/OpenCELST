@@ -44,6 +44,9 @@ Future<void> configureGlobalAudioContext() async {
 /// Native audio player wrapper with global speakerphone routing, 2.0x WAV boost,
 /// and cached remote URL segment playback (for real exam Part B / Part C M4A files).
 class BoostedAudioPlayer {
+  static File? _cachedBeepFile;
+  static String? _cachedBeepDigest;
+
   AudioPlayer? _player;
   final StreamController<void> _completeCtrl = StreamController<void>.broadcast();
   StreamSubscription<void>? _nativeCompleteSub;
@@ -489,6 +492,136 @@ class BoostedAudioPlayer {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<File?> _ensureCachedBeepFile(Uint8List playData) async {
+    try {
+      final digest = sha256.convert(playData).toString().substring(0, 16);
+      final cached = _cachedBeepFile;
+      if (cached != null && _cachedBeepDigest == digest && await cached.exists()) {
+        return cached;
+      }
+      final target = File('${Directory.systemTemp.path}${Platform.pathSeparator}opencelst_beep_$digest.wav');
+      if (await target.exists() && await target.length() == playData.length) {
+        _cachedBeepFile = target;
+        _cachedBeepDigest = digest;
+        return target;
+      }
+      final part = File('${target.path}.part');
+      await part.writeAsBytes(playData, flush: true);
+      await part.rename(target.path);
+      _cachedBeepFile = target;
+      _cachedBeepDigest = digest;
+      return target;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Duration?> _startNativeBeep(
+    Uint8List playData, {
+    required File? cachedFile,
+    required double volume,
+    required Duration expectedDur,
+    required int gen,
+  }) async {
+    if (_disposed || gen != _playGen) return null;
+    if (_isPaused) {
+      _deferredStart = () => _startNativeBeep(
+            playData,
+            cachedFile: cachedFile,
+            volume: volume,
+            expectedDur: expectedDur,
+            gen: gen,
+          );
+      return expectedDur;
+    }
+    final player = _ensurePlayer();
+    try {
+      await player
+          .setVolume(perceptualPlaybackGain(volume))
+          .timeout(const Duration(milliseconds: 200));
+    } catch (_) {}
+    if (_disposed || gen != _playGen) return null;
+    try {
+      await player
+          .setPlaybackRate(1.0)
+          .timeout(const Duration(milliseconds: 200));
+    } catch (_) {}
+    if (_disposed || gen != _playGen) return null;
+    if (_isPaused) {
+      _deferredStart = () => _startNativeBeep(
+            playData,
+            cachedFile: cachedFile,
+            volume: volume,
+            expectedDur: expectedDur,
+            gen: gen,
+          );
+      return expectedDur;
+    }
+    var started = false;
+    if (cachedFile != null) {
+      try {
+        await player.play(DeviceFileSource(cachedFile.path));
+        started = true;
+      } catch (_) {}
+    }
+    if (!started) {
+      try {
+        await player.play(BytesSource(playData, mimeType: 'audio/wav'));
+        started = true;
+      } catch (_) {
+        return null;
+      }
+    }
+    if (_disposed || gen != _playGen) {
+      try {
+        await player.stop().timeout(const Duration(milliseconds: 200));
+      } catch (_) {}
+      return null;
+    }
+    if (_isPaused) {
+      try {
+        await player.pause().timeout(const Duration(milliseconds: 800));
+      } catch (_) {}
+      return expectedDur;
+    }
+    return expectedDur;
+  }
+
+  /// Plays a crisp exam "beep" WAV immediately with speakerphone context re-asserted
+  /// and cached temp file fallback, without overwriting the player's normal volume.
+  Future<Duration?> playBeep(Uint8List wavBytes, {double? volume}) async {
+    if (_disposed || wavBytes.isEmpty) return null;
+    final gen = ++_playGen;
+    try {
+      await configureGlobalAudioContext()
+          .timeout(const Duration(milliseconds: 250));
+    } catch (_) {}
+    if (_disposed || gen != _playGen) return null;
+    await _stopUnderlyingPlayer(keepPaused: true);
+    if (_disposed || gen != _playGen) return null;
+    _playbackRate = 1.0;
+    final effectiveVol = (volume ?? _volume).clamp(0.0, 1.0);
+    Uint8List playData = wavBytes;
+    var estimatedMs = 460;
+    if (wavBytes.length > 44) {
+      final pcm = stripWavHeader(wavBytes);
+      if (pcm.isNotEmpty) {
+        estimatedMs = (pcm.length * 1000) ~/ 32000;
+        playData = wrapPcm16kMonoAsWav(applyPcmGain(pcm, 2.0));
+      }
+    }
+    final expectedDur = Duration(milliseconds: estimatedMs.clamp(100, 3000));
+    final cachedFile = await _ensureCachedBeepFile(playData);
+    if (_disposed || gen != _playGen) return null;
+    return _startNativeBeep(
+      playData,
+      cachedFile: cachedFile,
+      volume: effectiveVol,
+      expectedDur: expectedDur,
+      gen: gen,
+    );
   }
 
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {

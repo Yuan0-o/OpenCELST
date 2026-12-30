@@ -426,8 +426,11 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   CfIpAccelerator get _cfAccel =>
       widget.cfAccelerator ?? CfIpAccelerator.shared;
 
-  bool get _showAndroidShizuku =>
+  bool get _isAndroidPlatform =>
       !widget.isWeb && (widget.isAndroidOverride ?? _updateManager.isAndroid);
+
+  bool get _showAndroidShizuku =>
+      _isAndroidPlatform && _updateManager.shizukuStatus.isInstalled;
 
   bool get _showCfAccel => !widget.isWeb;
 
@@ -516,7 +519,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   void initState() {
     super.initState();
     _load();
-    if (_showAndroidShizuku) {
+    if (_isAndroidPlatform) {
       if (!_updateManager.initialized) {
         unawaited(_updateManager.initialize());
       } else {
@@ -529,7 +532,14 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     final status = await _updateManager.setShizukuEnabled(enabled);
     if (!mounted) return;
     if (!enabled) {
-      CelstToast.show(context, '已关闭 Shizuku 自动更新，将使用系统安装器');
+      if (status == ShizukuStatus.ready) {
+        CelstToast.show(
+          context,
+          'Shizuku 已授权，更新将自动通过 Shizuku 安装（如需停用请在 Shizuku 中取消授权）',
+        );
+      } else {
+        CelstToast.show(context, '已关闭 Shizuku 自动更新，将使用系统安装器');
+      }
       return;
     }
     switch (status) {
@@ -544,7 +554,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
         break;
       case ShizukuStatus.notInstalled:
       case ShizukuStatus.unsupported:
-        CelstToast.show(context, '已开启开关；未检测到 Shizuku，更新时将自动回退系统安装器');
+        CelstToast.show(context, '未检测到可用环境，将使用系统安装器');
         break;
     }
   }
@@ -1104,34 +1114,45 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (_showAndroidShizuku) ...[
+                            if (_isAndroidPlatform)
                               AnimatedBuilder(
                                 animation: _updateManager,
-                                builder: (context, _) => CelstGroupedList(
-                                  header: '软件更新',
-                                  children: [
-                                    CelstGroupedRow(
-                                      icon: Icons.security_rounded,
-                                      iconBg: p.indigo,
-                                      title: 'Shizuku 自动更新',
-                                      subtitle: _updateManager
-                                          .shizukuStatusSubtitle(),
-                                      showChevron: false,
-                                      trailing: Switch.adaptive(
-                                        key: AdvancedSettingsPage
-                                            .shizukuSwitchKey,
-                                        value: _updateManager.shizukuEnabled,
-                                        onChanged: _toggleShizuku,
+                                builder: (context, _) {
+                                  if (!_showAndroidShizuku) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      CelstGroupedList(
+                                        header: '软件更新',
+                                        children: [
+                                          CelstGroupedRow(
+                                            icon: Icons.security_rounded,
+                                            iconBg: p.indigo,
+                                            title: 'Shizuku 自动更新',
+                                            subtitle: _updateManager
+                                                .shizukuStatusSubtitle(),
+                                            showChevron: false,
+                                            trailing: Switch.adaptive(
+                                              key: AdvancedSettingsPage
+                                                  .shizukuSwitchKey,
+                                              value:
+                                                  _updateManager.shizukuEnabled,
+                                              onChanged: _toggleShizuku,
+                                            ),
+                                            onTap: () => _toggleShizuku(
+                                              !_updateManager.shizukuEnabled,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      onTap: () => _toggleShizuku(
-                                        !_updateManager.shizukuEnabled,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                      const SizedBox(height: IosSpacing.s24),
+                                    ],
+                                  );
+                                },
                               ),
-                              const SizedBox(height: IosSpacing.s24),
-                            ],
                             if (_showCfAccel) ...[
                               AnimatedBuilder(
                                 animation: _cfAccel,

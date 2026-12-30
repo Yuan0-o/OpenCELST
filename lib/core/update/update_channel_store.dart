@@ -110,7 +110,7 @@ class AppUpdateSettingsStore {
   const AppUpdateSettingsStore._();
 
   static Future<bool> loadAutoUpdateEnabled({
-    bool defaultValue = true,
+    bool defaultValue = false,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();

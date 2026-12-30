@@ -428,6 +428,31 @@ class AppReleaseInfo {
           }
         }
       }
+      if (chosenUrl == null && androidAbis.isNotEmpty) {
+        final preferredArm64 = androidAbis['arm64-v8a'];
+        if (preferredArm64 != null && _isHttpsUrl(preferredArm64)) {
+          chosenKey = 'android_arm64-v8a';
+          chosenUrl = preferredArm64;
+          final fb =
+              fallbackAndroidAbis['arm64-v8a'] ?? fallbackAssets['android'];
+          if (fb != null && _isHttpsUrl(fb) && fb != preferredArm64) {
+            chosenFallback = fb;
+          }
+        } else {
+          for (final entry in androidAbis.entries) {
+            if (_isHttpsUrl(entry.value)) {
+              chosenKey = 'android_${entry.key}';
+              chosenUrl = entry.value;
+              final fb =
+                  fallbackAndroidAbis[entry.key] ?? fallbackAssets['android'];
+              if (fb != null && _isHttpsUrl(fb) && fb != entry.value) {
+                chosenFallback = fb;
+              }
+              break;
+            }
+          }
+        }
+      }
       if (chosenUrl == null || chosenKey == null) return null;
       final size = assetSizes[chosenKey] ?? assetSizes['android'];
       final sha = assetSha256[chosenKey] ?? assetSha256['android'];

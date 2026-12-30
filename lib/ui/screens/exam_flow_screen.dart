@@ -116,7 +116,7 @@ const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
 /// - Opening Welcome -> Part A Intro -> Watch Video -> Prep Prompt -> Prep (60s)
 ///   -> Listen Again Prompt -> 5s -> Listen Again -> Record Prompt -> 5s -> Beep & Record
 /// - Part B Intro -> Scenario Read (30s) -> Red 3-2-1 Overlay -> Dialogue (1x)
-///   -> Ask Prompt -> 3x [20s prep -> 10s beep & record -> Reply (2x with 2.7s gap)]
+///   -> Ask Prompt -> 3x [20s prep -> 10s beep & record -> Reply (2x with 5s gap)]
 ///   -> Ans Prompt -> 5x [Lead-in -> 2.7s -> Question (1x) -> 10s prep -> 10s beep & record]
 /// - Part C Intro -> Synopsis Read (15s) -> Story 1 -> 5s -> Story 2 -> Prep (60s)
 ///   -> Retell Prompt -> 5s -> Beep & Record (120s, synopsis + keywords visible)
@@ -143,6 +143,8 @@ class ExamFlowScreen extends StatefulWidget {
   final VoidCallback onExit;
   final bool startAtPartC;
   final ExamInitialStage initialStage;
+  final BoostedAudioPlayer? audioPlayer;
+  final DualTrackRecorder? recorder;
 
   const ExamFlowScreen({
     super.key,
@@ -152,6 +154,8 @@ class ExamFlowScreen extends StatefulWidget {
     required this.onExit,
     this.startAtPartC = false,
     this.initialStage = ExamInitialStage.intro,
+    this.audioPlayer,
+    this.recorder,
   });
 
   @override
@@ -159,8 +163,10 @@ class ExamFlowScreen extends StatefulWidget {
 }
 
 class _ExamFlowScreenState extends State<ExamFlowScreen> {
-  final BoostedAudioPlayer _player = BoostedAudioPlayer();
-  final DualTrackRecorder _recorder = DualTrackRecorder();
+  late final BoostedAudioPlayer _player;
+  late final DualTrackRecorder _recorder;
+  late final bool _ownsPlayer;
+  late final bool _ownsRecorder;
   StreamSubscription<double>? _levelSub;
   StreamSubscription<void>? _completeSub;
   Timer? _clockTimer;
@@ -208,6 +214,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int _remainMs = 10000;
   bool _waitingBeep = false;
   Timer? _beepWaitTimer;
+  Completer<bool>? _beepWaitCompleter;
 
   _Stage _stage = _Stage.examIntro;
   int _bIndex = 0;
@@ -301,6 +308,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   @override
   void initState() {
     super.initState();
+    _ownsPlayer = widget.audioPlayer == null;
+    _ownsRecorder = widget.recorder == null;
+    _player = widget.audioPlayer ?? BoostedAudioPlayer();
+    _recorder = widget.recorder ?? DualTrackRecorder();
     _volume = widget.config.volume;
     _recorder.recordVolume = widget.config.recordVolume;
     _startedAt = DateTime.now();
@@ -411,12 +422,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _webFocusGuard?.dispose();
     _webFocusGuard = null;
     _clockTimer?.cancel();
-    _beepWaitTimer?.cancel();
+    _cancelBeepWait();
     _subtitleTicker?.cancel();
     _completeSub?.cancel();
     _levelSub?.cancel();
-    _recorder.dispose();
-    _player.dispose();
+    if (_ownsRecorder) {
+      _recorder.dispose();
+    } else {
+      unawaited(_recorder.stop());
+    }
+    if (_ownsPlayer) {
+      _player.dispose();
+    } else {
+      unawaited(_player.stop());
+    }
     super.dispose();
   }
 
@@ -561,11 +580,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     unawaited(_player.setPlaybackRate(_effectivePlayerRate));
   }
 
+  void _cancelBeepWait() {
+    _beepWaitTimer?.cancel();
+    _beepWaitTimer = null;
+    final completer = _beepWaitCompleter;
+    _beepWaitCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(false);
+    }
+  }
+
   void _stopClock() {
     _clockTimer?.cancel();
     _clockTimer = null;
-    _beepWaitTimer?.cancel();
-    _beepWaitTimer = null;
+    _cancelBeepWait();
     _lastClockTick = null;
   }
 
@@ -680,24 +708,41 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
   }
 
-  /// Waits [ms] in virtual exam time (respects pause & speed) with a cancellable timer.
-  Future<bool> _waitVirtualMs(int ms, int epoch) {
-    _beepWaitTimer?.cancel();
-    _beepWaitTimer = null;
+  /// Waits for beep audio playback in real pause-aware time (never scaled by playbackSpeed)
+  /// so high practice speeds never truncate the cue and frame stalls cannot skip past it.
+  Future<bool> _waitBeepPlayback(
+    int epoch, {
+    required Future<void> beepCompleted,
+    required int minMs,
+    required int maxMs,
+  }) {
+    _cancelBeepWait();
     if (!mounted || epoch != _stageEpoch) {
       return Future.value(false);
     }
-    var left = ms.toDouble();
-    if (left <= 0) {
+    final safeMin = math.max(0, minMs);
+    final safeMax = math.max(safeMin, maxMs);
+    if (safeMax <= 0) {
       return Future.value(true);
     }
     final completer = Completer<bool>();
+    _beepWaitCompleter = completer;
+    var elapsedMs = 0;
+    var completedAtMs = -1;
+    unawaited(
+      beepCompleted.then((_) {
+        if (completedAtMs < 0) {
+          completedAtMs = elapsedMs;
+        }
+      }),
+    );
     var last = DateTime.now();
     var wasPaused = _isPaused;
     _beepWaitTimer = Timer.periodic(const Duration(milliseconds: 40), (t) {
       if (!mounted || epoch != _stageEpoch) {
         t.cancel();
         if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
+        if (identical(_beepWaitCompleter, completer)) _beepWaitCompleter = null;
         if (!completer.isCompleted) completer.complete(false);
         return;
       }
@@ -717,12 +762,16 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         last = now;
         return;
       }
-      final dt = now.difference(last).inMilliseconds;
+      final rawDt = now.difference(last).inMilliseconds;
       last = now;
-      left -= dt * _playbackSpeed;
-      if (left <= 0) {
+      final dt = rawDt <= 0 ? 40 : rawDt.clamp(1, 100);
+      elapsedMs += dt;
+      final doneByEvent =
+          completedAtMs >= 0 && elapsedMs >= safeMin && elapsedMs >= completedAtMs + 60;
+      if (doneByEvent || elapsedMs >= safeMax) {
         t.cancel();
         if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
+        if (identical(_beepWaitCompleter, completer)) _beepWaitCompleter = null;
         if (!completer.isCompleted) completer.complete(true);
       }
     });
@@ -823,6 +872,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         fallbackMs: _measuredPartAVideoMs ?? (paper.resolvedPartAListenSec * 1000),
       );
     } else if (_stage == _Stage.aRecord) {
+      if (!_partARecordingStarted) return;
       if (paper.hasPartASubtitleTimeline) {
         _startSubtitleTicker();
       }
@@ -1035,20 +1085,44 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     bool useVideoClock = false,
   }) async {
     _waitingBeep = true;
+    final beepDone = Completer<void>();
+    StreamSubscription<void>? beepSub;
     try {
       if (_isPaused && !(await _waitUntilResumed(epoch))) return;
-      await _player.setPlaybackRate(_playbackSpeed);
-      await _player.setVolume(_volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0));
+      final beepVol = _volume == 0 ? 0.0 : _volume.clamp(0.7, 1.0);
+      beepSub = _player.onPlayerComplete.listen((_) {
+        if (!beepDone.isCompleted) {
+          beepDone.complete();
+        }
+      });
+      final dur = await _player.playBeep(_beepWav, volume: beepVol);
       if (!mounted || epoch != _stageEpoch) return;
-      if (_isPaused && !(await _waitUntilResumed(epoch))) return;
-      await _player.playBytes(_beepWav, mimeType: 'audio/wav');
       if (_isPaused) {
         await _player.pause();
       }
-      final okWait = await _waitVirtualMs(480, epoch);
+      final beepDurMs =
+          (dur != null && dur.inMilliseconds >= 100) ? dur.inMilliseconds : 460;
+      final maxMs = dur != null ? math.max(beepDurMs + 540, 1000) : 480;
+      final okWait = await _waitBeepPlayback(
+        epoch,
+        beepCompleted: beepDone.future,
+        minMs: beepDurMs,
+        maxMs: maxMs,
+      );
       if (!okWait) return;
+    } catch (_) {
+      // Ignore beep failure so recording can still proceed.
+    } finally {
+      await beepSub?.cancel();
+      if (epoch == _stageEpoch) {
+        _waitingBeep = false;
+      }
+    }
+    if (!mounted || epoch != _stageEpoch) return;
+    if (_isPaused && !(await _waitUntilResumed(epoch))) return;
+    try {
+      await _player.stop();
     } catch (_) {}
-    _waitingBeep = false;
     if (!mounted || epoch != _stageEpoch) return;
     if (_isPaused && !(await _waitUntilResumed(epoch))) return;
     _requestingMicPermission = true;
@@ -1071,11 +1145,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     if (_isPaused && started) {
       await _recorder.pause();
     }
-    setState(() => _micReady = started);
-    onRecordingStarted?.call();
     if (useVideoClock) {
       _prepareVideoDrivenCountdown(fallbackMs: recordMs);
+      setState(() => _micReady = started);
+      onRecordingStarted?.call();
     } else {
+      setState(() => _micReady = started);
+      onRecordingStarted?.call();
       _startVirtualCountdown(recordMs);
     }
   }
@@ -1802,6 +1878,16 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           zhText: _kPartARecordZh,
           countdownSec: _stage == _Stage.aRecordCountdown ? _remainSec : null,
         );
+      case _Stage.aRecord:
+        if (!_partARecordingStarted) {
+          return _buildBilingualInstructionView(
+            desktop,
+            heading: 'Part A · 开始录音',
+            enText: _kPartARecordEn,
+            zhText: _kPartARecordZh,
+          );
+        }
+        return _buildPartAView(desktop);
       case _Stage.bIntro:
         return _buildPartIntroView(
           desktop,
@@ -1964,8 +2050,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           '三问 ${_bIndex + 1}/$askTotal · 计算机回答',
         ),
       _Stage.bAskReplyGap => (
-          ExamFooterState.listen,
-          '听语音',
+          ExamFooterState.prep,
+          '准备时间',
           '三问 ${_bIndex + 1}/$askTotal · 即将再听一遍回答',
         ),
       _Stage.bAskReply2 => (
@@ -2922,7 +3008,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           _micReady ? p.redBg : p.orangeBg,
         ),
       _Stage.bAskReply2 => ('计算机回答（第 2 遍）', p.accentDark, p.infoBg),
-      _Stage.bAskReplyGap => ('请准备再听一遍', p.accentDark, p.infoBg),
+      _Stage.bAskReplyGap => ('请准备再听一遍', p.orangeText, p.orangeBg),
       _ => ('计算机回答', p.accentDark, p.infoBg),
     };
 

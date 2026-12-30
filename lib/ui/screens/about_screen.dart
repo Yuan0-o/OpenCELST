@@ -6,6 +6,7 @@ import '../../core/app_version.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/update/app_update_manager.dart';
+import '../../core/update/app_update_types.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -60,6 +61,7 @@ class _AboutScreenState extends State<AboutScreen> {
   bool _checking = false;
   bool _checkedOnce = false;
   bool _updateAvailable = false;
+  bool _togglingAutoUpdate = false;
   AppReleaseInfo? _latest;
   String? _errorMessage;
 
@@ -77,6 +79,22 @@ class _AboutScreenState extends State<AboutScreen> {
     super.initState();
     if (!_isWeb && !_manager.initialized) {
       _manager.initialize();
+    }
+  }
+
+  Future<void> _toggleAutoUpdate(bool enabled) async {
+    if (_togglingAutoUpdate) return;
+    _togglingAutoUpdate = true;
+    try {
+      final permStatus = await _manager.setAutoUpdateEnabled(enabled);
+      if (!mounted || !enabled) return;
+      if (permStatus == AppInstallPermissionStatus.requested) {
+        CelstToast.show(context, '请在系统设置中允许安装应用权限');
+      } else if (permStatus == AppInstallPermissionStatus.unavailable) {
+        CelstToast.show(context, '无法打开安装应用权限设置，请在系统设置中手动开启');
+      }
+    } finally {
+      _togglingAutoUpdate = false;
     }
   }
 
@@ -368,10 +386,9 @@ class _AboutScreenState extends State<AboutScreen> {
                               trailing: Switch.adaptive(
                                 key: AboutScreen.autoUpdateSwitchKey,
                                 value: _manager.autoUpdateEnabled,
-                                onChanged: (val) =>
-                                    _manager.setAutoUpdateEnabled(val),
+                                onChanged: _toggleAutoUpdate,
                               ),
-                              onTap: () => _manager.setAutoUpdateEnabled(
+                              onTap: () => _toggleAutoUpdate(
                                 !_manager.autoUpdateEnabled,
                               ),
                             ),

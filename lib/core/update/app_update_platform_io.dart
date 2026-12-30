@@ -64,6 +64,30 @@ Future<ShizukuStatus> requestShizukuPermission() async {
   }
 }
 
+Future<bool> canRequestInstallPackages() async {
+  if (!Platform.isAndroid) return true;
+  try {
+    final raw = await _updaterChannel.invokeMethod<bool>(
+      'canRequestPackageInstalls',
+    );
+    return raw == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<AppInstallPermissionStatus> requestInstallPackagesPermission() async {
+  if (!Platform.isAndroid) return AppInstallPermissionStatus.notRequired;
+  try {
+    final raw = await _updaterChannel.invokeMethod<String>(
+      'requestInstallPackagesPermission',
+    );
+    return parseAppInstallPermissionStatus(raw);
+  } catch (_) {
+    return AppInstallPermissionStatus.unavailable;
+  }
+}
+
 String _sanitizeFileName(String raw) {
   final cleaned = raw
       .trim()

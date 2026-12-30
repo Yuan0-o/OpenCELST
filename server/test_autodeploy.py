@@ -1344,7 +1344,7 @@ server {{
         self.assertIn("--also-purge-local-online-data", deploy_sh)
         self.assertIn("--allow-unconfigured", deploy_sh)
         self.assertIn("--sync-catalog", deploy_sh)
-        self.assertIn(".online_bank_reset_v2.json", deploy_sh)
+        self.assertIn(".online_bank_reset_v3.json", deploy_sh)
         self.assertIn('cid.startswith("ci-verify-")', deploy_sh)
         # Ensure chown happens before run_as_api_user purge inside [D0]
         d0_start = deploy_sh.index("=== [D0]")

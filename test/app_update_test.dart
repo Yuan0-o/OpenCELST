@@ -136,18 +136,115 @@ void main() {
 
   group('AppUpdateSettingsStore', () {
     test('persists auto-update and Shizuku preferences', () async {
-      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isTrue);
+      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isFalse);
       expect(await AppUpdateSettingsStore.loadShizukuEnabled(), isFalse);
 
-      await AppUpdateSettingsStore.saveAutoUpdateEnabled(false);
+      await AppUpdateSettingsStore.saveAutoUpdateEnabled(true);
       await AppUpdateSettingsStore.saveShizukuEnabled(true);
 
-      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isFalse);
+      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isTrue);
       expect(await AppUpdateSettingsStore.loadShizukuEnabled(), isTrue);
+
+      await AppUpdateSettingsStore.saveAutoUpdateEnabled(false);
+      expect(await AppUpdateSettingsStore.loadAutoUpdateEnabled(), isFalse);
     });
   });
 
   group('AppUpdateManager', () {
+    test('auto-update defaults off and requests install permission only when enabled on Android',
+        () async {
+      var requests = 0;
+      final auth = _makeAuthController(
+        releaseJson: _sampleRelease(),
+        onReleaseRequested: () => requests++,
+      );
+      addTearDown(auth.dispose);
+
+      var permCalls = 0;
+      var nextStatus = AppInstallPermissionStatus.requested;
+      final androidMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        platformKeyOverride: 'android',
+        isAndroidOverride: true,
+        installPermissionRequestOverride: () async {
+          permCalls++;
+          return nextStatus;
+        },
+      );
+      addTearDown(androidMgr.dispose);
+
+      expect(androidMgr.autoUpdateEnabled, isFalse);
+      await androidMgr.initialize();
+      expect(androidMgr.autoUpdateEnabled, isFalse);
+      expect(permCalls, 0);
+
+      final startupRes = await androidMgr.checkForUpdates(
+        authController: auth,
+        isStartupAutoCheck: true,
+      );
+      expect(startupRes, isNull);
+      expect(requests, 0);
+      expect(permCalls, 0);
+
+      final s1 = await androidMgr.setAutoUpdateEnabled(true);
+      expect(s1, AppInstallPermissionStatus.requested);
+      expect(permCalls, 1);
+      expect(androidMgr.autoUpdateEnabled, isTrue);
+
+      // Re-setting same value must not re-request permission.
+      final sDup = await androidMgr.setAutoUpdateEnabled(true);
+      expect(sDup, AppInstallPermissionStatus.notRequired);
+      expect(permCalls, 1);
+
+      // Disabling must not request permission.
+      final sOff = await androidMgr.setAutoUpdateEnabled(false);
+      expect(sOff, AppInstallPermissionStatus.notRequired);
+      expect(permCalls, 1);
+
+      // Subsequent enable returns updated permission statuses.
+      nextStatus = AppInstallPermissionStatus.granted;
+      expect(
+        await androidMgr.setAutoUpdateEnabled(true),
+        AppInstallPermissionStatus.granted,
+      );
+      expect(permCalls, 2);
+
+      await androidMgr.setAutoUpdateEnabled(false);
+      nextStatus = AppInstallPermissionStatus.unavailable;
+      expect(
+        await androidMgr.setAutoUpdateEnabled(true),
+        AppInstallPermissionStatus.unavailable,
+      );
+      expect(permCalls, 3);
+
+      // Non-Android platforms never request Android install permission.
+      var winPermCalls = 0;
+      final winMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        platformKeyOverride: 'windows',
+        isAndroidOverride: false,
+        installPermissionRequestOverride: () async {
+          winPermCalls++;
+          return AppInstallPermissionStatus.requested;
+        },
+      );
+      addTearDown(winMgr.dispose);
+      expect(
+        await winMgr.setAutoUpdateEnabled(true),
+        AppInstallPermissionStatus.notRequired,
+      );
+      expect(winPermCalls, 0);
+      expect(winMgr.autoUpdateEnabled, isTrue);
+    });
+
     test('startup auto-check respects autoUpdateEnabled toggle', () async {
       var requests = 0;
       final auth = _makeAuthController(
@@ -624,6 +721,133 @@ void main() {
       expect(installedWithShizuku, isTrue);
       expect(mgr.phase, AppUpdatePhase.installed);
     });
+
+    test(
+        'authorized Shizuku auto-enables, skips unknown-app permission, and always prefers Shizuku',
+        () async {
+      final auth = _makeAuthController(releaseJson: _sampleRelease());
+      addTearDown(auth.dispose);
+
+      var installPermCalls = 0;
+      bool? installedWithShizuku;
+      final mgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: true,
+        platformKeyOverride: 'android',
+        initialShizukuEnabled: false,
+        shizukuStatusOverride: () async => ShizukuStatus.ready,
+        installPermissionRequestOverride: () async {
+          installPermCalls++;
+          return AppInstallPermissionStatus.requested;
+        },
+        supportedAbisOverride: () async => const ['arm64-v8a'],
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          return '/tmp/auto-shizuku.apk';
+        },
+        deleteFileOverride: (_) async => true,
+        cleanupCacheOverride: ({
+          bool deleteCompletedPackages = false,
+          String? keepFilePath,
+        }) async =>
+            0,
+        installOverride: ({required filePath, required preferShizuku}) async {
+          installedWithShizuku = preferShizuku;
+          return const UpdateInstallResult(
+            ok: true,
+            usedShizuku: true,
+            message: '已通过 Shizuku 静默安装更新',
+          );
+        },
+      );
+      addTearDown(mgr.dispose);
+
+      await mgr.initialize();
+      expect(mgr.isShizukuAuthorized, isTrue);
+      expect(mgr.shizukuEnabled, isTrue);
+      expect(mgr.shouldUseShizukuForUpdate, isTrue);
+
+      final permStatus = await mgr.setAutoUpdateEnabled(true);
+      expect(permStatus, AppInstallPermissionStatus.notRequired);
+      expect(installPermCalls, 0);
+      expect(mgr.autoUpdateEnabled, isTrue);
+
+      final found = await mgr.checkForUpdates(authController: auth, force: true);
+      expect(found, isNotNull);
+      await mgr.startDownload(canAutoInstallNow: () => true);
+      expect(installedWithShizuku, isTrue);
+      expect(mgr.phase, AppUpdatePhase.installed);
+
+      expect(await mgr.setShizukuEnabled(false), ShizukuStatus.ready);
+      expect(mgr.shizukuEnabled, isTrue);
+    });
+
+    test('late Shizuku authorization is auto-detected on resume and install',
+        () async {
+      final auth = _makeAuthController(releaseJson: _sampleRelease());
+      addTearDown(auth.dispose);
+
+      var currentStatus = ShizukuStatus.permissionRequired;
+      bool? installedWithShizuku;
+      final mgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: true,
+        platformKeyOverride: 'android',
+        initialShizukuEnabled: false,
+        shizukuStatusOverride: () async => currentStatus,
+        supportedAbisOverride: () async => const ['arm64-v8a'],
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          return '/tmp/late-shizuku.apk';
+        },
+        deleteFileOverride: (_) async => true,
+        cleanupCacheOverride: ({
+          bool deleteCompletedPackages = false,
+          String? keepFilePath,
+        }) async =>
+            0,
+        installOverride: ({required filePath, required preferShizuku}) async {
+          installedWithShizuku = preferShizuku;
+          return const UpdateInstallResult(
+            ok: true,
+            usedShizuku: true,
+          );
+        },
+      );
+      addTearDown(mgr.dispose);
+
+      await mgr.initialize();
+      expect(mgr.isShizukuAuthorized, isFalse);
+      expect(mgr.shizukuEnabled, isFalse);
+
+      await mgr.checkForUpdates(authController: auth, force: true);
+      await mgr.startDownload(canAutoInstallNow: () => false);
+      expect(mgr.phase, AppUpdatePhase.readyToInstall);
+
+      // User grants Shizuku externally and returns to the app.
+      currentStatus = ShizukuStatus.ready;
+      mgr.setAppLifecycleState(AppLifecycleState.resumed);
+      final installRes = await mgr.installDownloadedPackage();
+      expect(installRes.ok, isTrue);
+      expect(mgr.isShizukuAuthorized, isTrue);
+      expect(mgr.shizukuEnabled, isTrue);
+      expect(installedWithShizuku, isTrue);
+      expect(mgr.phase, AppUpdatePhase.installed);
+    });
   });
 
   group('Update UI widgets', () {
@@ -737,11 +961,17 @@ void main() {
         final auth = _makeAuthController(releaseJson: _sampleRelease());
         addTearDown(auth.dispose);
 
+        var installPermCalls = 0;
+        var simulatedShizukuStatus = ShizukuStatus.notRunning;
         final androidMgr = AppUpdateManager(
           isWebOverride: false,
           isAndroidOverride: true,
           platformKeyOverride: 'android',
-          shizukuStatusOverride: () async => ShizukuStatus.notInstalled,
+          shizukuStatusOverride: () async => simulatedShizukuStatus,
+          installPermissionRequestOverride: () async {
+            installPermCalls++;
+            return AppInstallPermissionStatus.requested;
+          },
         );
         addTearDown(androidMgr.dispose);
         await androidMgr.initialize();
@@ -762,10 +992,25 @@ void main() {
         expect(find.text('自动检测更新'), findsOneWidget);
         expect(find.text('Shizuku 自动更新'), findsNothing);
         expect(find.text('Shizuku 静默安装'), findsNothing);
+        expect(androidMgr.autoUpdateEnabled, isFalse);
+        expect(
+          tester
+              .widget<Switch>(find.byKey(AboutScreen.autoUpdateSwitchKey))
+              .value,
+          isFalse,
+        );
+        expect(installPermCalls, 0);
+
+        await tester.tap(find.byKey(AboutScreen.autoUpdateSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.autoUpdateEnabled, isTrue);
+        expect(installPermCalls, 1);
+        expect(find.text('请在系统设置中允许安装应用权限'), findsOneWidget);
 
         await tester.tap(find.byKey(AboutScreen.autoUpdateSwitchKey));
         await tester.pumpAndSettle();
         expect(androidMgr.autoUpdateEnabled, isFalse);
+        expect(installPermCalls, 1);
 
         // Non-Android native SettingsPage has neither auto-update nor Shizuku toggles.
         await tester.pumpWidget(
@@ -803,7 +1048,7 @@ void main() {
         expect(find.text('Shizuku 自动更新'), findsNothing);
         expect(find.text('Shizuku 静默安装'), findsNothing);
 
-        // Navigate from SettingsPage into AdvancedSettingsPage and toggle Shizuku.
+        // Navigate from SettingsPage into AdvancedSettingsPage and toggle Shizuku when installed (notRunning).
         await tester.ensureVisible(find.text('高级设置'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('高级设置'));
@@ -824,7 +1069,113 @@ void main() {
         await tester.pumpAndSettle();
         expect(androidMgr.shizukuEnabled, isFalse);
 
-        // Direct AdvancedSettingsPage hides Shizuku on non-Android and Web.
+        // When Shizuku is already authorized (ready), switch stays ON and informs user.
+        simulatedShizukuStatus = ShizukuStatus.ready;
+        await androidMgr.refreshShizukuStatus();
+        await tester.pumpAndSettle();
+        expect(androidMgr.shizukuEnabled, isTrue);
+        expect(
+          tester
+              .widget<Switch>(find.byKey(AdvancedSettingsPage.shizukuSwitchKey))
+              .value,
+          isTrue,
+        );
+        await tester.tap(find.byKey(AdvancedSettingsPage.shizukuSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.shizukuEnabled, isTrue);
+        expect(
+          find.text('Shizuku 已授权，更新将自动通过 Shizuku 安装（如需停用请在 Shizuku 中取消授权）'),
+          findsOneWidget,
+        );
+
+        // Android with Shizuku installed (notRunning / permissionRequired) still shows the toggle.
+        for (final installedStatus in [
+          ShizukuStatus.notRunning,
+          ShizukuStatus.permissionRequired,
+        ]) {
+          simulatedShizukuStatus = installedStatus;
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey('adv-android-${installedStatus.name}'),
+              theme: CelstColors.theme(),
+              home: AdvancedSettingsPage(
+                authController: auth,
+                updateManager: androidMgr,
+                isWeb: false,
+                isAndroidOverride: true,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+            findsOneWidget,
+          );
+          expect(find.text('Shizuku 自动更新'), findsOneWidget);
+        }
+
+        // Dynamic hide: Android starts with notRunning (visible), then becomes notInstalled.
+        simulatedShizukuStatus = ShizukuStatus.notRunning;
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('adv-android-dynamic'),
+            theme: CelstColors.theme(),
+            home: AdvancedSettingsPage(
+              authController: auth,
+              updateManager: androidMgr,
+              isWeb: false,
+              isAndroidOverride: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+          findsOneWidget,
+        );
+        simulatedShizukuStatus = ShizukuStatus.notInstalled;
+        await androidMgr.refreshShizukuStatus();
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+          findsNothing,
+        );
+        expect(find.text('软件更新'), findsNothing);
+        expect(find.textContaining('Shizuku'), findsNothing);
+
+        // Android without Shizuku (notInstalled / unsupported) hides all Shizuku UI and rejects enabling.
+        for (final missingStatus in [
+          ShizukuStatus.notInstalled,
+          ShizukuStatus.unsupported,
+        ]) {
+          simulatedShizukuStatus = missingStatus;
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey('adv-android-${missingStatus.name}'),
+              theme: CelstColors.theme(),
+              home: AdvancedSettingsPage(
+                authController: auth,
+                updateManager: androidMgr,
+                isWeb: false,
+                isAndroidOverride: true,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
+            findsNothing,
+          );
+          expect(find.text('软件更新'), findsNothing);
+          expect(find.textContaining('Shizuku'), findsNothing);
+          expect(await androidMgr.setShizukuEnabled(true), missingStatus);
+          expect(androidMgr.shizukuEnabled, isFalse);
+        }
+
+        // Direct AdvancedSettingsPage hides Shizuku on non-Android and Web even if manager status is ready.
+        simulatedShizukuStatus = ShizukuStatus.ready;
+        await androidMgr.refreshShizukuStatus();
+
         await tester.pumpWidget(
           MaterialApp(
             key: const ValueKey('adv-non-android'),
@@ -842,6 +1193,8 @@ void main() {
           find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
           findsNothing,
         );
+        expect(find.text('软件更新'), findsNothing);
+        expect(find.textContaining('Shizuku'), findsNothing);
 
         await tester.pumpWidget(
           MaterialApp(
@@ -860,6 +1213,20 @@ void main() {
           find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
           findsNothing,
         );
+        expect(find.text('软件更新'), findsNothing);
+        expect(find.textContaining('Shizuku'), findsNothing);
+
+        final nonAndroidMgr = AppUpdateManager(
+          isWebOverride: false,
+          isAndroidOverride: false,
+          platformKeyOverride: 'windows',
+        );
+        addTearDown(nonAndroidMgr.dispose);
+        expect(
+          await nonAndroidMgr.setShizukuEnabled(true),
+          ShizukuStatus.unsupported,
+        );
+        expect(nonAndroidMgr.shizukuEnabled, isFalse);
 
         await tester.pumpWidget(
           MaterialApp(
@@ -878,6 +1245,47 @@ void main() {
           find.byKey(AdvancedSettingsPage.shizukuSwitchKey),
           findsOneWidget,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AppUpdateDialog shows Shizuku ready badge when authorized without manual toggle',
+      (tester) async {
+        final auth = _makeAuthController(releaseJson: _sampleRelease());
+        addTearDown(auth.dispose);
+
+        final mgr = AppUpdateManager(
+          currentVersion: '1.0.0-alpha',
+          currentBuildNumber: 200,
+          currentBuildId: 'P20261229080000',
+          releaseChannel: 'preview',
+          isWebOverride: false,
+          isAndroidOverride: true,
+          platformKeyOverride: 'android',
+          initialShizukuEnabled: false,
+          shizukuStatusOverride: () async => ShizukuStatus.ready,
+          supportedAbisOverride: () async => const ['arm64-v8a'],
+        );
+        addTearDown(mgr.dispose);
+
+        await mgr.initialize();
+        await mgr.checkForUpdates(authController: auth, force: true);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: AppUpdateDialog(
+                manager: mgr,
+                onOpenExternalUrl: (_) async {},
+                onCopyUrl: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Shizuku 静默安装已就绪'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

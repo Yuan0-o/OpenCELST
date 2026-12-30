@@ -15,6 +15,11 @@ Future<ShizukuStatus> getShizukuStatus() async => ShizukuStatus.unsupported;
 Future<ShizukuStatus> requestShizukuPermission() async =>
     ShizukuStatus.unsupported;
 
+Future<bool> canRequestInstallPackages() async => true;
+
+Future<AppInstallPermissionStatus> requestInstallPackagesPermission() async =>
+    AppInstallPermissionStatus.notRequired;
+
 Future<String> downloadUpdatePackage({
   required String url,
   required String fileName,

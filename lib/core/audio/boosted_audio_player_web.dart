@@ -92,6 +92,9 @@ class BoostedAudioPlayer {
   Future<void> Function()? _deferredStart;
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
+  web.AudioBuffer? _beepBuffer;
+  int _beepBufferLen = -1;
+  double? _activeVolumeOverride;
   int _playGen = 0;
   Duration? _lastDuration;
 
@@ -141,6 +144,7 @@ class BoostedAudioPlayer {
     required double startOffsetSec,
     required double durationSec,
     required int gen,
+    double? volumeOverride,
   }) {
     final source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -157,7 +161,7 @@ class BoostedAudioPlayer {
     compressor.release.value = 0.15;
 
     final gainNode = ctx.createGain();
-    gainNode.gain.value = _mappedGain(_volume);
+    gainNode.gain.value = _mappedGain(volumeOverride ?? _volume);
 
     source.connect(boostNode);
     boostNode.connect(compressor);
@@ -171,6 +175,7 @@ class BoostedAudioPlayer {
         if (!_suppressEndEvent && myGen == _playGen && !_isPaused && !_completeCtrl.isClosed) {
           _usingWebAudio = false;
           _activeBuffer = null;
+          _activeVolumeOverride = null;
           _disconnectNodes();
           _completeCtrl.add(null);
         }
@@ -304,6 +309,7 @@ class BoostedAudioPlayer {
             startOffsetSec: _segStartOffsetSec + _playedMediaSec,
             durationSec: remaining,
             gen: _playGen,
+            volumeOverride: _activeVolumeOverride,
           );
           return;
         }
@@ -565,6 +571,7 @@ class BoostedAudioPlayer {
     required String mimeType,
     required int gen,
     bool withTimeouts = false,
+    double? volumeOverride,
   }) async {
     if (_disposed || gen != _playGen) return null;
     if (_isPaused) {
@@ -573,11 +580,12 @@ class BoostedAudioPlayer {
             mimeType: mimeType,
             gen: gen,
             withTimeouts: withTimeouts,
+            volumeOverride: volumeOverride,
           );
       return _lastDuration;
     }
     _usingWebAudio = false;
-    await _fallbackPlayer.setVolume(_mappedGain(_volume));
+    await _fallbackPlayer.setVolume(_mappedGain(volumeOverride ?? _volume));
     await _fallbackPlayer.stop();
     if (_disposed || gen != _playGen) return null;
     if (_isPaused) {
@@ -586,6 +594,7 @@ class BoostedAudioPlayer {
             mimeType: mimeType,
             gen: gen,
             withTimeouts: withTimeouts,
+            volumeOverride: volumeOverride,
           );
       return _lastDuration;
     }
@@ -634,6 +643,81 @@ class BoostedAudioPlayer {
       } catch (_) {}
     }
     return _lastDuration;
+  }
+
+  /// Plays a crisp exam "beep" WAV via Web Audio API with decoded-buffer caching,
+  /// ignoring playback rate overrides and preserving the player's normal volume.
+  Future<Duration?> playBeep(Uint8List wavBytes, {double? volume}) async {
+    if (_disposed || wavBytes.isEmpty) return null;
+    final gen = ++_playGen;
+    await _stopUnderlyingPlayer(keepPaused: true);
+    if (_disposed || gen != _playGen) return null;
+    _playbackRate = 1.0;
+    final effectiveVol = (volume ?? _volume).clamp(0.0, 1.0);
+
+    final ctx = _ensureContext();
+    if (ctx != null) {
+      try {
+        if (ctx.state == 'suspended') {
+          try {
+            await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
+          } catch (_) {}
+        }
+        if (_disposed || gen != _playGen) return null;
+        if (ctx.state == 'running') {
+          web.AudioBuffer buffer;
+          if (_beepBuffer != null && _beepBufferLen == wavBytes.length) {
+            buffer = _beepBuffer!;
+          } else {
+            final copied = Uint8List.fromList(wavBytes);
+            buffer = await ctx
+                .decodeAudioData(copied.buffer.toJS)
+                .toDart
+                .timeout(const Duration(seconds: 8));
+            _beepBuffer = buffer;
+            _beepBufferLen = wavBytes.length;
+          }
+          if (_disposed || gen != _playGen) return null;
+
+          _activeBuffer = buffer;
+          _activeVolumeOverride = effectiveVol;
+          _segStartOffsetSec = 0.0;
+          _segDurationSec = buffer.duration;
+          _playedMediaSec = 0.0;
+          _lastDuration = Duration(milliseconds: (buffer.duration * 1000).round());
+
+          if (_isPaused) {
+            _usingWebAudio = true;
+            _suppressEndEvent = true;
+            return _lastDuration;
+          }
+          _startWebAudioBuffer(
+            ctx: ctx,
+            buffer: buffer,
+            startOffsetSec: 0.0,
+            durationSec: buffer.duration,
+            gen: gen,
+            volumeOverride: effectiveVol,
+          );
+          return _lastDuration;
+        }
+      } catch (_) {
+        _disconnectNodes();
+      }
+    }
+
+    if (_disposed || gen != _playGen) return null;
+    try {
+      return await _startFallbackBytes(
+        wavBytes,
+        mimeType: 'audio/wav',
+        gen: gen,
+        withTimeouts: true,
+        volumeOverride: effectiveVol,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
@@ -756,6 +840,7 @@ class BoostedAudioPlayer {
     _usingWebAudio = false;
     _suppressEndEvent = true;
     _activeBuffer = null;
+    _activeVolumeOverride = null;
     _playedMediaSec = 0.0;
     _segDurationSec = 0.0;
     _segmentRemainingMs = null;

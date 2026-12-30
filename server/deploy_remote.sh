@@ -994,7 +994,7 @@ echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
     run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data" "${REPO_DIR}/server/generated_papers" 2>/dev/null || true
   fi
 
-  RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v2.json"
+  RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v3.json"
   if [ ! -f "${RESET_STAMP}" ]; then
     echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 16 latest-format ZIPs ..."
     run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
@@ -1025,7 +1025,7 @@ if cat_path.is_file():
     r2_count = sum(1 for x in items if isinstance(x, dict) and str(x.get("r2Key") or "").strip())
     local_count = total - r2_count
 payload = {
-    "version": 2,
+    "version": 3,
     "completed_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "total_catalog_items": total,
     "r2_count": r2_count,

@@ -115,7 +115,32 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertIn("Shizuku", txt)
             self.assertIn("FileProvider", txt)
             self.assertIn("pm install -r -S", txt)
+            self.assertIn("cmd package install -r -S", txt)
+            self.assertIn("runShizukuInstallCmd", txt)
+            self.assertIn('val shizukuReady = queryShizukuStatus() == "ready"', txt)
+            self.assertNotIn("preferShizuku && queryShizukuStatus()", txt)
             self.assertIn("apkFile.delete()", txt)
+            self.assertIn("canRequestPackageInstalls", txt)
+            self.assertIn("requestInstallPackagesPermission", txt)
+            self.assertIn("ACTION_MANAGE_UNKNOWN_APP_SOURCES", txt)
+            self.assertIn("ACTION_APPLICATION_DETAILS_SETTINGS", txt)
+
+            # Older MainActivity.kt missing requestInstallPackagesPermission must be upgraded.
+            stale_kt = txt.replace("requestInstallPackagesPermission", "legacyNoopMethod")
+            new_kt.write_text(stale_kt, encoding="utf-8")
+            cai._configure_android(root, "cv.opencelst.app")
+            upgraded_txt = new_kt.read_text(encoding="utf-8")
+            self.assertIn("requestInstallPackagesPermission", upgraded_txt)
+            self.assertIn("canRequestPackageInstalls", upgraded_txt)
+
+            # Older MainActivity.kt missing runShizukuInstallCmd must be upgraded.
+            stale_shizuku_kt = upgraded_txt.replace("runShizukuInstallCmd", "legacyShizukuInstall")
+            new_kt.write_text(stale_shizuku_kt, encoding="utf-8")
+            cai._configure_android(root, "cv.opencelst.app")
+            upgraded_shizuku_txt = new_kt.read_text(encoding="utf-8")
+            self.assertIn("runShizukuInstallCmd", upgraded_shizuku_txt)
+            self.assertIn("cmd package install -r -S", upgraded_shizuku_txt)
+            self.assertNotIn("preferShizuku && queryShizukuStatus()", upgraded_shizuku_txt)
 
             receiver_kt = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "UpdateCleanupReceiver.kt"
             self.assertTrue(receiver_kt.is_file())

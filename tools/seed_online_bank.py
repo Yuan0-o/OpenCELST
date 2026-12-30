@@ -58,7 +58,7 @@ DEFAULT_FLOW: dict[str, int] = {
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 2700,
+    "partBReplyGapMs": 5000,
     "partBAnsLeadPauseMs": 2700,
     "partBAnsPlayCount": 1,
     "partBAnsPrepSec": 10,
@@ -724,7 +724,7 @@ def _make_manifest(spec: dict[str, Any], *, section: str = "full") -> dict[str, 
                 "computerReplyAudio": f"media/partB/reply{i}.mp3",
                 "computerReplyTranscript": q["computerReplyTranscript"],
                 "replyPlayCount": 2,
-                "replyGapMs": 2700,
+                "replyGapMs": 5000,
             })
         five_as = []
         for i, q in enumerate(pb["fiveAnswers"], 1):

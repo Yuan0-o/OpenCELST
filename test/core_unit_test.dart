@@ -3260,7 +3260,7 @@ Welcome to CELST.
         'flow': {
           'partAPrepSec': 60,
           'partBReplyPlayCount': 2,
-          'partBReplyGapMs': 2700,
+          'partBReplyGapMs': 5000,
           'partBAnsLeadPauseMs': 2700,
           'partBAnsPlayCount': 1,
           'partCInterPlayGapSec': 5,
@@ -3334,7 +3334,41 @@ Welcome to CELST.
       expect(imported.partA.modelAudio, isEmpty);
       expect(imported.partA.subtitles.length, 1);
       expect(imported.prompts['partA_prep'], 'media/prompts/partA_prep.mp3');
-      expect(imported.flow.partBReplyGapMs, 2700);
+      expect(imported.flow.partBReplyGapMs, 5000);
+      expect(imported.effectiveReplyGapMs(imported.partB.threeQuestions.first), 5000);
+      expect(
+        imported.effectiveReplyGapMs(
+          const RolePlayAskItem(
+            promptZh: '问',
+            computerReplyAudio: 'media/partB/reply1.mp3',
+            computerReplyTranscript: 'Reply.',
+            replyGapMs: 2700,
+          ),
+        ),
+        5000,
+      );
+      expect(
+        imported.effectiveReplyGapMs(
+          const RolePlayAskItem(
+            promptZh: '问',
+            computerReplyAudio: 'media/partB/reply1.mp3',
+            computerReplyTranscript: 'Reply.',
+            replyGapMs: 0,
+          ),
+        ),
+        5000,
+      );
+      expect(
+        imported.effectiveReplyGapMs(
+          const RolePlayAskItem(
+            promptZh: '问',
+            computerReplyAudio: 'media/partB/reply1.mp3',
+            computerReplyTranscript: 'Reply.',
+            replyGapMs: 6500,
+          ),
+        ),
+        6500,
+      );
       expect(imported.partB.dialoguePlayCount, 1);
       expect(imported.effectiveReplyPlayCount(imported.partB.threeQuestions.first), 2);
       expect(imported.effectiveQuestionIncludesLeadIn(imported.partB.fiveAnswers.first), isFalse);

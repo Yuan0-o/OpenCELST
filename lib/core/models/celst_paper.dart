@@ -33,7 +33,7 @@ class CelstFlowConfig {
     this.partBAskPrepSec = 20,
     this.partBAskRecordSec = 10,
     this.partBReplyPlayCount = 2,
-    this.partBReplyGapMs = 2700,
+    this.partBReplyGapMs = 5000,
     this.partBAnsLeadPauseMs = 2700,
     this.partBAnsPlayCount = 1,
     this.partBAnsPrepSec = 10,
@@ -75,7 +75,7 @@ class CelstFlowConfig {
         partBReplyPlayCount:
             _readInt(j, 'partBReplyPlayCount', 2, min: 1, max: 2),
         partBReplyGapMs:
-            _readInt(j, 'partBReplyGapMs', 2700, min: 0, max: 15000),
+            _readInt(j, 'partBReplyGapMs', 5000, min: 0, max: 15000),
         partBAnsLeadPauseMs:
             _readInt(j, 'partBAnsLeadPauseMs', 2700, min: 0, max: 15000),
         partBAnsPlayCount:
@@ -198,7 +198,11 @@ class CelstPaper {
 
   /// Resolves the pause in ms between repeated plays of a Part B reply clip.
   int effectiveReplyGapMs(RolePlayAskItem item) {
-    return (item.replyGapMs ?? flow.partBReplyGapMs).clamp(500, 10000);
+    final raw = item.replyGapMs ?? flow.partBReplyGapMs;
+    if (raw <= 0 || raw == 2700) {
+      return 5000;
+    }
+    return raw.clamp(500, 15000);
   }
 
   /// Whether a Part B five-answer audio segment already contains the spoken lead-in

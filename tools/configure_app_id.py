@@ -140,6 +140,8 @@ def _configure_android(root: Path, app_id: str) -> None:
                         or "saveFileToDownloads" not in new_content
                         or "apkFile.delete()" not in new_content
                         or "UpdateForegroundService" not in new_content
+                        or "requestInstallPackagesPermission" not in new_content
+                        or "runShizukuInstallCmd" not in new_content
                     )
                 ):
                     new_content = (
@@ -417,9 +419,15 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                        } catch (_: Throwable) {}\n"
                         "                        result.success(true)\n"
                         "                    }\n"
+                        '                    "canRequestPackageInstalls" -> {\n'
+                        "                        result.success(canInstallPackages())\n"
+                        "                    }\n"
+                        '                    "requestInstallPackagesPermission" -> {\n'
+                        "                        result.success(requestInstallPackagesPermission())\n"
+                        "                    }\n"
                         '                    "installApk" -> {\n'
                         '                        val filePath = call.argument<String>("filePath")?.trim().orEmpty()\n'
-                        '                        val preferShizuku = call.argument<Boolean>("preferShizuku") ?: false\n'
+                        '                        val preferShizuku = call.argument<Boolean>("preferShizuku") ?: true\n'
                         "                        handleInstallApk(filePath, preferShizuku, result)\n"
                         "                    }\n"
                         "                    else -> result.notImplemented()\n"
@@ -467,9 +475,10 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            )\n"
                         "            return\n"
                         "        }\n"
-                        '        if (preferShizuku && queryShizukuStatus() == "ready") {\n'
+                        "        val shizukuReady = queryShizukuStatus() == \"ready\"\n"
+                        "        if (shizukuReady) {\n"
                         "            Thread {\n"
-                        "                val ok = trySilentInstallViaShizuku(apkFile)\n"
+                        "                val (ok, detail) = trySilentInstallViaShizuku(apkFile)\n"
                         "                runOnUiThread {\n"
                         "                    if (ok) {\n"
                         "                        result.success(\n"
@@ -482,7 +491,21 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                            )\n"
                         "                        )\n"
                         "                    } else {\n"
-                        "                        result.success(launchSystemInstaller(apkFile))\n"
+                        "                        val trimmedDetail = detail.trim()\n"
+                        '                        val errMsg = if (trimmedDetail.isNotEmpty()) {\n'
+                        '                            "Shizuku 安装失败：$trimmedDetail"\n'
+                        "                        } else {\n"
+                        '                            "Shizuku 安装失败，请检查 Shizuku 服务状态后重试"\n'
+                        "                        }\n"
+                        "                        result.success(\n"
+                        "                            mapOf(\n"
+                        '                                "ok" to false,\n'
+                        '                                "usedShizuku" to true,\n'
+                        '                                "needsPermission" to false,\n'
+                        '                                "needsUserAction" to false,\n'
+                        '                                "message" to errMsg\n'
+                        "                            )\n"
+                        "                        )\n"
                         "                    }\n"
                         "                }\n"
                         "            }.start()\n"
@@ -490,11 +513,9 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "        }\n"
                         "        result.success(launchSystemInstaller(apkFile))\n"
                         "    }\n\n"
-                        "    private fun trySilentInstallViaShizuku(apkFile: File): Boolean {\n"
+                        "    private fun runShizukuInstallCmd(apkFile: File, cmdStr: String): Pair<Boolean, String> {\n"
+                        "        var proc: Process? = null\n"
                         "        return try {\n"
-                        "            val size = apkFile.length()\n"
-                        '            val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")\n'
-                        '            val cmdStr = "pm install -r -S $size && am start -n $safePkg/$safePkg.MainActivity"\n'
                         '            val method = Shizuku::class.java.getDeclaredMethod(\n'
                         '                "newProcess",\n'
                         "                Array<String>::class.java,\n"
@@ -503,24 +524,99 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            )\n"
                         "            method.isAccessible = true\n"
                         '            val cmd = arrayOf("sh", "-c", cmdStr)\n'
-                        "            val proc = method.invoke(null, cmd, null, null) as? Process ?: return false\n"
-                        "            apkFile.inputStream().use { input ->\n"
-                        "                proc.outputStream.use { out ->\n"
-                        "                    input.copyTo(out)\n"
-                        "                    out.flush()\n"
-                        "                }\n"
+                        '            val activeProc = method.invoke(null, cmd, null, null) as? Process ?: return Pair(false, "无法创建 Shizuku 进程")\n'
+                        "            proc = activeProc\n"
+                        "            val outputBuf = StringBuilder()\n"
+                        "            val readerThread = Thread {\n"
+                        "                try {\n"
+                        "                    activeProc.inputStream.bufferedReader().use { reader ->\n"
+                        "                        val text = reader.readText()\n"
+                        "                        synchronized(outputBuf) {\n"
+                        "                            outputBuf.append(text)\n"
+                        "                        }\n"
+                        "                    }\n"
+                        "                } catch (_: Throwable) {}\n"
                         "            }\n"
-                        "            val stdout = proc.inputStream.bufferedReader().use { it.readText() }\n"
-                        "            val exitCode = proc.waitFor()\n"
+                        "            readerThread.start()\n"
+                        "            try {\n"
+                        "                apkFile.inputStream().use { input ->\n"
+                        "                    activeProc.outputStream.use { out ->\n"
+                        "                        input.copyTo(out)\n"
+                        "                        out.flush()\n"
+                        "                    }\n"
+                        "                }\n"
+                        "            } catch (_: Throwable) {}\n"
+                        "            val exitCode = activeProc.waitFor()\n"
+                        "            try {\n"
+                        "                readerThread.join(2000)\n"
+                        "            } catch (_: Throwable) {}\n"
+                        "            val stdout = synchronized(outputBuf) { outputBuf.toString() }.trim()\n"
                         '            val ok = exitCode == 0 || stdout.contains("Success")\n'
+                        "            Pair(ok, stdout)\n"
+                        "        } catch (t: Throwable) {\n"
+                        '            Pair(false, t.message.orEmpty())\n'
+                        "        } finally {\n"
+                        "            try {\n"
+                        "                proc?.destroy()\n"
+                        "            } catch (_: Throwable) {}\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun trySilentInstallViaShizuku(apkFile: File): Pair<Boolean, String> {\n"
+                        "        val size = apkFile.length()\n"
+                        '        val safePkg = packageName.replace(Regex("[^A-Za-z0-9._]"), "")\n'
+                        '        val cmds = listOf(\n'
+                        '            "pm install -r -S $size 2>&1 && (am start -n $safePkg/$safePkg.MainActivity >/dev/null 2>&1 || true)",\n'
+                        '            "cmd package install -r -S $size 2>&1 && (am start -n $safePkg/$safePkg.MainActivity >/dev/null 2>&1 || true)"\n'
+                        "        )\n"
+                        '        var lastDetail = ""\n'
+                        "        for (cmdStr in cmds) {\n"
+                        "            val (ok, detail) = runShizukuInstallCmd(apkFile, cmdStr)\n"
                         "            if (ok) {\n"
                         "                try {\n"
                         "                    if (apkFile.exists()) apkFile.delete()\n"
                         "                } catch (_: Throwable) {}\n"
+                        "                return Pair(true, detail)\n"
                         "            }\n"
-                        "            ok\n"
+                        "            if (detail.isNotBlank()) {\n"
+                        "                lastDetail = detail\n"
+                        "            }\n"
+                        "        }\n"
+                        "        return Pair(false, lastDetail)\n"
+                        "    }\n\n"
+                        "    private fun canInstallPackages(): Boolean {\n"
+                        "        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true\n"
+                        "        return try {\n"
+                        "            packageManager.canRequestPackageInstalls()\n"
                         "        } catch (_: Throwable) {\n"
                         "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun requestInstallPackagesPermission(): String {\n"
+                        "        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || canInstallPackages()) {\n"
+                        '            return "granted"\n'
+                        "        }\n"
+                        "        return try {\n"
+                        "            val permIntent = Intent(\n"
+                        "                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,\n"
+                        '                Uri.parse("package:$packageName")\n'
+                        "            ).apply {\n"
+                        "                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"
+                        "            }\n"
+                        "            startActivity(permIntent)\n"
+                        '            "requested"\n'
+                        "        } catch (_: Throwable) {\n"
+                        "            try {\n"
+                        "                val appIntent = Intent(\n"
+                        "                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,\n"
+                        '                    Uri.parse("package:$packageName")\n'
+                        "                ).apply {\n"
+                        "                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"
+                        "                }\n"
+                        "                startActivity(appIntent)\n"
+                        '                "requested"\n'
+                        "            } catch (_: Throwable) {\n"
+                        '                "unavailable"\n'
+                        "            }\n"
                         "        }\n"
                         "    }\n\n"
                         "    private fun launchSystemInstaller(apkFile: File): Map<String, Any> {\n"

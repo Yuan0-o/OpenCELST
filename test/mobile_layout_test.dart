@@ -1558,6 +1558,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('请准备再听一遍'), findsOneWidget);
+    expect(find.text('00:05'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('计算机回答（第 2 遍）'), findsOneWidget);

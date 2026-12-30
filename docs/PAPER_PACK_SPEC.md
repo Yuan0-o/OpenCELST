@@ -52,7 +52,7 @@ my-paper.zip
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 2700,
+    "partBReplyGapMs": 5000,
     "partBAnsLeadPauseMs": 2700,
     "partBAnsPlayCount": 1,
     "partBAnsPrepSec": 10,
@@ -122,7 +122,7 @@ my-paper.zip
         "computerReplyAudio": "media/partB/reply1.mp3",
         "computerReplyTranscript": "We held it last Saturday morning.",
         "replyPlayCount": 2,
-        "replyGapMs": 2700
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -175,7 +175,7 @@ my-paper.zip
 | `partBAskPrepSec` | `20` | Part B 三问每题准备时间（秒） |
 | `partBAskRecordSec` | `10` | Part B 三问每题录音时间（秒） |
 | `partBReplyPlayCount` | `2` | Part B 三问电脑回答播放遍数（1 或 2） |
-| `partBReplyGapMs` | `2700` | Part B 三问电脑回答两遍间隔（毫秒） |
+| `partBReplyGapMs` | `5000` | Part B 三问电脑回答两遍间隔（毫秒） |
 | `partBAnsLeadPauseMs` | `2700` | Part B 五答引导语后至问题开始停顿（毫秒） |
 | `partBAnsPlayCount` | `1` | Part B 五答电脑问题播放遍数（1 或 2） |
 | `partBAnsPrepSec` | `10` | Part B 五答每题准备时间（秒） |

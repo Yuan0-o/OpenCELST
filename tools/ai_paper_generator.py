@@ -1218,7 +1218,7 @@ def main():
         "partBAskPrepSec": 20,
         "partBAskRecordSec": 10,
         "partBReplyPlayCount": 2,
-        "partBReplyGapMs": 2700,
+        "partBReplyGapMs": 5000,
         "partBAnsLeadPauseMs": 2700,
         "partBAnsPlayCount": 1,
         "partBAnsPrepSec": 10,

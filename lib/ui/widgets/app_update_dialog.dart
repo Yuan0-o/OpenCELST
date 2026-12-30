@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_version.dart';
 import '../../core/update/app_update_manager.dart';
-import '../../core/update/app_update_types.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -374,10 +373,7 @@ class AppUpdateDialog extends StatelessWidget {
                   ),
                 ),
               ],
-              if (canDirect &&
-                  manager.isAndroid &&
-                  manager.shizukuEnabled &&
-                  manager.shizukuStatus == ShizukuStatus.ready) ...[
+              if (canDirect && manager.isShizukuAuthorized) ...[
                 const SizedBox(height: IosSpacing.s8),
                 CelstPillBadge(
                   label: 'Shizuku 静默安装已就绪',

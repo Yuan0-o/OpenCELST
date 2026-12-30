@@ -71,6 +71,8 @@ class AppUpdateManager extends ChangeNotifier {
   })? installOverride;
   final Future<ShizukuStatus> Function()? shizukuStatusOverride;
   final Future<ShizukuStatus> Function()? shizukuRequestOverride;
+  final Future<AppInstallPermissionStatus> Function()?
+      installPermissionRequestOverride;
   final Future<List<String>> Function()? supportedAbisOverride;
   final Future<bool> Function(String filePath)? deleteFileOverride;
   final Future<int> Function({
@@ -98,7 +100,7 @@ class AppUpdateManager extends ChangeNotifier {
 
   bool _initialized = false;
   bool _disposed = false;
-  bool _autoUpdateEnabled = true;
+  bool _autoUpdateEnabled = false;
   bool _shizukuEnabled = false;
   ShizukuStatus _shizukuStatus = ShizukuStatus.unsupported;
   String _updateChannel;
@@ -136,13 +138,14 @@ class AppUpdateManager extends ChangeNotifier {
     this.installOverride,
     this.shizukuStatusOverride,
     this.shizukuRequestOverride,
+    this.installPermissionRequestOverride,
     this.supportedAbisOverride,
     this.deleteFileOverride,
     this.cleanupCacheOverride,
     this.progressNotificationOverride,
     this.systemNotificationOverride,
     this.cancelNotificationOverride,
-    bool initialAutoUpdateEnabled = true,
+    bool initialAutoUpdateEnabled = false,
     bool initialShizukuEnabled = false,
     String? initialUpdateChannel,
   })  : _autoUpdateEnabled = initialAutoUpdateEnabled,
@@ -161,6 +164,18 @@ class AppUpdateManager extends ChangeNotifier {
   bool get autoUpdateEnabled => _autoUpdateEnabled;
   bool get shizukuEnabled => _shizukuEnabled;
   ShizukuStatus get shizukuStatus => _shizukuStatus;
+
+  /// Whether Shizuku is actually detected on an Android device and should be
+  /// exposed in Android-only settings.
+  bool get shizukuAvailable => isAndroid && _shizukuStatus.isInstalled;
+
+  /// Whether Shizuku is currently running and authorized on Android.
+  bool get isShizukuAuthorized =>
+      isAndroid && _shizukuStatus == ShizukuStatus.ready;
+
+  /// Whether updates should request Shizuku installation.
+  bool get shouldUseShizukuForUpdate =>
+      isAndroid && (isShizukuAuthorized || _shizukuEnabled);
   String get updateChannel => _updateChannel;
 
   AppUpdatePhase get phase => _phase;
@@ -389,6 +404,9 @@ class AppUpdateManager extends ChangeNotifier {
       }
     } else if (state == AppLifecycleState.resumed) {
       _isAppInOsBackground = false;
+      if (isAndroid) {
+        unawaited(refreshShizukuStatus());
+      }
     }
   }
 
@@ -478,18 +496,28 @@ class AppUpdateManager extends ChangeNotifier {
       AppUpdateChannelStore.load(defaultChannel: releaseChannel),
     ]);
     _autoUpdateEnabled = results[0] as bool;
-    _shizukuEnabled = results[1] as bool;
+    _shizukuEnabled = isAndroid ? results[1] as bool : false;
     _updateChannel = kReleaseChannelPreview;
     await _cleanupOnStartup();
     if (isAndroid) {
       await refreshShizukuStatus(notify: false);
+      if (!_shizukuStatus.isInstalled && _shizukuEnabled) {
+        _shizukuEnabled = false;
+        await AppUpdateSettingsStore.saveShizukuEnabled(false);
+      }
+    } else {
+      _shizukuStatus = ShizukuStatus.unsupported;
     }
     _initialized = true;
     _safeNotify();
   }
 
-  Future<void> refreshShizukuStatus({bool notify = true}) async {
+  Future<void> refreshShizukuStatus({
+    bool notify = true,
+    bool autoEnableIfReady = true,
+  }) async {
     if (!isAndroid) {
+      _shizukuEnabled = false;
       _shizukuStatus = ShizukuStatus.unsupported;
       if (notify) _safeNotify();
       return;
@@ -502,24 +530,64 @@ class AppUpdateManager extends ChangeNotifier {
     } catch (_) {
       _shizukuStatus = ShizukuStatus.unsupported;
     }
+    if (!_shizukuStatus.isInstalled && _shizukuEnabled) {
+      _shizukuEnabled = false;
+      unawaited(AppUpdateSettingsStore.saveShizukuEnabled(false));
+    } else if (autoEnableIfReady &&
+        _shizukuStatus == ShizukuStatus.ready &&
+        !_shizukuEnabled) {
+      _shizukuEnabled = true;
+      unawaited(AppUpdateSettingsStore.saveShizukuEnabled(true));
+    }
     if (notify) _safeNotify();
   }
 
-  Future<void> setAutoUpdateEnabled(bool enabled) async {
-    if (_autoUpdateEnabled == enabled) return;
+  Future<AppInstallPermissionStatus> setAutoUpdateEnabled(bool enabled) async {
+    if (_autoUpdateEnabled == enabled) {
+      return AppInstallPermissionStatus.notRequired;
+    }
     _autoUpdateEnabled = enabled;
     _safeNotify();
     await AppUpdateSettingsStore.saveAutoUpdateEnabled(enabled);
+    if (!enabled || !isAndroid) {
+      return AppInstallPermissionStatus.notRequired;
+    }
+    await refreshShizukuStatus();
+    if (_shizukuStatus == ShizukuStatus.ready) {
+      return AppInstallPermissionStatus.notRequired;
+    }
+    try {
+      return installPermissionRequestOverride != null
+          ? await installPermissionRequestOverride!()
+          : await requestInstallPackagesPermission();
+    } catch (_) {
+      return AppInstallPermissionStatus.unavailable;
+    }
   }
 
   Future<ShizukuStatus> setShizukuEnabled(bool enabled) async {
+    if (!isAndroid) {
+      _shizukuEnabled = false;
+      _shizukuStatus = ShizukuStatus.unsupported;
+      _safeNotify();
+      return ShizukuStatus.unsupported;
+    }
+    await refreshShizukuStatus(notify: false, autoEnableIfReady: false);
+    if (!_shizukuStatus.isInstalled) {
+      _shizukuEnabled = false;
+      _safeNotify();
+      await AppUpdateSettingsStore.saveShizukuEnabled(false);
+      return _shizukuStatus;
+    }
+    if (!enabled && _shizukuStatus == ShizukuStatus.ready) {
+      _shizukuEnabled = true;
+      _safeNotify();
+      await AppUpdateSettingsStore.saveShizukuEnabled(true);
+      return ShizukuStatus.ready;
+    }
     _shizukuEnabled = enabled;
     _safeNotify();
     await AppUpdateSettingsStore.saveShizukuEnabled(enabled);
-    if (!isAndroid) {
-      return ShizukuStatus.unsupported;
-    }
-    await refreshShizukuStatus(notify: false);
     if (enabled && _shizukuStatus == ShizukuStatus.permissionRequired) {
       try {
         _shizukuStatus = shizukuRequestOverride != null
@@ -538,15 +606,20 @@ class AppUpdateManager extends ChangeNotifier {
   }
 
   String shizukuStatusSubtitle() {
+    if (!shizukuAvailable) {
+      return '';
+    }
+    if (isShizukuAuthorized) {
+      return '已授权，更新将自动通过 Shizuku 静默安装';
+    }
     if (!_shizukuEnabled) {
-      return '开启后若已授权 Shizuku，更新将静默安装升级';
+      return '授权 Shizuku 后将自动静默安装更新，未授权时使用系统安装器';
     }
     return switch (_shizukuStatus) {
-      ShizukuStatus.ready => '已授权，更新将通过 Shizuku 静默安装',
+      ShizukuStatus.ready => '已授权，更新将自动通过 Shizuku 静默安装',
       ShizukuStatus.permissionRequired => '点击开关重新请求 Shizuku 授权，未授权时回退系统安装器',
       ShizukuStatus.notRunning => 'Shizuku 未运行，更新将自动回退系统安装器',
-      ShizukuStatus.notInstalled => '未检测到 Shizuku，更新将自动回退系统安装器',
-      ShizukuStatus.unsupported => '当前设备不支持 Shizuku，将使用系统安装器',
+      ShizukuStatus.notInstalled || ShizukuStatus.unsupported => '',
     };
   }
 
@@ -559,6 +632,9 @@ class AppUpdateManager extends ChangeNotifier {
 
   /// Prepares an already-fetched release for confirmation / download UI.
   Future<void> setCandidateRelease(AppReleaseInfo info) async {
+    if (isAndroid) {
+      await refreshShizukuStatus(notify: false);
+    }
     final abis = isAndroid ? await _loadSupportedAbis() : const <String>[];
     final target = info.resolveDirectPackage(
       platform: platformKey,
@@ -629,6 +705,9 @@ class AppUpdateManager extends ChangeNotifier {
             latestBuildId: info.buildId,
           );
       if (newer) {
+        if (isAndroid) {
+          await refreshShizukuStatus(notify: false);
+        }
         final abis = isAndroid ? await _loadSupportedAbis() : const <String>[];
         _availableRelease = info;
         _activeTarget = info.resolveDirectPackage(
@@ -1001,8 +1080,13 @@ class AppUpdateManager extends ChangeNotifier {
       return res;
     }
 
+    if (isAndroid) {
+      await refreshShizukuStatus(notify: false);
+    }
+    final preferShizuku = shouldUseShizukuForUpdate;
+
     _phase = AppUpdatePhase.installing;
-    _statusMessage = (_shizukuEnabled && isAndroid && _shizukuStatus == ShizukuStatus.ready)
+    _statusMessage = isShizukuAuthorized
         ? '正在通过 Shizuku 静默安装…'
         : '正在启动安装程序…';
     _errorMessage = null;
@@ -1024,12 +1108,12 @@ class AppUpdateManager extends ChangeNotifier {
       if (installOverride != null) {
         result = await installOverride!(
           filePath: path,
-          preferShizuku: _shizukuEnabled,
+          preferShizuku: preferShizuku,
         );
       } else {
         result = await installDownloadedUpdate(
           filePath: path,
-          preferShizuku: _shizukuEnabled,
+          preferShizuku: preferShizuku,
         );
       }
     } catch (_) {
@@ -1056,7 +1140,9 @@ class AppUpdateManager extends ChangeNotifier {
       _runningInBackground = false;
       _statusMessage = result.message.isNotEmpty
           ? result.message
-          : (result.usedShizuku ? '已通过 Shizuku 静默安装更新' : '已调起安装程序');
+          : (isAndroid && result.usedShizuku
+              ? '已通过 Shizuku 静默安装更新'
+              : '已调起安装程序');
       _errorMessage = null;
     } else {
       await AppUpdateSettingsStore.clearPendingCleanup();

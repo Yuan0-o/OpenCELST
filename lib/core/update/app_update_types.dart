@@ -1,5 +1,26 @@
 import 'package:flutter/foundation.dart';
 
+/// Status returned when checking or requesting Android install-unknown-apps permission.
+enum AppInstallPermissionStatus {
+  notRequired,
+  granted,
+  requested,
+  unavailable,
+}
+
+AppInstallPermissionStatus parseAppInstallPermissionStatus(String? raw) {
+  switch ((raw ?? '').trim().toLowerCase()) {
+    case 'granted':
+      return AppInstallPermissionStatus.granted;
+    case 'requested':
+      return AppInstallPermissionStatus.requested;
+    case 'unavailable':
+      return AppInstallPermissionStatus.unavailable;
+    default:
+      return AppInstallPermissionStatus.notRequired;
+  }
+}
+
 /// Runtime availability and authorization state for Shizuku on Android.
 enum ShizukuStatus {
   unsupported,
@@ -22,6 +43,14 @@ ShizukuStatus parseShizukuStatus(String? raw) {
     default:
       return ShizukuStatus.unsupported;
   }
+}
+
+extension ShizukuStatusX on ShizukuStatus {
+  /// Whether Shizuku is installed/present on this Android device.
+  bool get isInstalled =>
+      this == ShizukuStatus.ready ||
+      this == ShizukuStatus.permissionRequired ||
+      this == ShizukuStatus.notRunning;
 }
 
 /// Result returned when invoking a platform package installer.

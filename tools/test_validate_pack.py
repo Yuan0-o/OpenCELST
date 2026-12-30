@@ -131,7 +131,7 @@ class ValidatePackTest(unittest.TestCase):
         m = {
             "id": "standard-pack",
             "title": "Standard Pack Test",
-            "flow": {"partAPrepSec": 60, "partBReplyPlayCount": 2, "partBReplyGapMs": 2700},
+            "flow": {"partAPrepSec": 60, "partBReplyPlayCount": 2, "partBReplyGapMs": 5000},
             "prompts": {"partA_prep": "media/prompts/partA_prep.mp3"},
             "partA": {"text": "Hello world.", "modelAudio": "media/partA/audio.mp3"},
             "partB": {
