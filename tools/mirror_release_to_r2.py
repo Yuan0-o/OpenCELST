@@ -24,6 +24,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import ssl
 import sys
 import tempfile
@@ -53,6 +54,10 @@ MUTABLE_TAGS = frozenset({"latest", "preview"})
 DEFAULT_MULTIPART_THRESHOLD = 50 * 1024 * 1024
 DEFAULT_PART_SIZE = 16 * 1024 * 1024
 SHA256_DIGEST_RE = re.compile(r"^sha256:([0-9a-fA-F]{64})$")
+
+
+class ChannelNotFoundError(RuntimeError):
+    """Raised when a GitHub Release channel genuinely has no release with native assets."""
 
 
 def _parse_iso_ts(raw: str) -> str:
@@ -701,11 +706,12 @@ def prune_release_mirror(
     current_channel: str,
     uploaded_names: list[str],
     keep_tags: Optional[list[str]] = None,
+    allow_prune_missing_other: bool = False,
     purge_cf: bool = False,
     cf_api_token: str = "",
     cf_zone_id: str = "",
 ) -> list[str]:
-    """Delete stale assets under releases/{current_tag}/ and old tags beyond latest stable + preview."""
+    """Delete stale assets under releases/{current_tag}/ and old tags beyond active channels."""
     deleted: list[str] = []
     clean_tag = current_tag.strip()
     keep_files = set(uploaded_names) | {"manifest.json"}
@@ -726,19 +732,22 @@ def prune_release_mirror(
     resolved_keep.update(explicit_keep)
     other_channel = "preview" if current_channel == "stable" else "stable"
     other_tag_known = bool(explicit_keep - {clean_tag})
-    try:
-        raw_other = client.get_bytes(f"releases/{other_channel}/latest.json")
-        if raw_other:
-            meta = json.loads(raw_other.decode("utf-8"))
-            ot = str(meta.get("tag_name") or "").strip() if isinstance(meta, dict) else ""
-            if ot:
-                resolved_keep.add(ot)
-                other_tag_known = True
-    except Exception as exc:  # noqa: BLE001
-        print(f"[r2 prune warn] could not read releases/{other_channel}/latest.json: {exc}")
+    if not allow_prune_missing_other and not other_tag_known:
+        try:
+            raw_other = client.get_bytes(f"releases/{other_channel}/latest.json")
+            if raw_other:
+                meta = json.loads(raw_other.decode("utf-8"))
+                ot = str(meta.get("tag_name") or "").strip() if isinstance(meta, dict) else ""
+                if ot:
+                    resolved_keep.add(ot)
+                    other_tag_known = True
+        except Exception as exc:  # noqa: BLE001
+            print(f"[r2 prune warn] could not read releases/{other_channel}/latest.json: {exc}")
 
-    if other_tag_known:
-        allowed_roots = resolved_keep | {"stable", "preview"}
+    if other_tag_known or allow_prune_missing_other:
+        allowed_roots = set(resolved_keep) | {current_channel}
+        if not allow_prune_missing_other:
+            allowed_roots.add(other_channel)
         for obj_key in client.list_objects("releases/"):
             if not obj_key.startswith("releases/"):
                 continue
@@ -900,7 +909,7 @@ def fetch_latest_channel_release(repo: str, channel: str, token: str = "") -> di
         picked = pick_latest_preview_release(_fetch_github_releases_list(repo, token=token))
         if picked is not None:
             return picked
-        raise RuntimeError(f"No preview release with native assets found for {repo}")
+        raise ChannelNotFoundError(f"No preview release with native assets found for {repo}")
 
     try:
         cand = _fetch_github_release(repo, "latest", token=token)
@@ -911,7 +920,7 @@ def fetch_latest_channel_release(repo: str, channel: str, token: str = "") -> di
     picked = pick_latest_stable_release(_fetch_github_releases_list(repo, token=token))
     if picked is not None:
         return picked
-    raise RuntimeError(f"No stable release with native assets found for {repo}")
+    raise ChannelNotFoundError(f"No stable release with native assets found for {repo}")
 
 
 def _download_url_to_file(url: str, dest: Path, token: str = "") -> None:
@@ -947,12 +956,26 @@ def mirror_directory(
     asset_overrides: Optional[dict[str, dict[str, Any]]] = None,
     prune_stale: bool = False,
     keep_tags: Optional[list[str]] = None,
+    skip_unchanged_assets: bool = True,
 ) -> dict[str, Any]:
     files = sorted(
         p for p in Path(artifact_dir).iterdir() if p.is_file() and NATIVE_ASSET_EXT_RE.search(p.name)
     )
     if not files:
         raise RuntimeError(f"No native installer files found in {artifact_dir}")
+
+    existing_manifest_assets: dict[str, dict[str, Any]] = {}
+    if skip_unchanged_assets:
+        try:
+            raw_m = client.get_bytes(f"releases/{tag}/manifest.json")
+            if raw_m:
+                parsed_m = json.loads(raw_m.decode("utf-8"))
+                if isinstance(parsed_m, dict) and isinstance(parsed_m.get("assets"), list):
+                    for item in parsed_m["assets"]:
+                        if isinstance(item, dict) and item.get("name"):
+                            existing_manifest_assets[str(item["name"]).strip()] = item
+        except Exception:  # noqa: BLE001
+            pass
 
     ts = published_at or _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rel_html_url = html_url or f"https://github.com/{repo}/releases/tag/{quote(tag, safe='-_.~')}"
@@ -962,6 +985,7 @@ def mirror_directory(
     for fp in files:
         r2_key = f"releases/{tag}/{fp.name}"
         sha = compute_sha256_file(fp)
+        digest_str = f"sha256:{sha}"
         size = fp.stat().st_size
         ct = guess_content_type(fp.name)
         disp = f'attachment; filename="{safe_disposition_filename(fp.name)}"'
@@ -973,26 +997,44 @@ def mirror_directory(
         )
         updated_at = str(override.get("updated_at") or "") or ts
 
-        up = client.upload_file(
-            r2_key,
-            fp,
-            content_type=ct,
-            content_disposition=disp,
-            cache_control=cc,
-        )
-        mirror_url = up.get("public_url") or client.public_url_for(r2_key)
-        print(f"[r2 OK] {fp.name} ({size} bytes) -> {r2_key}")
-        if verify_public and mirror_url:
-            verify_public_asset(mirror_url, size, requester=client._request)
-            print(f"[r2 verify OK] {mirror_url}")
-        if mirror_url and tag.lower() in MUTABLE_TAGS:
-            purge_urls.append(mirror_url)
+        prev_asset = existing_manifest_assets.get(fp.name)
+        asset_unchanged = False
+        if skip_unchanged_assets and prev_asset is not None:
+            if (
+                int(prev_asset.get("size") or 0) == size
+                and str(prev_asset.get("digest") or "").strip().lower() == digest_str.lower()
+            ):
+                try:
+                    head = client.head_object(r2_key)
+                    if head and int(head.get("size") or 0) == size:
+                        asset_unchanged = True
+                except Exception:  # noqa: BLE001
+                    asset_unchanged = False
+
+        if asset_unchanged:
+            mirror_url = str(prev_asset.get("mirror_url") or "") or client.public_url_for(r2_key)
+            print(f"[r2 skip asset] {fp.name} ({size} bytes) already up-to-date -> {r2_key}")
+        else:
+            up = client.upload_file(
+                r2_key,
+                fp,
+                content_type=ct,
+                content_disposition=disp,
+                cache_control=cc,
+            )
+            mirror_url = up.get("public_url") or client.public_url_for(r2_key)
+            print(f"[r2 OK] {fp.name} ({size} bytes) -> {r2_key}")
+            if verify_public and mirror_url:
+                verify_public_asset(mirror_url, size, requester=client._request)
+                print(f"[r2 verify OK] {mirror_url}")
+            if mirror_url and tag.lower() in MUTABLE_TAGS:
+                purge_urls.append(mirror_url)
 
         manifest_assets.append(
             {
                 "name": fp.name,
                 "size": size,
-                "digest": f"sha256:{sha}",
+                "digest": digest_str,
                 "updated_at": updated_at,
                 "r2_key": r2_key,
                 "mirror_url": mirror_url,
@@ -1113,6 +1155,7 @@ def sync_github_release(
     prune_stale: bool = False,
     keep_tags: Optional[list[str]] = None,
     skip_unchanged: bool = True,
+    local_cache_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
     if tag.strip():
         rel = _fetch_github_release(repo, tag.strip(), token=gh_token)
@@ -1161,17 +1204,27 @@ def sync_github_release(
             if not name or not url.startswith("https://"):
                 continue
             dest = tmp_dir / name
-            print(f"[github download] {name} ...")
-            _download_url_to_file(url, dest, token=gh_token)
             raw_digest = str(a.get("digest") or "").strip()
             dm = SHA256_DIGEST_RE.match(raw_digest)
-            if dm:
-                expected_sha = dm.group(1).lower()
-                actual_sha = compute_sha256_file(dest)
-                if actual_sha != expected_sha:
-                    raise RuntimeError(
-                        f"SHA-256 mismatch for {name}: actual={actual_sha}, expected={expected_sha}"
-                    )
+            expected_sha = dm.group(1).lower() if dm else ""
+            expected_size = int(a.get("size") or 0)
+            reused_local = False
+            if local_cache_dir is not None:
+                cached = Path(local_cache_dir) / target_tag / name
+                if cached.is_file() and (expected_size <= 0 or cached.stat().st_size == expected_size):
+                    if not expected_sha or compute_sha256_file(cached).lower() == expected_sha:
+                        shutil.copy2(str(cached), str(dest))
+                        reused_local = True
+                        print(f"[local cache hit] {target_tag}/{name} (skipped GitHub download)")
+            if not reused_local:
+                print(f"[github download] {name} ...")
+                _download_url_to_file(url, dest, token=gh_token)
+                if expected_sha:
+                    actual_sha = compute_sha256_file(dest)
+                    if actual_sha != expected_sha:
+                        raise RuntimeError(
+                            f"SHA-256 mismatch for {name}: actual={actual_sha}, expected={expected_sha}"
+                        )
             overrides[name] = {
                 "github_url": url,
                 "updated_at": str(a.get("updated_at") or a.get("created_at") or ""),
@@ -1264,6 +1317,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--keep-tag", action="append", default=[], help="Additional release tag to retain during --prune-stale")
     parser.add_argument("--also-sync-other-channel", action="store_true", help="After syncing the primary channel, auto-sync the other channel (skipping unchanged) before pruning")
     parser.add_argument("--force", action="store_true", help="Force re-download/re-upload even when remote manifest and sizes match")
+    parser.add_argument("--local-cache-dir", default="", help="Optional local releases directory (<dir>/<tag>/<file>) to reuse verified installers without re-downloading")
     args = parser.parse_args(argv)
 
     client = StdlibR2MirrorClient.from_env()
@@ -1289,10 +1343,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     cf_token = (os.environ.get("CF_API_TOKEN") or "").strip()
     cf_zone = (os.environ.get("CF_ZONE_ID") or "").strip()
     gh_token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+    local_cache_path = Path(args.local_cache_dir) if args.local_cache_dir.strip() else None
 
     if args.sync_latest_both:
         manifests: dict[str, dict[str, Any]] = {}
         resolved_tags: dict[str, str] = {}
+        missing_channels: set[str] = set()
         for ch in ("stable", "preview"):
             try:
                 m = sync_github_release(
@@ -1306,15 +1362,22 @@ def main(argv: Optional[list[str]] = None) -> int:
                     cf_zone_id=cf_zone,
                     prune_stale=False,
                     skip_unchanged=not args.force,
+                    local_cache_dir=local_cache_path,
                 )
                 manifests[ch] = m
                 t = str(m.get("tag_name") or "").strip()
                 if t:
                     resolved_tags[ch] = t
+            except ChannelNotFoundError as exc:
+                missing_channels.add(ch)
+                print(f"[r2 sync info] channel={ch} absent: {exc}")
             except Exception as exc:  # noqa: BLE001
                 sys.stderr.write(f"[r2 sync warn] channel={ch} failed: {exc}\n")
-        if args.prune_stale and "stable" in resolved_tags and "preview" in resolved_tags:
+        all_channels_resolved = (set(resolved_tags.keys()) | missing_channels) == {"stable", "preview"}
+        if args.prune_stale and resolved_tags and all_channels_resolved:
             for ch in ("stable", "preview"):
+                if ch not in resolved_tags:
+                    continue
                 t = resolved_tags[ch]
                 uploaded = [
                     str(a.get("name") or "").strip()
@@ -1322,12 +1385,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                     if isinstance(a, dict) and a.get("name")
                 ]
                 other_ch = "preview" if ch == "stable" else "stable"
+                extra_keep = [resolved_tags[other_ch], *args.keep_tag] if other_ch in resolved_tags else list(args.keep_tag)
                 prune_release_mirror(
                     client,
                     current_tag=t,
                     current_channel=ch,
                     uploaded_names=uploaded,
-                    keep_tags=[resolved_tags[other_ch], *args.keep_tag],
+                    keep_tags=extra_keep,
+                    allow_prune_missing_other=(other_ch in missing_channels),
                     purge_cf=args.purge_cf,
                     cf_api_token=cf_token,
                     cf_zone_id=cf_zone,
@@ -1353,6 +1418,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             prune_stale=args.prune_stale,
             keep_tags=args.keep_tag,
             skip_unchanged=not args.force,
+            local_cache_dir=local_cache_path,
         )
         return 0
 
@@ -1439,17 +1505,27 @@ def main(argv: Optional[list[str]] = None) -> int:
             if not name or not url.startswith("https://"):
                 continue
             dest = tmp_dir / name
-            print(f"[github download] {name} ...")
-            _download_url_to_file(url, dest, token=gh_token)
             raw_digest = str(a.get("digest") or "").strip()
             dm = SHA256_DIGEST_RE.match(raw_digest)
-            if dm:
-                expected_sha = dm.group(1).lower()
-                actual_sha = compute_sha256_file(dest)
-                if actual_sha != expected_sha:
-                    raise RuntimeError(
-                        f"SHA-256 mismatch for {name}: actual={actual_sha}, expected={expected_sha}"
-                    )
+            expected_sha = dm.group(1).lower() if dm else ""
+            expected_size = int(a.get("size") or 0)
+            reused_local = False
+            if local_cache_path is not None:
+                cached = Path(local_cache_path) / target_tag / name
+                if cached.is_file() and (expected_size <= 0 or cached.stat().st_size == expected_size):
+                    if not expected_sha or compute_sha256_file(cached).lower() == expected_sha:
+                        shutil.copy2(str(cached), str(dest))
+                        reused_local = True
+                        print(f"[local cache hit] {target_tag}/{name} (skipped GitHub download)")
+            if not reused_local:
+                print(f"[github download] {name} ...")
+                _download_url_to_file(url, dest, token=gh_token)
+                if expected_sha:
+                    actual_sha = compute_sha256_file(dest)
+                    if actual_sha != expected_sha:
+                        raise RuntimeError(
+                            f"SHA-256 mismatch for {name}: actual={actual_sha}, expected={expected_sha}"
+                        )
             overrides[name] = {
                 "github_url": url,
                 "updated_at": str(a.get("updated_at") or a.get("created_at") or ""),

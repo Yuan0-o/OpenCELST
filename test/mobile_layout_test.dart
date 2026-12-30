@@ -375,7 +375,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('选择历年真题'), findsOneWidget);
+    expect(find.text('选择试题'), findsOneWidget);
     await tester.tap(find.text('AI 生成新卷'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -697,7 +697,7 @@ void main() {
       expect(find.text('全部 (40)'), findsOneWidget);
       expect(find.text('2025'), findsWidgets);
       if (sz.width < 600) {
-        expect(find.text('选择历年真题'), findsOneWidget);
+        expect(find.text('选择试题'), findsOneWidget);
       }
       await tester.tap(find.widgetWithText(ChoiceChip, '2025'));
       await tester.pumpAndSettle();
@@ -2449,9 +2449,9 @@ void main() {
     expect(firstChipRect.top, greaterThanOrEqualTo(cardRect.top));
     expect(firstChipRect.bottom, lessThanOrEqualTo(cardRect.bottom));
 
-    // 3. Tapping "选择历年真题" opens the iOS bottom sheet and allows selecting a paper
-    expect(find.text('选择历年真题'), findsOneWidget);
-    await tester.tap(find.text('选择历年真题'));
+    // 3. Tapping "选择试题" opens the iOS bottom sheet and allows selecting a paper
+    expect(find.text('选择试题'), findsOneWidget);
+    await tester.tap(find.text('选择试题'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('搜索年份、卷别或话题'), findsOneWidget);
@@ -2465,7 +2465,7 @@ void main() {
     await tester.ensureVisible(find.widgetWithText(ChoiceChip, '2024'));
     await tester.tap(find.widgetWithText(ChoiceChip, '2024'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('选择历年真题'));
+    await tester.tap(find.text('选择试题'));
     await tester.pumpAndSettle();
     expect(find.text('2024 年真题'), findsOneWidget);
     expect(find.text('2026 年真题'), findsNothing);

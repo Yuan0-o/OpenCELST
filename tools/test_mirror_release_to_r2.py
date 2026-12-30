@@ -567,6 +567,104 @@ class MirrorReleaseToR2Tests(unittest.TestCase):
         self.assertIn("releases/preview/app-arm64-v8a-release.apk", objects)
         self.assertIn("releases/v1.1.0/OpenCELST-Setup-x64.exe", objects)
 
+    def test_local_cache_reuses_installer_and_prunes_missing_preview(self) -> None:
+        exe_bytes = b"stable-exe-v200"
+        exe_sha = hashlib.sha256(exe_bytes).hexdigest()
+        objects: dict[str, bytes] = {
+            "exercises/2026-A.zip": b"keep-exercise",
+            "releases/v1.0.0/OpenCELST-Setup-x64.exe": b"old-stable",
+            "releases/preview/app-arm64-v8a-release.apk": b"old-preview-apk",
+            "releases/preview/latest.json": json.dumps({"tag_name": "preview"}).encode("utf-8"),
+        }
+        download_calls: list[str] = []
+
+        def fake_req(method, url, *, body=b"", headers=None, timeout=60.0):
+            from urllib.parse import parse_qs, urlparse
+            u = urlparse(url)
+            rel_path = u.path.split("/rel-bkt/", 1)[-1]
+            if method == "GET" and rel_path == "":
+                qs = parse_qs(u.query)
+                prefix = (qs.get("prefix") or [""])[0]
+                matched = sorted(k for k in objects if k.startswith(prefix))
+                items = "".join(f"<Contents><Key>{k}</Key></Contents>" for k in matched)
+                xml = (
+                    '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                    f'<IsTruncated>false</IsTruncated>{items}</ListBucketResult>'
+                ).encode("utf-8")
+                return 200, {}, xml
+            if method == "GET":
+                if rel_path in objects:
+                    return 200, {}, objects[rel_path]
+                return 404, {}, b""
+            if method == "HEAD":
+                if rel_path in objects:
+                    return 200, {"content-length": str(len(objects[rel_path])), "etag": '"et"'}, b""
+                return 404, {}, b""
+            if method == "PUT":
+                objects[rel_path] = body
+                return 200, {"etag": '"et"'}, b""
+            if method == "DELETE":
+                objects.pop(rel_path, None)
+                return 204, {}, b""
+            return 405, {}, b""
+
+        fake_client = mr2.StdlibR2MirrorClient(
+            account_id="acct",
+            access_key_id="ak",
+            secret_access_key="sk",
+            bucket="rel-bkt",
+            public_base_url="https://dl.opencelst.cv",
+            requester=fake_req,
+            sleep_fn=lambda _: None,
+        )
+        fake_stable = {
+            "tag_name": "v2.0.0",
+            "name": "OpenCELST v2.0.0",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/v2.0.0",
+            "published_at": "2026-12-30T10:00:00Z",
+            "assets": [
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": len(exe_bytes),
+                    "digest": f"sha256:{exe_sha}",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v2.0.0/OpenCELST-Setup-x64.exe",
+                }
+            ],
+        }
+
+        def fake_fetch(_repo, ch, token=""):
+            if ch == "preview":
+                raise mr2.ChannelNotFoundError("no preview release")
+            return fake_stable
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td)
+            tag_dir = cache_dir / "v2.0.0"
+            tag_dir.mkdir(parents=True)
+            (tag_dir / "OpenCELST-Setup-x64.exe").write_bytes(exe_bytes)
+            with mock.patch.object(
+                mr2.StdlibR2MirrorClient, "from_env", return_value=fake_client
+            ), mock.patch.object(
+                mr2, "fetch_latest_channel_release", side_effect=fake_fetch
+            ), mock.patch.object(
+                mr2, "_download_url_to_file", side_effect=lambda u, d, token="": download_calls.append(u)
+            ):
+                rc = mr2.main([
+                    "--sync-latest-both",
+                    "--local-cache-dir", str(cache_dir),
+                    "--prune-stale",
+                    "--no-verify-public",
+                ])
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(download_calls, [])
+        self.assertIn("exercises/2026-A.zip", objects)
+        self.assertIn("releases/v2.0.0/OpenCELST-Setup-x64.exe", objects)
+        self.assertIn("releases/stable/latest.json", objects)
+        self.assertNotIn("releases/v1.0.0/OpenCELST-Setup-x64.exe", objects)
+        self.assertNotIn("releases/preview/app-arm64-v8a-release.apk", objects)
+        self.assertNotIn("releases/preview/latest.json", objects)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ class VimeoEmbedView extends StatefulWidget {
   final ValueChanged<int>? onDurationMs;
   final VoidCallback? onReady;
   final VoidCallback? onCompleted;
+  final VoidCallback? onEmbedFailed;
 
   const VimeoEmbedView({
     super.key,
@@ -44,6 +45,7 @@ class VimeoEmbedView extends StatefulWidget {
     this.onDurationMs,
     this.onReady,
     this.onCompleted,
+    this.onEmbedFailed,
   });
 
   @override
@@ -62,6 +64,10 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
   int _lastSyncMs = 0;
   bool _isReady = false;
   bool _isPlayingRemote = false;
+  bool _webFailed = false;
+  bool _readyReported = false;
+  bool _embedFailedReported = false;
+  Timer? _loadTimeoutTimer;
   bool _completed = false;
   bool _completedWhilePaused = false;
   bool _durationReported = false;
@@ -84,8 +90,11 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
     params['autopause'] = '0';
     params['badge'] = '0';
     params['controls'] = '0';
+    params['title'] = '0';
+    params['byline'] = '0';
+    params['portrait'] = '0';
+    params['playsinline'] = '1';
     if (widget.backgroundMode) {
-      params['background'] = '1';
       params['muted'] = '1';
       params['autoplay'] = '1';
       params['loop'] = '1';
@@ -93,6 +102,27 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
       params['muted'] = '1';
     }
     return Uri.https('player.vimeo.com', parsed.path, params).toString();
+  }
+
+  void _reportReadyOnce() {
+    if (_readyReported) return;
+    _readyReported = true;
+    widget.onReady?.call();
+  }
+
+  void _markWebFailed() {
+    _loadTimeoutTimer?.cancel();
+    _loadTimeoutTimer = null;
+    if (!_webFailed && mounted) {
+      setState(() => _webFailed = true);
+    } else {
+      _webFailed = true;
+    }
+    _reportReadyOnce();
+    if (!_embedFailedReported) {
+      _embedFailedReported = true;
+      widget.onEmbedFailed?.call();
+    }
   }
 
   void _handleExternalPauseChanged() {
@@ -132,6 +162,8 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
         ..allow = 'autoplay; fullscreen; picture-in-picture'
         ..allowFullscreen = true;
       iframe.style.setProperty('outline', 'none');
+      iframe.style.setProperty('opacity', '0');
+      iframe.style.setProperty('transition', 'opacity 220ms ease');
       iframe.style.setProperty(
         'pointer-events',
         widget.backgroundMode ? 'none' : 'auto',
@@ -149,6 +181,12 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
     });
 
     _msgSub = web.window.onMessage.listen(_handleWindowMessage);
+
+    _loadTimeoutTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && !_isReady && !_webFailed) {
+        _markWebFailed();
+      }
+    });
 
     _interpTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (!mounted) return;
@@ -189,6 +227,7 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
     _sendCommand('addEventListener', 'play');
     _sendCommand('addEventListener', 'pause');
     _sendCommand('addEventListener', 'ended');
+    _sendCommand('addEventListener', 'error');
   }
 
   void _applyAudioAndPlaybackState({bool seek = false}) {
@@ -237,14 +276,28 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
       final pid = obj['player_id']?.toString();
       if (pid != null && pid.isNotEmpty && pid != _viewType) return;
       final evt = obj['event']?.toString();
+      if (evt == 'error') {
+        _markWebFailed();
+        return;
+      }
       if (evt == 'ready') {
+        _loadTimeoutTimer?.cancel();
+        _loadTimeoutTimer = null;
         _isReady = true;
+        _iframe?.style.setProperty('opacity', '1');
         _subscribeEvents();
         _applyAudioAndPlaybackState(seek: widget.startMs > 0);
-        widget.onReady?.call();
+        _reportReadyOnce();
         return;
       }
       if (evt == 'play') {
+        _loadTimeoutTimer?.cancel();
+        _loadTimeoutTimer = null;
+        if (!_isReady) {
+          _isReady = true;
+          _iframe?.style.setProperty('opacity', '1');
+          _reportReadyOnce();
+        }
         _isPlayingRemote = true;
         if (!_effectivePlaying) {
           _lastSyncAt = null;
@@ -260,6 +313,13 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
         return;
       }
       if (evt == 'timeupdate') {
+        if (!_isReady) {
+          _loadTimeoutTimer?.cancel();
+          _loadTimeoutTimer = null;
+          _isReady = true;
+          _iframe?.style.setProperty('opacity', '1');
+          _reportReadyOnce();
+        }
         final data = obj['data'];
         if (data is Map) {
           final secs = (data['seconds'] as num?)?.toDouble();
@@ -360,6 +420,7 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
   @override
   void dispose() {
     widget.pauseListenable?.removeListener(_handleExternalPauseChanged);
+    _loadTimeoutTimer?.cancel();
     _interpTimer?.cancel();
     _msgSub?.cancel();
     super.dispose();
@@ -379,7 +440,7 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
           )
         else
           const ColoredBox(color: Colors.black),
-        HtmlElementView(viewType: _viewType),
+        if (!_webFailed) HtmlElementView(viewType: _viewType),
       ],
     );
   }

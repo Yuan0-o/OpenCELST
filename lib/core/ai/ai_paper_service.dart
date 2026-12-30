@@ -15,6 +15,7 @@ import '../models/exam_result.dart';
 import '../papers/paper_repository.dart';
 import '../xfyun/xf_spark_grader.dart';
 import 'ai_provider_channel.dart';
+import 'assistant_service.dart';
 import 'azure_tts_client.dart';
 import 'base_model_settings.dart';
 import 'edge_tts_client.dart';
@@ -1738,12 +1739,25 @@ class AiPaperService {
     };
     final clientId = await _getOrCreateClientId();
     final modelSettings = await BaseModelSettings.load();
+    final customCfg = await AssistantCustomLlm.load();
+    final useCustomPaper =
+        BaseModelCatalog.isCustomModelId(modelSettings.paperModelId) &&
+            customCfg.isActive &&
+            customCfg.apiKey.trim().isNotEmpty;
     final body = jsonEncode({
       'paper_id': paperId,
       'difficulty': difficulty.code,
       'section': section.code,
       'client_id': clientId,
       'model': modelSettings.paperModelId,
+      if (useCustomPaper)
+        'custom_llm': {
+          'protocol': customCfg.protocol,
+          'base_url': customCfg.baseUrl.trim(),
+          'api_key': customCfg.apiKey.trim(),
+          'model':
+              BaseModelCatalog.extractCustomModelName(modelSettings.paperModelId),
+        },
     });
     final exitGuard = installWebJobExitGuard(
       cancelUrl: '$base/api/generate-paper/jobs/cancel',
@@ -2429,6 +2443,11 @@ class AiPaperService {
       final token = _config.apiToken.trim();
       final authTok = kIsWeb ? null : _authTokenProvider?.call()?.trim();
       final modelSettings = await BaseModelSettings.load();
+      final customCfg = await AssistantCustomLlm.load();
+      final useCustomPaper =
+          BaseModelCatalog.isCustomModelId(modelSettings.paperModelId) &&
+              customCfg.isActive &&
+              customCfg.apiKey.trim().isNotEmpty;
       final resp = await client
           .post(
             Uri.parse('$base/api/generate-paper/script'),
@@ -2445,6 +2464,15 @@ class AiPaperService {
               'section': section.code,
               if (modelSettings.paperModelId.trim().isNotEmpty)
                 'model': modelSettings.paperModelId.trim(),
+              if (useCustomPaper)
+                'custom_llm': {
+                  'protocol': customCfg.protocol,
+                  'base_url': customCfg.baseUrl.trim(),
+                  'api_key': customCfg.apiKey.trim(),
+                  'model': BaseModelCatalog.extractCustomModelName(
+                    modelSettings.paperModelId,
+                  ),
+                },
             }),
           )
           .timeout(const Duration(seconds: 120));

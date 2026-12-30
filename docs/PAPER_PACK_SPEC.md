@@ -19,7 +19,7 @@ my-paper.zip
     │   └── subtitles.srt         # 【可选】Part A 外挂 SRT/VTT 字幕（manifest 未填 subtitles 时自动解析）
     ├── partB/                    # section 为 full 或 part_b 时使用
     │   ├── dialogue.mp3          # 【必填】Part B 双人对话音频（单遍，考试中播放 1 遍）
-    │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（单遍，考试中播放 2 遍，间隔 2.7s）
+    │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（单遍，考试中播放 2 遍，间隔 5s）
     │   ├── reply2.mp3            # 【必填】三问第 2 题电脑回答音频
     │   ├── reply3.mp3            # 【必填】三问第 3 题电脑回答音频
     │   ├── question1.mp3         # 【必填】五答第 1 题英文提问音频（仅题目本体，不含引导语）
@@ -233,5 +233,5 @@ my-paper.zip
 
 内置 48 套真题 JSON 指向远端合轨 `partB.m4a`（已包含电脑回答两遍播报与五答引导语）：
 
-- 客户端自动区分：**`.zip` 单段音频**默认三问电脑回答播 **2 遍（间隔 2.7s）**、五答先播内置引导语再停 **2.7s** 后播问题 **1 遍**；
+- 客户端自动区分：**`.zip` 单段音频**默认三问电脑回答播 **2 遍（间隔 5s）**、五答先播内置引导语再停 **2.7s** 后播问题 **1 遍**；
 - **内置真题远端合轨片段**（`replyEndSec - replyStartSec >= 20s` 或存在 `questionStartSec/questionEndSec`）自动按 `1` 遍 / `includesLeadIn: true` 播放，避免重复播报。

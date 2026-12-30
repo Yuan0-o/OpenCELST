@@ -27,6 +27,7 @@ flowchart LR
     Single["singleStream 管线\nmedia_kit + httpHeaders + 时间窗切片\n(VPS 直链 / B站 / 本地字节)"]
     Playlist["clipPlaylist 管线\n静音高清长视频流\n+ BoostedAudioPlayer / Stopwatch 主时钟"]
     YTEmbed["youtubeEmbed 管线\nyoutube-nocookie.com IFrame API\npostMessage 双向控制"]
+    VimeoEmbed["vimeoEmbed 管线\nplayer.vimeo.com 官方嵌入\n无本地字节缓存"]
   end
 
   Real --> Cache
@@ -36,11 +37,13 @@ flowchart LR
   DirectAPI --> Cache
   VPS --> Cache
   YT --> YTEmbed
+  AI --> VimeoEmbed
   Cache --> Single
   Cache --> Playlist
   Single --> Overlay["统一叠加层\n消音跟读徽章 + 毫秒级 SubtitleCue 字幕"]
   Playlist --> Overlay
   YTEmbed --> Overlay
+  VimeoEmbed --> Overlay
 ```
 
 ---
@@ -121,7 +124,7 @@ flowchart LR
 ```json
 {
   "provider": "direct_url | bilibili | youtube | pexels | pixabay | coverr | vimeo | europeana | wikimedia | stock_playlist",
-  "mode": "single_stream | clip_playlist | youtube_embed",
+  "mode": "single_stream | clip_playlist | youtube_embed | vimeo_embed",
   "hasAudioTrack": true,
   "bvid": null,
   "cid": null,

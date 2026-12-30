@@ -10,6 +10,7 @@ import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/navigation/web_focus_guard.dart';
+import '../../core/system/screen_wakelock.dart';
 import '../../core/video/video_source_resolver.dart';
 import '../../core/xfyun/celst_evaluator.dart';
 import '../theme/celst_theme.dart';
@@ -119,7 +120,7 @@ const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
 ///   -> Ask Prompt -> 3x [20s prep -> 10s beep & record -> Reply (2x with 5s gap)]
 ///   -> Ans Prompt -> 5x [Lead-in -> 2.7s -> Question (1x) -> 10s prep -> 10s beep & record]
 /// - Part C Intro -> Synopsis Read (15s) -> Story 1 -> 5s -> Story 2 -> Prep (60s)
-///   -> Retell Prompt -> 5s -> Beep & Record (120s, synopsis + keywords visible)
+///   -> Retell Prompt -> 5s -> Beep & Record (120s, synopsis + keywords hidden during recording)
 /// - Batch upload & AI grading -> Score report
 ///
 /// Composite remote real-exam `partB.m4a` segments automatically play reply=1x and
@@ -187,27 +188,28 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   DateTime? _lastSubtitleTick;
 
   // Pause, speed & unified virtual clock state
+  static const double kWelcomeIntroSpeedFactor = 1.02;
+  static const double kPartIntroSpeedFactor = 1.06;
   static const double kOfficialPromptSpeedFactor = 1.08;
   bool _isPaused = false;
   double _playbackSpeed = 1.0;
 
-  bool get _isOfficialPromptStage =>
-      _stage == _Stage.examIntro ||
-      _stage == _Stage.aIntro ||
-      _stage == _Stage.aPrepPrompt ||
-      _stage == _Stage.aListenAgainPrompt ||
-      _stage == _Stage.aRecordPrompt ||
-      _stage == _Stage.bIntro ||
-      _stage == _Stage.bAskPrompt ||
-      _stage == _Stage.bAnsPrompt ||
-      _stage == _Stage.bAnsLead ||
-      _stage == _Stage.cIntro ||
-      _stage == _Stage.cRetellPrompt;
+  double _promptSpeedFactorForStage(_Stage stage) => switch (stage) {
+        _Stage.examIntro => kWelcomeIntroSpeedFactor,
+        _Stage.aIntro || _Stage.bIntro || _Stage.cIntro => kPartIntroSpeedFactor,
+        _Stage.aPrepPrompt ||
+        _Stage.aListenAgainPrompt ||
+        _Stage.aRecordPrompt ||
+        _Stage.bAskPrompt ||
+        _Stage.bAnsPrompt ||
+        _Stage.bAnsLead ||
+        _Stage.cRetellPrompt =>
+          kOfficialPromptSpeedFactor,
+        _ => 1.0,
+      };
 
-  double get _effectivePlayerRate => (_isOfficialPromptStage
-          ? _playbackSpeed * kOfficialPromptSpeedFactor
-          : _playbackSpeed)
-      .clamp(0.5, 2.5);
+  double get _effectivePlayerRate =>
+      (_playbackSpeed * _promptSpeedFactorForStage(_stage)).clamp(0.5, 2.5);
   bool _waitingForMedia = false;
   bool _videoClockActive = false;
   int _totalMs = 10000;
@@ -308,6 +310,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(ScreenWakelock.acquire());
     _ownsPlayer = widget.audioPlayer == null;
     _ownsRecorder = widget.recorder == null;
     _player = widget.audioPlayer ?? BoostedAudioPlayer();
@@ -411,6 +414,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   @override
   void dispose() {
+    unawaited(ScreenWakelock.release());
     _stageEpoch += 1;
     final resumeWaiter = _resumeCompleter;
     _resumeCompleter = null;
@@ -888,7 +892,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     int epoch, {
     required int fallbackMs,
   }) async {
-    final scaledFallbackMs = (fallbackMs / kOfficialPromptSpeedFactor).round();
+    final speedFactor = _promptSpeedFactorForStage(_stage);
+    final scaledFallbackMs = (fallbackMs / speedFactor).round();
     setState(() {
       _waitingForMedia = true;
       _totalMs = scaledFallbackMs;
@@ -904,7 +909,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       await _player.setVolume(_volume);
       await _player.setPlaybackRate(
-        (_playbackSpeed * kOfficialPromptSpeedFactor).clamp(0.5, 2.5),
+        (_playbackSpeed * speedFactor).clamp(0.5, 2.5),
       );
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused && !(await _waitUntilResumed(epoch))) return;
@@ -916,7 +921,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       final rawMs = (dur != null && dur.inMilliseconds >= 500)
           ? dur.inMilliseconds
           : fallbackMs;
-      final exactMs = (rawMs / kOfficialPromptSpeedFactor).round();
+      final exactMs = (rawMs / speedFactor).round();
       _startVirtualCountdown(exactMs, graceMs: 1500);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
@@ -1171,7 +1176,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
     switch (next) {
       case _Stage.examIntro:
-        unawaited(_playSystemPrompt('exam_intro', 'assets/audio/exam_intro.mp3', epoch, fallbackMs: 59343));
+        unawaited(_playSystemPrompt('exam_intro', 'assets/audio/exam_intro.mp3', epoch, fallbackMs: 59650));
 
       // Part A
       case _Stage.aIntro:
@@ -3341,7 +3346,45 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           ('复述', inRecord, false),
         ]),
         SizedBox(height: desktop ? 20 : 10),
-        if (desktop)
+        if (inRecord)
+          Expanded(
+            child: Center(
+              child: Container(
+                width: double.infinity,
+                constraints: BoxConstraints(maxWidth: desktop ? 560 : double.infinity),
+                padding: EdgeInsets.symmetric(
+                  vertical: desktop ? 44 : 32,
+                  horizontal: desktop ? 28 : 20,
+                ),
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(desktop ? 12 : 10),
+                  border: Border.all(color: p.border),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.mic_rounded,
+                      size: desktop ? 56 : 46,
+                      color: _micReady ? p.red : p.orange,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      _micReady ? '正在录音 · 请开始故事复述' : '开启麦克风...',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: desktop ? 20 : 17,
+                        fontWeight: FontWeight.w700,
+                        color: _micReady ? p.red : p.orange,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else if (desktop)
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,

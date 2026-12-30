@@ -21,6 +21,7 @@ class VimeoEmbedView extends StatefulWidget {
   final ValueChanged<int>? onDurationMs;
   final VoidCallback? onReady;
   final VoidCallback? onCompleted;
+  final VoidCallback? onEmbedFailed;
 
   const VimeoEmbedView({
     super.key,
@@ -39,6 +40,7 @@ class VimeoEmbedView extends StatefulWidget {
     this.onDurationMs,
     this.onReady,
     this.onCompleted,
+    this.onEmbedFailed,
   });
 
   @override

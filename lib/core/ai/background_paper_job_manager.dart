@@ -152,6 +152,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
   })? systemNotificationOverride;
 
   final List<BackgroundPaperJob> _jobs = [];
+  final List<({CelstPaper paper, String section})> _completedPapers = [];
   final Set<String> _notifiedTerminalIds = {};
   final Set<String> _notifiedPaperIds = {};
   final Map<String, CelstPaper> _downloadedPapers = {};
@@ -184,6 +185,19 @@ class BackgroundPaperJobManager extends ChangeNotifier {
   List<BackgroundPaperJob> get visibleJobs => activeJobs;
 
   bool get hasActiveJob => _jobs.any((j) => j.isActive);
+
+  /// Session-scoped list of completed AI papers (newest-first, deduplicated by id).
+  List<({CelstPaper paper, String section})> get completedPapers =>
+      List.unmodifiable(_completedPapers);
+
+  void _rememberCompletedPaper(CelstPaper paper, String section) {
+    final resolvedSec = examSectionKey(parseExamSectionKey(section));
+    _completedPapers.removeWhere((item) => item.paper.id == paper.id);
+    _completedPapers.insert(0, (paper: paper, section: resolvedSec));
+    if (_completedPapers.length > 20) {
+      _completedPapers.removeRange(20, _completedPapers.length);
+    }
+  }
 
   ReadyAiPaperPrompt? get pendingReadyPrompt =>
       _pendingReadyPrompts.isEmpty ? null : _pendingReadyPrompts.first;
@@ -401,6 +415,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     bool sendSystemNotification = true,
   }) {
     final resolvedSec = examSectionKey(parseExamSectionKey(section));
+    _rememberCompletedPaper(paper, resolvedSec);
     final jid = _resolveJobIdForPaper(paper.id, jobId);
     if (jid.isNotEmpty) {
       _downloadedPapers[jid] = paper;
@@ -530,6 +545,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     _pollTimer?.cancel();
     _pollTimer = null;
     _jobs.clear();
+    _completedPapers.clear();
     _downloadedPapers.clear();
     _dismissedIds.clear();
     _ingestedPaperJobIds.clear();
@@ -610,6 +626,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
             paper != null &&
             !_ingestedPaperJobIds.contains(jid)) {
           _ingestedPaperJobIds.add(jid);
+          _rememberCompletedPaper(paper, sec);
           onPaperReady?.call(paper, sec, jid);
         }
 

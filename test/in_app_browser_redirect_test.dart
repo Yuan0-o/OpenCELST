@@ -535,16 +535,12 @@ void main() {
       );
       expect(
         browserSearchEngineFromId('bing_global'),
-        BrowserSearchEngine.bingGlobal,
+        BrowserSearchEngine.bing,
       );
       expect(browserSearchEngineFromId('unknown'), BrowserSearchEngine.bing);
       expect(
         buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.bing),
         'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
-      );
-      expect(
-        buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.bingGlobal),
-        'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&ensearch=1&setmkt=zh-SG&setlang=zh-Hans',
       );
       expect(
         buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.baidu),
@@ -1119,11 +1115,26 @@ void main() {
         );
         await settleBounded(tester);
 
-        await tester.tap(find.byKey(const Key('browser-engine-chip-bing_global')));
+        expect(
+          find.byKey(const Key('browser-engine-chip-bing_global')),
+          findsNothing,
+        );
+        expect(BrowserSearchEngine.values.length, 4);
+        final yBing = tester
+            .getCenter(find.byKey(const Key('browser-engine-chip-bing')))
+            .dy;
+        for (final eng in BrowserSearchEngine.values) {
+          final y = tester
+              .getCenter(find.byKey(Key('browser-engine-chip-${eng.id}')))
+              .dy;
+          expect((y - yBing).abs(), lessThan(1.0));
+        }
+
+        await tester.tap(find.byKey(const Key('browser-engine-chip-baidu')));
         await settleBounded(tester);
         expect(
           InAppBrowserStore.instance.searchEngine,
-          BrowserSearchEngine.bingGlobal,
+          BrowserSearchEngine.baidu,
         );
 
         await tester.enterText(
@@ -1136,7 +1147,7 @@ void main() {
 
         expect(
           requestedUrl,
-          'https://www.bing.com/search?q=Gemini&ensearch=1&setmkt=zh-SG&setlang=zh-Hans',
+          'https://m.baidu.com/s?word=Gemini',
         );
 
         await tester.tap(find.byKey(const Key('chrome-more-menu-button')));

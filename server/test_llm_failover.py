@@ -1006,6 +1006,120 @@ class LlmFailoverTests(unittest.TestCase):
         self.assertEqual(fb.weights, {"spark": 1.0})
         self.assertTrue(any("deepseek" in e for e in fb.errors))
 
+    def test_custom_model_id_case_preservation_and_protocols(self) -> None:
+        self.assertEqual(
+            lf.normalize_model_id("custom:Claude-3.5-Sonnet"),
+            "custom:Claude-3.5-Sonnet",
+        )
+
+        # Anthropic & Gemini mocked generation
+        async def anth_handler(url, body, headers):
+            self.assertIn("/v1/messages", url)
+            self.assertEqual(headers["x-api-key"], "sk-anth")
+            self.assertEqual(body["model"], "Claude-3.5-Sonnet")
+            return _FakeResponse(
+                200,
+                {"content": [{"type": "text", "text": '{"ok": true, "via": "anthropic"}'}]},
+            )
+
+        fake_anth, _ = _install_fake_httpx(anth_handler)
+        anth_spec = lf.ProviderSpec(
+            name="custom:Claude-3.5-Sonnet",
+            display="custom (Claude-3.5-Sonnet)",
+            kind="anthropic",
+            api_key="sk-anth",
+            model="Claude-3.5-Sonnet",
+            base_url="https://api.anthropic.com/v1",
+            provider_id="custom:Claude-3.5-Sonnet",
+        )
+        with mock.patch.dict(sys.modules, {"httpx": fake_anth}):
+            res_anth = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=_parse_json_obj,
+                    custom_spec=anth_spec,
+                    log_fn=lambda _m: None,
+                )
+            )
+        self.assertEqual(res_anth.parsed["via"], "anthropic")
+
+        async def gem_handler(url, body, _headers):
+            self.assertIn(":generateContent?key=sk-gem", url)
+            self.assertIn("gemini-2.0-flash", url)
+            return _FakeResponse(
+                200,
+                {"candidates": [{"content": {"parts": [{"text": '{"ok": true, "via": "gemini"}'}]}}]},
+            )
+
+        fake_gem, _ = _install_fake_httpx(gem_handler)
+        gem_spec = lf.ProviderSpec(
+            name="custom:gemini-2.0-flash",
+            display="custom (gemini-2.0-flash)",
+            kind="gemini",
+            api_key="sk-gem",
+            model="gemini-2.0-flash",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            provider_id="custom:gemini-2.0-flash",
+        )
+        with mock.patch.dict(sys.modules, {"httpx": fake_gem}):
+            res_gem = asyncio.run(
+                lf.generate_with_failover(
+                    prompt_text="make paper",
+                    system_text="sys",
+                    parse_fn=_parse_json_obj,
+                    custom_spec=gem_spec,
+                    log_fn=lambda _m: None,
+                )
+            )
+        self.assertEqual(res_gem.parsed["via"], "gemini")
+
+        # Weighted grading mixing built-in spark + custom OpenAI model
+        env_spark = {"SPARK_API_KEY": "ak-x2-key"}
+
+        async def mix_handler(url, body, _headers):
+            if "api.custom.example" in url:
+                self.assertEqual(body["model"], "gpt-4o")
+                return _FakeResponse(
+                    200,
+                    {"choices": [{"message": {"content": json.dumps({"score": 16.0, "hit": ["k2"], "missed": [], "feedback": "custom"})}}]},
+                )
+            return _FakeResponse(
+                200,
+                {"choices": [{"message": {"content": json.dumps({"score": 20.0, "hit": ["k1"], "missed": ["k2"], "feedback": "spark"})}}]},
+            )
+
+        fake_mix, _ = _install_fake_httpx(mix_handler)
+        custom_spec = lf.ProviderSpec(
+            name="custom:gpt-4o",
+            display="custom (gpt-4o)",
+            kind="openai_compat",
+            api_key="sk-custom",
+            model="gpt-4o",
+            base_url="https://api.custom.example/v1",
+            provider_id="custom:gpt-4o",
+        )
+        with mock.patch.dict(sys.modules, {"httpx": fake_mix}), mock.patch.object(
+            lf, "build_custom_provider_spec", new=mock.AsyncMock(return_value=custom_spec)
+        ):
+            mixed = asyncio.run(
+                lf.grade_open_weighted(
+                    prompt_text="grade",
+                    system_text="sys",
+                    parse_fn=lambda raw: json.loads(raw),
+                    full_score=24.0,
+                    key_points=["k1", "k2"],
+                    env=env_spark,
+                    model_weights={"spark": 0.5, "custom:gpt-4o": 0.5},
+                    custom_llm={"protocol": "openai", "base_url": "https://api.custom.example/v1", "api_key": "sk-custom"},
+                    log_fn=lambda _m: None,
+                )
+            )
+        self.assertEqual(mixed.strategy, "weighted_ensemble")
+        self.assertEqual(mixed.score, 18.0)
+        self.assertIn("spark", mixed.components)
+        self.assertIn("custom:gpt-4o", mixed.components)
+
 
 if __name__ == "__main__":
     unittest.main()

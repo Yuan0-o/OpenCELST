@@ -647,11 +647,29 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
         for (final s in _baseModels.selectedCustomModels)
           if (!list.contains(s)) s,
       ];
+      final nextBase = _baseModels.setSelectedCustomModels(merged);
+      final defaultModel =
+          _modelCtrl.text.trim().isNotEmpty ? _modelCtrl.text.trim() : (merged.isNotEmpty ? merged.first : '');
+      if (_modelCtrl.text.trim().isEmpty && defaultModel.isNotEmpty) {
+        _modelCtrl.text = defaultModel;
+      }
       setState(() {
         _fetchedCustomModels = merged;
+        _baseModels = nextBase;
         _fetchingModels = false;
         _fetchModelsError = list.isEmpty ? '接口未返回可用模型' : null;
       });
+      if (list.isNotEmpty) {
+        final cfg = AssistantCustomLlm(
+          enabled: _useCustom,
+          protocol: _customProtocol,
+          baseUrl: url,
+          apiKey: key,
+          model: defaultModel,
+        );
+        unawaited(cfg.save());
+        unawaited(nextBase.save());
+      }
     } on AssistantException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -667,12 +685,31 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     }
   }
 
+  void _persistCustomConfigIfValid(String selectedId) {
+    if (!BaseModelCatalog.isCustomModelId(selectedId) || !_useCustom) return;
+    final url = _baseUrlCtrl.text.trim();
+    final key = _apiKeyCtrl.text.trim();
+    if (!url.startsWith('https://') || key.isEmpty) return;
+    final extracted = BaseModelCatalog.extractCustomModelName(selectedId);
+    final cfg = AssistantCustomLlm(
+      enabled: true,
+      protocol: _customProtocol,
+      baseUrl: url,
+      apiKey: key,
+      model: _modelCtrl.text.trim().isNotEmpty
+          ? _modelCtrl.text.trim()
+          : extracted,
+    );
+    unawaited(cfg.save());
+  }
+
   void _selectPaperModel(String id) {
     if (_baseModels.paperModelId == id) return;
     triggerIosHaptic(selection: true);
     final next = _baseModels.selectPaperModel(id);
     setState(() => _baseModels = next);
     unawaited(next.save());
+    _persistCustomConfigIfValid(id);
   }
 
   void _selectAssistantModel(String id) {
@@ -681,6 +718,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     final next = _baseModels.selectAssistantModel(id);
     setState(() => _baseModels = next);
     unawaited(next.save());
+    _persistCustomConfigIfValid(id);
   }
 
   void _toggleGradingModel(String id) {
@@ -693,6 +731,9 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     final next = _baseModels.toggleGradingModel(id);
     setState(() => _baseModels = next);
     unawaited(next.save());
+    if (!isSelected) {
+      _persistCustomConfigIfValid(id);
+    }
   }
 
   void _equalizeGradingWeights() {
@@ -718,6 +759,270 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     );
   }
 
+  Future<void> _showSingleModelPickerDialog({
+    required String title,
+    required List<BaseModelInfo> models,
+    required String selectedId,
+    required ValueChanged<String> onSelect,
+  }) async {
+    var query = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final q = query.trim().toLowerCase();
+            final filtered = q.isEmpty
+                ? models
+                : models
+                    .where(
+                      (m) =>
+                          m.name.toLowerCase().contains(q) ||
+                          m.id.toLowerCase().contains(q),
+                    )
+                    .toList(growable: false);
+            return CelstAlertDialog(
+              material: GlassMaterial.modal,
+              maxWidth: 420,
+              scrollable: false,
+              title: Text(title, style: IosText.headline(color: p.label)),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 360,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      autocorrect: false,
+                      style: IosText.subheadline(color: p.label),
+                      decoration: celstGlassInputDecoration(
+                        p,
+                        hintText: '搜索模型名称',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 18,
+                          color: p.secondaryLabel,
+                        ),
+                      ),
+                      onChanged: (v) => setDlg(() => query = v),
+                    ),
+                    const SizedBox(height: IosSpacing.s12),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: Text(
+                                '无匹配模型',
+                                style:
+                                    IosText.footnote(color: p.secondaryLabel),
+                              ),
+                            )
+                          : ListView.separated(
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) => Divider(
+                                height: 0.5,
+                                thickness: 0.5,
+                                color: p.separator,
+                              ),
+                              itemBuilder: (_, idx) {
+                                final m = filtered[idx];
+                                final selected = m.id == selectedId;
+                                return InkWell(
+                                  onTap: () {
+                                    onSelect(m.id);
+                                    Navigator.of(ctx).pop();
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: IosSpacing.s8,
+                                      vertical: IosSpacing.s12,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            m.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: IosText.subheadline(
+                                              color: selected
+                                                  ? p.accent
+                                                  : p.label,
+                                            ).copyWith(
+                                              fontWeight: selected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: IosSpacing.s8),
+                                        Icon(
+                                          selected
+                                              ? Icons.check_circle_rounded
+                                              : Icons
+                                                  .radio_button_unchecked_rounded,
+                                          size: 20,
+                                          color: selected
+                                              ? p.accent
+                                              : p.tertiaryLabel,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('关闭'),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showGradingModelsPickerDialog(
+    List<BaseModelInfo> models,
+  ) async {
+    var query = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final q = query.trim().toLowerCase();
+            final filtered = q.isEmpty
+                ? models
+                : models
+                    .where(
+                      (m) =>
+                          m.name.toLowerCase().contains(q) ||
+                          m.id.toLowerCase().contains(q),
+                    )
+                    .toList(growable: false);
+            return CelstAlertDialog(
+              material: GlassMaterial.modal,
+              maxWidth: 420,
+              scrollable: false,
+              title: Text(
+                '选择评分模型',
+                style: IosText.headline(color: p.label),
+              ),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 360,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      autocorrect: false,
+                      style: IosText.subheadline(color: p.label),
+                      decoration: celstGlassInputDecoration(
+                        p,
+                        hintText: '搜索模型名称',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 18,
+                          color: p.secondaryLabel,
+                        ),
+                      ),
+                      onChanged: (v) => setDlg(() => query = v),
+                    ),
+                    const SizedBox(height: IosSpacing.s12),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: Text(
+                                '无匹配模型',
+                                style:
+                                    IosText.footnote(color: p.secondaryLabel),
+                              ),
+                            )
+                          : ListView.separated(
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) => Divider(
+                                height: 0.5,
+                                thickness: 0.5,
+                                color: p.separator,
+                              ),
+                              itemBuilder: (_, idx) {
+                                final m = filtered[idx];
+                                final isSelected =
+                                    _baseModels.isGradingModelSelected(m.id);
+                                return InkWell(
+                                  onTap: () {
+                                    _toggleGradingModel(m.id);
+                                    setDlg(() {});
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: IosSpacing.s8,
+                                      vertical: IosSpacing.s12,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            m.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: IosText.subheadline(
+                                              color: isSelected
+                                                  ? p.accent
+                                                  : p.label,
+                                            ).copyWith(
+                                              fontWeight: isSelected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: IosSpacing.s8),
+                                        Icon(
+                                          isSelected
+                                              ? Icons.check_circle_rounded
+                                              : Icons
+                                                  .radio_button_unchecked_rounded,
+                                          size: 20,
+                                          color: isSelected
+                                              ? p.accent
+                                              : p.tertiaryLabel,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('完成'),
+                  isDefault: true,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildSingleSelectSection({
     required CelstPalette p,
     required String header,
@@ -726,6 +1031,35 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     required Key Function(String id) rowKeyBuilder,
     required ValueChanged<String> onSelect,
   }) {
+    if (models.length > 3) {
+      final active = BaseModelCatalog.findById(selectedId, models) ?? models.first;
+      final activeIdx = models.indexWhere((m) => m.id == active.id);
+      return CelstGroupedList(
+        header: header,
+        children: [
+          CelstGroupedRow(
+            key: rowKeyBuilder(active.id),
+            icon: _modelIcon(active),
+            iconBg: _modelColor(p, active, activeIdx < 0 ? 0 : activeIdx),
+            title: active.name,
+            subtitle: active.subtitle,
+            trailing: Icon(
+              Icons.unfold_more_rounded,
+              size: 20,
+              color: p.secondaryLabel,
+            ),
+            onTap: () => unawaited(
+              _showSingleModelPickerDialog(
+                title: header.split('·').first.trim(),
+                models: models,
+                selectedId: active.id,
+                onSelect: onSelect,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return CelstGroupedList(
       header: header,
       children: [
@@ -879,14 +1213,18 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                 ),
                 Divider(height: 0.5, thickness: 0.5, color: p.separator),
               ],
-              for (var i = 0; i < models.length; i++) ...[
-                _buildGradingModelItem(
-                  p: p,
-                  info: models[i],
-                  color: _modelColor(p, models[i], i),
-                  selectedCount: selectedCount,
-                ),
-                if (i < models.length - 1)
+              if (models.length > 3) ...[
+                for (var j = 0; j < selectedModels.length; j++) ...[
+                  _buildGradingModelItem(
+                    p: p,
+                    info: selectedModels[j].$2,
+                    color: _modelColor(
+                      p,
+                      selectedModels[j].$2,
+                      selectedModels[j].$1,
+                    ),
+                    selectedCount: selectedCount,
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(left: 52),
                     child: Divider(
@@ -895,7 +1233,38 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                       color: p.separator,
                     ),
                   ),
-              ],
+                ],
+                CelstGroupedRow(
+                  icon: Icons.tune_rounded,
+                  iconBg: p.accent,
+                  title: '选择评分模型',
+                  subtitle: '已选 $selectedCount 个模型',
+                  trailing: Icon(
+                    Icons.unfold_more_rounded,
+                    size: 20,
+                    color: p.secondaryLabel,
+                  ),
+                  onTap: () =>
+                      unawaited(_showGradingModelsPickerDialog(models)),
+                ),
+              ] else
+                for (var i = 0; i < models.length; i++) ...[
+                  _buildGradingModelItem(
+                    p: p,
+                    info: models[i],
+                    color: _modelColor(p, models[i], i),
+                    selectedCount: selectedCount,
+                  ),
+                  if (i < models.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 52),
+                      child: Divider(
+                        height: 0.5,
+                        thickness: 0.5,
+                        color: p.separator,
+                      ),
+                    ),
+                ],
             ],
           ),
         ),
@@ -1038,6 +1407,18 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       }
     }
     setState(() => _saving = true);
+    final mergedCustom = <String>[
+      ..._fetchedCustomModels,
+      if (_modelCtrl.text.trim().isNotEmpty &&
+          !_fetchedCustomModels.contains(_modelCtrl.text.trim()))
+        _modelCtrl.text.trim(),
+    ];
+    final validIds = _useCustom
+        ? mergedCustom.map(BaseModelCatalog.customModelId).toSet()
+        : const <String>{};
+    final updatedBase = _baseModels
+        .setSelectedCustomModels(mergedCustom)
+        .pruneUnavailableCustomModels(validIds);
     final cfg = AssistantCustomLlm(
       enabled: _useCustom,
       protocol: _customProtocol,
@@ -1046,16 +1427,22 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       model: _modelCtrl.text.trim(),
     );
     await cfg.save();
-    await _baseModels.save();
+    await updatedBase.save();
     if (!mounted) return;
-    setState(() => _saving = false);
+    setState(() {
+      _baseModels = updatedBase;
+      _saving = false;
+    });
     final assistantName = BaseModelCatalog.displayNameFor(
-      _baseModels.assistantModelId,
-      _catalog,
+      updatedBase.assistantModelId,
+      BaseModelCatalog.mergeWithCustomModels(
+        _catalog,
+        customEnabled: _useCustom,
+        protocol: _customProtocol,
+        customModels: mergedCustom,
+      ),
     );
-    CelstToast.show(context, cfg.isActive
-              ? '已保存模型配置（助手自定义：${cfg.model.isEmpty ? "默认模型" : cfg.model}）'
-              : '已保存底层模型配置（助手：$assistantName）',);
+    CelstToast.show(context, '已保存底层模型配置（助手：$assistantName）');
   }
 
   Future<void> _resetDefault() async {
@@ -1078,15 +1465,36 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final p = CelstColors.of(context);
-    final paperModels =
-        BaseModelCatalog.forCapability(AiCapability.paperGeneration, _catalog);
-    final gradingModels =
-        BaseModelCatalog.forCapability(AiCapability.openGrading, _catalog);
-    final assistantModels =
-        BaseModelCatalog.forCapability(AiCapability.assistant, _catalog);
+    final customReady = _useCustom &&
+        _baseUrlCtrl.text.trim().startsWith('https://') &&
+        _apiKeyCtrl.text.trim().isNotEmpty;
+    final customList = <String>[
+      ..._fetchedCustomModels,
+      if (_modelCtrl.text.trim().isNotEmpty &&
+          !_fetchedCustomModels.contains(_modelCtrl.text.trim()))
+        _modelCtrl.text.trim(),
+    ];
+    final effectiveCatalog = BaseModelCatalog.mergeWithCustomModels(
+      _catalog,
+      customEnabled: customReady,
+      protocol: _customProtocol,
+      customModels: customList,
+    );
+    final paperModels = BaseModelCatalog.forCapability(
+      AiCapability.paperGeneration,
+      effectiveCatalog,
+    );
+    final gradingModels = BaseModelCatalog.forCapability(
+      AiCapability.openGrading,
+      effectiveCatalog,
+    );
+    final assistantModels = BaseModelCatalog.forCapability(
+      AiCapability.assistant,
+      effectiveCatalog,
+    );
     final assistantLabel = BaseModelCatalog.displayNameFor(
       _baseModels.assistantModelId,
-      _catalog,
+      effectiveCatalog,
     );
     final activeSubtitle = _useCustom
         ? '自定义 ${_customProtocol.toUpperCase()} 接口'
@@ -1261,7 +1669,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                             ),
                             const SizedBox(height: IosSpacing.s24),
                             CelstGroupedList(
-                              header: 'Aure 自定义大模型接口',
+                              header: '自定义大模型接口',
                               children: [
                                 CelstGroupedRow(
                                   icon: Icons.smart_toy_rounded,
@@ -1270,11 +1678,34 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                   subtitle: activeSubtitle,
                                   trailing: Switch.adaptive(
                                     value: _useCustom,
-                                    onChanged: (v) =>
-                                        setState(() => _useCustom = v),
+                                    onChanged: (v) {
+                                      final nextBase = v
+                                          ? _baseModels
+                                          : _baseModels
+                                              .pruneUnavailableCustomModels(
+                                              const {},
+                                            );
+                                      setState(() {
+                                        _useCustom = v;
+                                        _baseModels = nextBase;
+                                      });
+                                      if (!v) unawaited(nextBase.save());
+                                    },
                                   ),
-                                  onTap: () =>
-                                      setState(() => _useCustom = !_useCustom),
+                                  onTap: () {
+                                    final v = !_useCustom;
+                                    final nextBase = v
+                                        ? _baseModels
+                                        : _baseModels
+                                            .pruneUnavailableCustomModels(
+                                            const {},
+                                          );
+                                    setState(() {
+                                      _useCustom = v;
+                                      _baseModels = nextBase;
+                                    });
+                                    if (!v) unawaited(nextBase.save());
+                                  },
                                 ),
                               ],
                             ),
@@ -1331,6 +1762,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                       keyboardType: TextInputType.url,
                                       autocorrect: false,
                                       style: IosText.subheadline(color: p.label),
+                                      onChanged: (_) => setState(() {}),
                                       decoration: celstGlassInputDecoration(
                                         p,
                                         labelText: '接口地址 (Base URL)',
@@ -1348,6 +1780,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                       autocorrect: false,
                                       enableSuggestions: false,
                                       style: IosText.subheadline(color: p.label),
+                                      onChanged: (_) => setState(() {}),
                                       decoration: celstGlassInputDecoration(
                                         p,
                                         labelText: 'API Key',
@@ -1388,106 +1821,12 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         style: IosText.caption1(color: p.red),
                                       ),
                                     ],
-                                    if (_fetchedCustomModels.isNotEmpty) ...[
-                                      const SizedBox(height: IosSpacing.s12),
-                                      Text(
-                                        '选择同步到 Aure 快捷切换的模型：',
-                                        style: IosText.caption1(
-                                          color: p.secondaryLabel,
-                                        ),
-                                      ),
-                                      const SizedBox(height: IosSpacing.s8),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        children: [
-                                          for (final mid in _fetchedCustomModels)
-                                            Builder(
-                                              builder: (_) {
-                                                final sel = _baseModels
-                                                    .selectedCustomModels
-                                                    .contains(mid);
-                                                return PressableScale(
-                                                  child: GestureDetector(
-                                                    onTap: () {
-                                                      triggerIosHaptic(selection: true);
-                                                      final next = List<String>.from(
-                                                        _baseModels.selectedCustomModels,
-                                                      );
-                                                      if (!sel) {
-                                                        if (!next.contains(mid)) {
-                                                          next.add(mid);
-                                                        }
-                                                        if (_modelCtrl.text.trim().isEmpty) {
-                                                          _modelCtrl.text = mid;
-                                                        }
-                                                      } else {
-                                                        next.remove(mid);
-                                                      }
-                                                      setState(() {
-                                                        _baseModels = _baseModels
-                                                            .setSelectedCustomModels(
-                                                          next,
-                                                        );
-                                                      });
-                                                    },
-                                                    child: Container(
-                                                    padding: const EdgeInsets.symmetric(
-                                                      horizontal: 12,
-                                                      vertical: 7,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: sel
-                                                          ? p.accentSoft
-                                                          : p.tertiaryFill,
-                                                      borderRadius: BorderRadius.circular(
-                                                        IosRadius.capsule,
-                                                      ),
-                                                      border: Border.all(
-                                                        color: sel
-                                                            ? p.accent
-                                                            : p.borderSubtle,
-                                                        width: sel ? 1.0 : 0.6,
-                                                      ),
-                                                    ),
-                                                    child: Row(
-                                                      mainAxisSize: MainAxisSize.min,
-                                                      children: [
-                                                        if (sel) ...[
-                                                          Icon(
-                                                            Icons.check_rounded,
-                                                            size: 14,
-                                                            color: p.accent,
-                                                          ),
-                                                          const SizedBox(width: 4),
-                                                        ],
-                                                        Text(
-                                                          mid,
-                                                          style: IosText.caption1(
-                                                            color: sel
-                                                                ? p.accentDark
-                                                                : p.label,
-                                                          ).copyWith(
-                                                            fontWeight: sel
-                                                                ? FontWeight.w600
-                                                                : FontWeight.w500,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                        ],
-                                      ),
-                                    ],
                                     const SizedBox(height: IosSpacing.s12),
                                     TextField(
                                       controller: _modelCtrl,
                                       autocorrect: false,
                                       style: IosText.subheadline(color: p.label),
+                                      onChanged: (_) => setState(() {}),
                                       decoration: celstGlassInputDecoration(
                                         p,
                                         labelText: '当前默认模型名称 (Model)',

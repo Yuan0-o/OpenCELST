@@ -26,6 +26,7 @@ class VimeoEmbedView extends StatefulWidget {
   final ValueChanged<int>? onDurationMs;
   final VoidCallback? onReady;
   final VoidCallback? onCompleted;
+  final VoidCallback? onEmbedFailed;
 
   const VimeoEmbedView({
     super.key,
@@ -44,6 +45,7 @@ class VimeoEmbedView extends StatefulWidget {
     this.onDurationMs,
     this.onReady,
     this.onCompleted,
+    this.onEmbedFailed,
   });
 
   @override
@@ -54,6 +56,11 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
   WebViewController? _controller;
   bool _useWebView = false;
   bool _webReady = false;
+  bool _playerReady = false;
+  bool _webFailed = false;
+  bool _readyReported = false;
+  bool _embedFailedReported = false;
+  Timer? _loadTimeoutTimer;
   double _accumulatedMs = 0;
   DateTime? _lastTickAt;
   Timer? _ticker;
@@ -64,11 +71,13 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
   bool get _effectivePlaying =>
       widget.playing && !(widget.pauseListenable?.value ?? false);
 
+  bool get _isTestBinding => WidgetsBinding.instance.runtimeType
+      .toString()
+      .contains('TestWidgetsFlutterBinding');
+
   bool get _canUseNativeWebView =>
       (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
-      !WidgetsBinding.instance.runtimeType
-          .toString()
-          .contains('TestWidgetsFlutterBinding');
+      !_isTestBinding;
 
   String _buildPlayerUrl(String rawUrl) {
     final parsed = Uri.tryParse(rawUrl.trim());
@@ -83,8 +92,11 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
     params['autopause'] = '0';
     params['badge'] = '0';
     params['controls'] = '0';
+    params['title'] = '0';
+    params['byline'] = '0';
+    params['portrait'] = '0';
+    params['playsinline'] = '1';
     if (widget.backgroundMode) {
-      params['background'] = '1';
       params['muted'] = '1';
       params['autoplay'] = '1';
       params['loop'] = '1';
@@ -104,25 +116,122 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
         'iframe{border:0;width:100%;height:100%;display:block;pointer-events:$pointerEvents;}</style>'
         '</head><body>'
         '<iframe id="vm" src="$escapedUrl" allow="autoplay; fullscreen; picture-in-picture" '
-        'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>'
+        'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen '
+        'onload="window.__ocVimeoSub&&window.__ocVimeoSub()"></iframe>'
         '<script>'
         'window.__ocVimeoCmd=function(method,value){'
         'var f=document.getElementById("vm");if(!f||!f.contentWindow)return;'
         'var p={method:method};if(value!==undefined&&value!==null)p.value=value;'
         'try{f.contentWindow.postMessage(JSON.stringify(p),"https://player.vimeo.com");}catch(e){}'
         '};'
+        'window.__ocVimeoSub=function(){'
+        'var evs=["ready","play","pause","timeupdate","ended","error"];'
+        'for(var i=0;i<evs.length;i++){window.__ocVimeoCmd("addEventListener",evs[i]);}'
+        '};'
+        'window.addEventListener("message",function(e){'
+        'if(!e||!e.origin||e.origin.toLowerCase().indexOf("vimeo.com")===-1)return;'
+        'var obj=e.data;'
+        'if(typeof obj==="string"){try{obj=JSON.parse(obj);}catch(err){return;}}'
+        'if(obj&&obj.event&&window.OcVimeoBridge){'
+        'try{window.OcVimeoBridge.postMessage(JSON.stringify({event:String(obj.event)}));}catch(err){}'
+        '}'
+        '});'
         '</script></body></html>';
+  }
+
+  void _reportReadyOnce() {
+    if (_readyReported) return;
+    _readyReported = true;
+    widget.onReady?.call();
+  }
+
+  void _reportEmbedFailedOnce() {
+    if (_embedFailedReported) return;
+    _embedFailedReported = true;
+    widget.onEmbedFailed?.call();
   }
 
   void _sendWebCommand(String method, [Object? value]) {
     final ctrl = _controller;
-    if (ctrl == null || !_webReady) return;
+    if (ctrl == null || !_webReady || _webFailed) return;
     final arg = value == null ? 'null' : jsonEncode(value);
     unawaited(
-      ctrl.runJavaScript(
-        'window.__ocVimeoCmd && window.__ocVimeoCmd(${jsonEncode(method)}, $arg);',
-      ),
+      ctrl
+          .runJavaScript(
+            'window.__ocVimeoCmd && window.__ocVimeoCmd(${jsonEncode(method)}, $arg);',
+          )
+          .catchError((_) {}),
     );
+  }
+
+  void _applyWebPlaybackSettings({bool seek = false}) {
+    if (widget.muted || widget.backgroundMode) {
+      _sendWebCommand('setMuted', true);
+      _sendWebCommand('setVolume', 0);
+    } else {
+      _sendWebCommand('setMuted', false);
+      _sendWebCommand(
+        'setVolume',
+        perceptualPlaybackGain(widget.volume).clamp(0.0, 1.0),
+      );
+    }
+    _sendWebCommand('setPlaybackRate', widget.playbackRate);
+    if (seek || widget.startMs > 0) {
+      _sendWebCommand('setCurrentTime', widget.startMs / 1000.0);
+    }
+    _sendWebCommand(_effectivePlaying ? 'play' : 'pause');
+  }
+
+  void _markPlayerReady() {
+    _loadTimeoutTimer?.cancel();
+    _loadTimeoutTimer = null;
+    if (_webFailed || !mounted) return;
+    if (!_playerReady) {
+      setState(() {
+        _webReady = true;
+        _playerReady = true;
+      });
+    } else {
+      _webReady = true;
+    }
+    _applyWebPlaybackSettings();
+    _reportReadyOnce();
+  }
+
+  void _markWebViewFailed() {
+    _loadTimeoutTimer?.cancel();
+    _loadTimeoutTimer = null;
+    if (!_webFailed && mounted) {
+      setState(() {
+        _webFailed = true;
+        _useWebView = false;
+        _playerReady = false;
+      });
+    } else {
+      _webFailed = true;
+      _useWebView = false;
+      _playerReady = false;
+    }
+    _reportReadyOnce();
+    _reportEmbedFailedOnce();
+  }
+
+  void _handleJsBridgeMessage(String raw) {
+    if (!mounted || _webFailed || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final evt = decoded['event']?.toString() ?? '';
+      if (evt == 'ready' || evt == 'play' || evt == 'timeupdate') {
+        if (!_playerReady) {
+          _markPlayerReady();
+        } else if (evt == 'ready') {
+          _applyWebPlaybackSettings();
+        }
+      } else if (evt == 'error') {
+        _markWebViewFailed();
+      }
+    } catch (_) {}
   }
 
   void _handleExternalPauseChanged() {
@@ -149,27 +258,41 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
       try {
         final ctrl = WebViewController()
           ..setJavaScriptMode(JavaScriptMode.unrestricted)
+          ..addJavaScriptChannel(
+            'OcVimeoBridge',
+            onMessageReceived: (JavaScriptMessage message) {
+              _handleJsBridgeMessage(message.message);
+            },
+          )
           ..setNavigationDelegate(
             NavigationDelegate(
               onPageFinished: (_) {
-                if (!mounted) return;
-                setState(() => _webReady = true);
-                if (widget.muted || widget.backgroundMode) {
-                  _sendWebCommand('setMuted', true);
-                  _sendWebCommand('setVolume', 0);
-                } else {
-                  _sendWebCommand('setMuted', false);
-                  _sendWebCommand(
-                    'setVolume',
-                    perceptualPlaybackGain(widget.volume).clamp(0.0, 1.0),
-                  );
+                if (!mounted || _webFailed) return;
+                _webReady = true;
+                unawaited(
+                  _controller
+                      ?.runJavaScript(
+                        'window.__ocVimeoSub && window.__ocVimeoSub();',
+                      )
+                      .catchError((_) {}),
+                );
+              },
+              onWebResourceError: (WebResourceError error) {
+                if (error.errorCode == -999) return;
+                final failedUrl = (error.url ?? '').toLowerCase();
+                if (error.isForMainFrame == true ||
+                    failedUrl.contains('vimeo.com') ||
+                    failedUrl.contains('vimeocdn.com')) {
+                  _markWebViewFailed();
                 }
-                _sendWebCommand('setPlaybackRate', widget.playbackRate);
-                if (widget.startMs > 0) {
-                  _sendWebCommand('setCurrentTime', widget.startMs / 1000.0);
+              },
+              onHttpError: (HttpResponseError error) {
+                final status = error.response?.statusCode ?? 0;
+                if (status < 400) return;
+                final reqUrl = error.request?.uri.toString().toLowerCase() ?? '';
+                if (reqUrl.isEmpty || reqUrl.contains('vimeo.com')) {
+                  _markWebViewFailed();
                 }
-                _sendWebCommand(_effectivePlaying ? 'play' : 'pause');
-                widget.onReady?.call();
               },
             ),
           )
@@ -180,6 +303,11 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
         unawaited(ctrl.setBackgroundColor(Colors.transparent).catchError((_) {}));
         _controller = ctrl;
         _useWebView = true;
+        _loadTimeoutTimer = Timer(const Duration(seconds: 5), () {
+          if (mounted && !_playerReady && !_webFailed) {
+            _markWebViewFailed();
+          }
+        });
       } catch (_) {
         _controller = null;
         _useWebView = false;
@@ -189,7 +317,10 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (!_useWebView) {
-        widget.onReady?.call();
+        _reportReadyOnce();
+        if (!_isTestBinding) {
+          _reportEmbedFailedOnce();
+        }
       }
       setState(() => _zoomed = true);
     });
@@ -281,6 +412,7 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
   @override
   void dispose() {
     widget.pauseListenable?.removeListener(_handleExternalPauseChanged);
+    _loadTimeoutTimer?.cancel();
     _ticker?.cancel();
     super.dispose();
   }
@@ -304,12 +436,19 @@ class _VimeoEmbedViewState extends State<VimeoEmbedView> {
           )
         : const ColoredBox(color: Colors.black);
 
-    if (_useWebView && _controller != null) {
+    if (_useWebView && _controller != null && !_webFailed) {
       return Stack(
         fit: StackFit.expand,
         children: [
           backdrop,
-          WebViewWidget(controller: _controller!),
+          IgnorePointer(
+            ignoring: !_playerReady || widget.backgroundMode,
+            child: AnimatedOpacity(
+              opacity: _playerReady ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 220),
+              child: WebViewWidget(controller: _controller!),
+            ),
+          ),
         ],
       );
     }

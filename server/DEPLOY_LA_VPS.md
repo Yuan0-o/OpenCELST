@@ -54,19 +54,20 @@ nano server/.env
 - （可选）`PARTA_BGM_ENABLED=1`（默认开启轻柔钢琴背景音乐，设 `0` 可关闭）
 - （可选）`ACCESS_TOKEN=你自己设一个口令`（防外人白刷你的出卷接口）
 
-### Part A 纪录片视频合成（微软 Neural 固定旁白 + 空镜 + 钢琴轻音乐）
+### Part A 视频抓取与轻量化音频合成（零 VPS 视频存储）
 
-`server/part_a_video.py` 已集成全自动 Part A `58~62 秒` H.264 视频合成（`GET /videos/{paper_id}_partA.mp4`），所有选项均可在 `server/.env` 中配置：
+`server/part_a_video.py` 已采用**零 VPS 视频存储、零静态图片拼接**架构（旧端点 `GET /videos/{filename}` 返回 `HTTP 410 Gone`），仅合成约 `58~62 秒` 的纯音频 `media/partA/audio.mp3` 并写入外部视频直链/嵌入地址：
 
 - **固定微软 Neural 旁白（无需声音克隆，跨卷音色 100% 统一）**：
-  - 默认男声：`PARTA_VOICE=male` → `en-US-AndrewNeural`（温暖沉稳，最接近参考视频）。
+  - 默认男声：`PARTA_VOICE=male` → `en-US-AndrewNeural`。
   - 备选女声：`PARTA_VOICE=female` → `en-US-AriaNeural`。
   - 也可直接填微软 Neural 音色全名（如 `en-GB-RyanNeural`）。
-- **免费无版权横屏空镜（优先级：Coverr > Pixabay > Wikimedia 兜底）**：
-  - `COVERR_API_KEY=...`、`COVERR_API_KEY_2=...`（**首选**，免费 Demo 档 50 次/小时；支持 `COVERR_API_KEY_3...` 或逗号分隔 `COVERR_API_KEYS`，遇 429/401/403/5xx 或网络异常自动轮换至下一个 Key；自动带 `Authorization: Bearer` 请求 `GET /videos?urls=true`，并在选中后自动 `PATCH /videos/<id>/stats/downloads`）
-  - 可选备选：`PIXABAY_API_KEY=...`
-  - **全部留空也能直接跑**：自动走免 Key 的 Wikimedia Commons 横屏高清实景图 + 平滑 Ken Burns 运镜，绝不报错。
-- **轻柔钢琴 BGM**：默认开启（`PARTA_BGM_ENABLED=1`），使用自带无版权钢琴和弦轨 `server/assets/partA_bgm_default.mp3` 以柔和音量垫底。
+- **多源高清横屏视频轮询与降级（Vimeo / Europeana / Coverr 均衡轮询 → Pexels / Pixabay → Wikimedia Commons）**：
+  - `VIMEO_ACCESS_TOKEN` / `VIMEO_CLIENT_ID` + `VIMEO_CLIENT_SECRET`
+  - `EUROPEANA_API_KEY`（支持多 Key 轮换）
+  - `COVERR_API_KEY`（支持多 Key 轮换）
+  - `PEXELS_API_KEY` / `PIXABAY_API_KEY`（备选完整源）
+  - **全部留空也能直接跑**：自动走免 Key 的 Wikimedia Commons 横屏高清 WebM/MP4，极端离线时回退 `gradient_fallback` 动态渐变画布。
 
 保存退出后重启服务：
 

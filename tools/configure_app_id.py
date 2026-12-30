@@ -142,6 +142,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         or "UpdateForegroundService" not in new_content
                         or "requestInstallPackagesPermission" not in new_content
                         or "runShizukuInstallCmd" not in new_content
+                        or "cv.opencelst.app/wakelock" not in new_content
                     )
                 ):
                     new_content = (
@@ -163,6 +164,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "import android.os.Environment\n"
                         "import android.provider.MediaStore\n"
                         "import android.provider.Settings\n"
+                        "import android.view.WindowManager\n"
                         "import android.webkit.CookieManager\n"
                         "import android.webkit.MimeTypeMap\n"
                         "import androidx.core.app.ActivityCompat\n"
@@ -183,6 +185,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         '    private val browserChannelName = "cv.opencelst.app/browser"\n'
                         '    private val notifyChannelName = "cv.opencelst.app/notifications"\n'
                         '    private val updaterChannelName = "cv.opencelst.app/updater"\n'
+                        '    private val wakelockChannelName = "cv.opencelst.app/wakelock"\n'
                         '    private val notifyChanId = "opencelst_ai_jobs"\n'
                         '    private val updateNotifyChanId = "opencelst_update_progress"\n'
                         "    private val updateNotifyId = 2099\n"
@@ -429,6 +432,23 @@ def _configure_android(root: Path, app_id: str) -> None:
                         '                        val filePath = call.argument<String>("filePath")?.trim().orEmpty()\n'
                         '                        val preferShizuku = call.argument<Boolean>("preferShizuku") ?: true\n'
                         "                        handleInstallApk(filePath, preferShizuku, result)\n"
+                        "                    }\n"
+                        "                    else -> result.notImplemented()\n"
+                        "                }\n"
+                        "            }\n"
+                        "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, wakelockChannelName)\n"
+                        "            .setMethodCallHandler { call, result ->\n"
+                        "                when (call.method) {\n"
+                        '                    "setScreenKeepAwake" -> {\n'
+                        '                        val enabled = call.argument<Boolean>("enabled") ?: false\n'
+                        "                        runOnUiThread {\n"
+                        "                            if (enabled) {\n"
+                        "                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)\n"
+                        "                            } else {\n"
+                        "                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)\n"
+                        "                            }\n"
+                        "                        }\n"
+                        "                        result.success(true)\n"
                         "                    }\n"
                         "                    else -> result.notImplemented()\n"
                         "                }\n"
@@ -1562,7 +1582,11 @@ def _configure_ios(root: Path, app_id: str) -> None:
     app_delegate = ios_dir / "Runner" / "AppDelegate.swift"
     if app_delegate.exists():
         ad_txt = app_delegate.read_text(encoding="utf-8")
-        if "cv.opencelst.app/notifications" not in ad_txt or "showProgress" not in ad_txt:
+        if (
+            "cv.opencelst.app/notifications" not in ad_txt
+            or "showProgress" not in ad_txt
+            or "cv.opencelst.app/wakelock" not in ad_txt
+        ):
             swift_src = (
                 "import Flutter\n"
                 "import UIKit\n"
@@ -1570,6 +1594,7 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "@main\n"
                 "@objc class AppDelegate: FlutterAppDelegate {\n"
                 "  private var notifyChannel: FlutterMethodChannel?\n"
+                "  private var wakelockChannel: FlutterMethodChannel?\n"
                 "  private var pendingNotifyPayload: String?\n\n"
                 "  override func application(\n"
                 "    _ application: UIApplication,\n"
@@ -1631,6 +1656,20 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "          if !tag.isEmpty {\n"
                 "            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [tag])\n"
                 "            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [tag])\n"
+                "          }\n"
+                "          result(true)\n"
+                "        default:\n"
+                "          result(FlutterMethodNotImplemented)\n"
+                "        }\n"
+                "      }\n"
+                '      let wlChannel = FlutterMethodChannel(name: "cv.opencelst.app/wakelock", binaryMessenger: controller.binaryMessenger)\n'
+                "      self.wakelockChannel = wlChannel\n"
+                "      wlChannel.setMethodCallHandler { call, result in\n"
+                "        switch call.method {\n"
+                '        case "setScreenKeepAwake":\n'
+                '          let enabled = ((call.arguments as? [String: Any])?["enabled"] as? Bool) ?? false\n'
+                "          DispatchQueue.main.async {\n"
+                "            UIApplication.shared.isIdleTimerDisabled = enabled\n"
                 "          }\n"
                 "          result(true)\n"
                 "        default:\n"
@@ -1876,7 +1915,9 @@ def _configure_macos(root: Path, app_id: str) -> None:
                 "  private let notifyDelegate = _OpenCelstNotificationDelegate()\n"
                 "  private var notifyChannel: FlutterMethodChannel?\n"
                 "  private var updaterChannel: FlutterMethodChannel?\n"
-                "  private var updateActivity: NSObjectProtocol?\n\n"
+                "  private var wakelockChannel: FlutterMethodChannel?\n"
+                "  private var updateActivity: NSObjectProtocol?\n"
+                "  private var screenWakeActivity: NSObjectProtocol?\n\n"
                 "  override func awakeFromNib() {\n"
                 "    let flutterViewController = FlutterViewController()\n"
                 "    let windowFrame = self.frame\n"
@@ -1981,6 +2022,25 @@ def _configure_macos(root: Path, app_id: str) -> None:
                 "        result(FlutterMethodNotImplemented)\n"
                 "      }\n"
                 "    }\n\n"
+                '    let wlch = FlutterMethodChannel(name: "cv.opencelst.app/wakelock", binaryMessenger: flutterViewController.engine.binaryMessenger)\n'
+                "    self.wakelockChannel = wlch\n"
+                "    wlch.setMethodCallHandler { [weak self] call, result in\n"
+                "      switch call.method {\n"
+                '      case "setScreenKeepAwake":\n'
+                '        let enabled = ((call.arguments as? [String: Any])?["enabled"] as? Bool) ?? false\n'
+                "        if enabled {\n"
+                "          if self?.screenWakeActivity == nil {\n"
+                '            self?.screenWakeActivity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "OpenCELST exam active")\n'
+                "          }\n"
+                "        } else if let act = self?.screenWakeActivity {\n"
+                "          ProcessInfo.processInfo.endActivity(act)\n"
+                "          self?.screenWakeActivity = nil\n"
+                "        }\n"
+                "        result(true)\n"
+                "      default:\n"
+                "        result(FlutterMethodNotImplemented)\n"
+                "      }\n"
+                "    }\n\n"
                 "    super.awakeFromNib()\n"
                 "  }\n"
                 "}\n"
@@ -2058,7 +2118,11 @@ def _configure_windows(root: Path, app_id: str) -> None:
     win_cpp = runner_dir / "flutter_window.cpp"
     if win_h.exists() and win_cpp.exists():
         cpp_existing = win_cpp.read_text(encoding="utf-8")
-        if "cv.opencelst.app/notifications" not in cpp_existing or "BringToForeground" not in cpp_existing:
+        if (
+            "cv.opencelst.app/notifications" not in cpp_existing
+            or "BringToForeground" not in cpp_existing
+            or "cv.opencelst.app/wakelock" not in cpp_existing
+        ):
             header_src = (
                 "#ifndef RUNNER_FLUTTER_WINDOW_H_\n"
                 "#define RUNNER_FLUTTER_WINDOW_H_\n\n"
@@ -2091,7 +2155,9 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "                                    bool show_popup,\n"
                 "                                    bool silent);\n"
                 "  void RemoveTrayNotification();\n"
-                "  void SetKeepAwake(bool enabled);\n\n"
+                "  void SetKeepAwake(bool enabled);\n"
+                "  void SetScreenKeepAwake(bool enabled);\n"
+                "  void UpdateExecutionState();\n\n"
                 "  // The project to run.\n"
                 "  flutter::DartProject project_;\n\n"
                 "  // The Flutter instance hosted by this window.\n"
@@ -2100,9 +2166,12 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "      notify_channel_;\n"
                 "  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>\n"
                 "      updater_channel_;\n"
+                "  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>\n"
+                "      wakelock_channel_;\n"
                 "  NOTIFYICONDATAW tray_nid_{};\n"
                 "  bool tray_icon_added_ = false;\n"
                 "  bool keep_awake_ = false;\n"
+                "  bool screen_keep_awake_ = false;\n"
                 "  std::string last_notify_payload_;\n"
                 "  std::string pending_notify_payload_;\n"
                 "};\n\n"
@@ -2231,14 +2300,23 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "  tray_icon_added_ = false;\n"
                 "  ZeroMemory(&tray_nid_, sizeof(tray_nid_));\n"
                 "}\n\n"
-                "void FlutterWindow::SetKeepAwake(bool enabled) {\n"
-                "  if (enabled) {\n"
-                "    ::SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);\n"
-                "    keep_awake_ = true;\n"
+                "void FlutterWindow::UpdateExecutionState() {\n"
+                "  if (screen_keep_awake_) {\n"
+                "    ::SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED |\n"
+                "                              ES_DISPLAY_REQUIRED);\n"
                 "  } else if (keep_awake_) {\n"
+                "    ::SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);\n"
+                "  } else {\n"
                 "    ::SetThreadExecutionState(ES_CONTINUOUS);\n"
-                "    keep_awake_ = false;\n"
                 "  }\n"
+                "}\n\n"
+                "void FlutterWindow::SetKeepAwake(bool enabled) {\n"
+                "  keep_awake_ = enabled;\n"
+                "  UpdateExecutionState();\n"
+                "}\n\n"
+                "void FlutterWindow::SetScreenKeepAwake(bool enabled) {\n"
+                "  screen_keep_awake_ = enabled;\n"
+                "  UpdateExecutionState();\n"
                 "}\n\n"
                 "bool FlutterWindow::OnCreate() {\n"
                 "  if (!Win32Window::OnCreate()) {\n"
@@ -2327,6 +2405,25 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "          result->NotImplemented();\n"
                 "        }\n"
                 "      });\n\n"
+                "  wakelock_channel_ =\n"
+                "      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(\n"
+                "          flutter_controller_->engine()->messenger(),\n"
+                '          "cv.opencelst.app/wakelock",\n'
+                "          &flutter::StandardMethodCodec::GetInstance());\n"
+                "  wakelock_channel_->SetMethodCallHandler(\n"
+                "      [this](const flutter::MethodCall<flutter::EncodableValue>& call,\n"
+                "             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>\n"
+                "                 result) {\n"
+                '        if (call.method_name() == "setScreenKeepAwake") {\n'
+                "          const auto* args =\n"
+                "              std::get_if<flutter::EncodableMap>(call.arguments());\n"
+                '          const bool enabled = ReadBoolArg(args, "enabled", false);\n'
+                "          SetScreenKeepAwake(enabled);\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                "        } else {\n"
+                "          result->NotImplemented();\n"
+                "        }\n"
+                "      });\n\n"
                 "  SetChildContent(flutter_controller_->view()->GetNativeWindow());\n\n"
                 "  flutter_controller_->engine()->SetNextFrameCallback([&]() {\n"
                 "    this->Show();\n"
@@ -2340,8 +2437,10 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "void FlutterWindow::OnDestroy() {\n"
                 "  RemoveTrayNotification();\n"
                 "  SetKeepAwake(false);\n"
+                "  SetScreenKeepAwake(false);\n"
                 "  notify_channel_.reset();\n"
                 "  updater_channel_.reset();\n"
+                "  wakelock_channel_.reset();\n"
                 "  if (flutter_controller_) {\n"
                 "    flutter_controller_ = nullptr;\n"
                 "  }\n\n"
@@ -2412,6 +2511,86 @@ def _configure_linux(root: Path, app_id: str) -> None:
         raise RuntimeError(f"{cmake_path} 写入校验失败: {app_id}")
     cmake_path.write_text(new_txt, encoding="utf-8")
     print(f"[Linux] {cmake_path.relative_to(root)} updated (APPLICATION_ID = {app_id})")
+
+    # Patch linux/runner/my_application.cc with wakelock MethodChannel (gtk_application_inhibit)
+    my_app = linux_dir / "runner" / "my_application.cc"
+    if my_app.exists():
+        mtxt = my_app.read_text(encoding="utf-8")
+        if "cv.opencelst.app/wakelock" not in mtxt:
+            updated = mtxt
+            if "guint inhibit_cookie;" not in updated:
+                updated = re.sub(
+                    r"(struct\s+_MyApplication\s*\{\s*[^}]*?)(\};)",
+                    r"\1  guint inhibit_cookie;\n  FlMethodChannel* wakelock_channel;\n\2",
+                    updated,
+                    count=1,
+                    flags=re.S,
+                )
+            helper_code = (
+                "\nstatic void opencelst_wakelock_method_call_cb(\n"
+                "    FlMethodChannel* /*channel*/,\n"
+                "    FlMethodCall* method_call,\n"
+                "    gpointer user_data) {\n"
+                "  MyApplication* self = MY_APPLICATION(user_data);\n"
+                '  const gchar* method = fl_method_call_get_name(method_call);\n'
+                '  if (strcmp(method, "setScreenKeepAwake") == 0) {\n'
+                "    gboolean enabled = FALSE;\n"
+                "    FlValue* args = fl_method_call_get_args(method_call);\n"
+                "    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {\n"
+                '      FlValue* val = fl_value_lookup_string(args, "enabled");\n'
+                "      if (val != nullptr && fl_value_get_type(val) == FL_VALUE_TYPE_BOOL) {\n"
+                "        enabled = fl_value_get_bool(val);\n"
+                "      }\n"
+                "    }\n"
+                "    if (enabled) {\n"
+                "      if (self->inhibit_cookie == 0) {\n"
+                "        GtkWindow* win = gtk_application_get_active_window(GTK_APPLICATION(self));\n"
+                "        self->inhibit_cookie = gtk_application_inhibit(\n"
+                '            GTK_APPLICATION(self), win, GTK_APPLICATION_INHIBIT_IDLE, "OpenCELST exam active");\n'
+                "      }\n"
+                "    } else if (self->inhibit_cookie != 0) {\n"
+                "      gtk_application_uninhibit(GTK_APPLICATION(self), self->inhibit_cookie);\n"
+                "      self->inhibit_cookie = 0;\n"
+                "    }\n"
+                "    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);\n"
+                "    fl_method_call_respond_success(method_call, result, nullptr);\n"
+                "  } else {\n"
+                "    fl_method_call_respond_not_implemented(method_call, nullptr);\n"
+                "  }\n"
+                "}\n"
+            )
+            anchor = "fl_register_plugins(FL_PLUGIN_REGISTRY(view));"
+            if anchor in updated:
+                if "opencelst_wakelock_method_call_cb" not in updated:
+                    act_pos = updated.find("static void my_application_activate(")
+                    if act_pos != -1:
+                        updated = updated[:act_pos] + helper_code + "\n" + updated[act_pos:]
+                    else:
+                        updated = helper_code + "\n" + updated
+                reg_snippet = (
+                    f"{anchor}\n"
+                    "  g_autoptr(FlStandardMethodCodec) wl_codec = fl_standard_method_codec_new();\n"
+                    "  self->wakelock_channel = fl_method_channel_new(\n"
+                    "      fl_engine_get_binary_messenger(fl_view_get_engine(view)),\n"
+                    '      "cv.opencelst.app/wakelock", FL_METHOD_CODEC(wl_codec));\n'
+                    "  fl_method_channel_set_method_call_handler(\n"
+                    "      self->wakelock_channel, opencelst_wakelock_method_call_cb, self, nullptr);"
+                )
+                updated = updated.replace(anchor, reg_snippet, 1)
+                dispose_anchor = "G_OBJECT_CLASS(my_application_parent_class)->dispose(object);"
+                if dispose_anchor in updated and "g_clear_object(&self->wakelock_channel);" not in updated:
+                    cleanup_snippet = (
+                        "  if (self->inhibit_cookie != 0) {\n"
+                        "    gtk_application_uninhibit(GTK_APPLICATION(self), self->inhibit_cookie);\n"
+                        "    self->inhibit_cookie = 0;\n"
+                        "  }\n"
+                        "  g_clear_object(&self->wakelock_channel);\n"
+                        f"  {dispose_anchor}"
+                    )
+                    updated = updated.replace(dispose_anchor, cleanup_snippet, 1)
+                if updated != mtxt:
+                    my_app.write_text(updated, encoding="utf-8")
+                    print(f"[Linux] {my_app.relative_to(root)} updated (wakelock channel)")
 
 
 def main() -> int:

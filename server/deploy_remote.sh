@@ -853,11 +853,16 @@ def _fetch_channel_release(channel: str):
 
 keep_tags = set()
 channel_ok = {"preview": False, "stable": False}
+channel_missing = {"preview": False, "stable": False}
 for channel, fallback_tag in (("preview", "preview"), ("stable", "latest")):
     try:
         rel = _fetch_channel_release(channel)
     except Exception as exc:
-        print(f"[warn] fetch {channel} release failed: {exc}", flush=True)
+        if "no preview release found" in str(exc).lower() or "no stable release found" in str(exc).lower():
+            channel_missing[channel] = True
+            print(f"[info] {channel} release absent on GitHub: {exc}", flush=True)
+        else:
+            print(f"[warn] fetch {channel} release failed: {exc}", flush=True)
         continue
     tag = str(rel.get("tag_name") or fallback_tag).strip()
     if not tag:
@@ -912,7 +917,7 @@ for channel, fallback_tag in (("preview", "preview"), ("stable", "latest")):
                 existing.unlink(missing_ok=True)
                 print(f"[releases pruned file] removed stale {tag}/{existing.name}", flush=True)
 
-if channel_ok["preview"] and channel_ok["stable"] and keep_tags:
+if keep_tags and (channel_ok["preview"] or channel_missing["preview"]) and (channel_ok["stable"] or channel_missing["stable"]):
     for child in list(root.iterdir()):
         if child.is_dir() and child.name not in keep_tags:
             shutil.rmtree(child, ignore_errors=True)
@@ -921,7 +926,7 @@ PY
 run_priv chmod -R a+rX "$RELEASES_ROOT"
 
 if [ -f "${REPO_DIR}/tools/mirror_release_to_r2.py" ]; then
-  run_priv env REPO_DIR="$REPO_DIR" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY_R2' || echo "[warn] optional R2 mirror sync skipped/partial"
+  run_priv env REPO_DIR="$REPO_DIR" RELEASES_ROOT="$RELEASES_ROOT" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY_R2' || echo "[warn] optional R2 mirror sync skipped/partial"
 import os, subprocess, sys
 from pathlib import Path
 
@@ -953,6 +958,8 @@ cmd = [
     sys.executable,
     str(repo_dir / "tools" / "mirror_release_to_r2.py"),
     "--sync-latest-both",
+    "--local-cache-dir",
+    env.get("RELEASES_ROOT", "/var/www/opencelst-releases"),
     "--prune-stale",
     "--purge-cf",
     "--optional",

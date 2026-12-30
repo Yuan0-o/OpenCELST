@@ -377,7 +377,7 @@ assert.strictEqual(
   'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
 );
 
-// 6. Injects 4 fallback engine switcher links once when oc_recover=1 still renders li.b_no.
+// 6. Injects 3 fallback engine switcher links once when oc_recover=1 still renders li.b_no.
 const s6 = runScenario({
   href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
   readyState: 'complete',
@@ -389,7 +389,7 @@ const s6 = runScenario({
 assert.strictEqual(s6.posted.length, 0);
 assert.strictEqual(s6.appendedToNo.length, 1);
 assert.strictEqual(s6.appendedToNo[0].className, 'oc-bing-empty-switchers');
-assert.strictEqual(s6.appendedToNo[0].children.length, 4);
+assert.strictEqual(s6.appendedToNo[0].children.length, 3);
 """
             proc = subprocess.run(
                 [node, "-e", harness, bing_js],

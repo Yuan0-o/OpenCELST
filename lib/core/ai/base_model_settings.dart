@@ -84,6 +84,64 @@ class BaseModelCatalog {
   BaseModelCatalog._();
 
   static const String sparkId = 'spark';
+  static const String customPrefix = 'custom:';
+
+  static bool isCustomModelId(String id) =>
+      id.trim().toLowerCase().startsWith(customPrefix);
+
+  static String customModelId(String modelName) {
+    final clean = modelName.trim();
+    if (clean.isEmpty) return '';
+    return isCustomModelId(clean)
+        ? '$customPrefix${clean.substring(customPrefix.length).trim()}'
+        : '$customPrefix$clean';
+  }
+
+  static String extractCustomModelName(String id) {
+    final clean = id.trim();
+    if (isCustomModelId(clean)) {
+      return clean.substring(customPrefix.length).trim();
+    }
+    return clean;
+  }
+
+  /// Appends user-supplied custom API models with equal status across
+  /// paper generation, open-ended grading, and assistant capabilities.
+  static List<BaseModelInfo> mergeWithCustomModels(
+    List<BaseModelInfo> base, {
+    required bool customEnabled,
+    required String protocol,
+    required List<String> customModels,
+  }) {
+    if (!customEnabled || customModels.isEmpty) {
+      return List<BaseModelInfo>.unmodifiable(base);
+    }
+    final result = List<BaseModelInfo>.from(base);
+    final seen = result.map((m) => m.id).toSet();
+    final protoLabel =
+        protocol.trim().isEmpty ? 'OPENAI' : protocol.trim().toUpperCase();
+    for (final raw in customModels) {
+      final name = extractCustomModelName(raw);
+      if (name.isEmpty) continue;
+      final cid = customModelId(name);
+      if (seen.add(cid)) {
+        result.add(
+          BaseModelInfo(
+            id: cid,
+            name: name,
+            subtitle: '自定义模型 · $protoLabel',
+            isUnverified: false,
+            capabilities: const {
+              AiCapability.paperGeneration,
+              AiCapability.openGrading,
+              AiCapability.assistant,
+            },
+          ),
+        );
+      }
+    }
+    return List<BaseModelInfo>.unmodifiable(result);
+  }
 
   static const List<BaseModelInfo> builtinModels = [
     BaseModelInfo(
@@ -193,7 +251,24 @@ class BaseModelCatalog {
     String id, [
     List<BaseModelInfo> catalog = builtinModels,
   ]) {
-    final norm = id.trim().toLowerCase();
+    final raw = id.trim();
+    if (isCustomModelId(raw)) {
+      final target = customModelId(raw);
+      for (final m in catalog) {
+        if (m.id == target) return m;
+      }
+      final name = extractCustomModelName(raw);
+      if (name.isNotEmpty) {
+        return BaseModelInfo(
+          id: target,
+          name: name,
+          subtitle: '自定义模型',
+          isUnverified: false,
+        );
+      }
+      return null;
+    }
+    final norm = raw.toLowerCase();
     for (final m in catalog) {
       if (m.id == norm) return m;
     }
@@ -207,6 +282,9 @@ class BaseModelCatalog {
     String id, [
     List<BaseModelInfo> catalog = builtinModels,
   ]) {
+    if (isCustomModelId(id)) {
+      return extractCustomModelName(id);
+    }
     final found = findById(id, catalog);
     return found != null ? found.name : id;
   }
@@ -477,7 +555,49 @@ class BaseModelSettings {
     );
   }
 
-  static String _normId(String raw) => raw.trim().toLowerCase();
+  /// Removes any `custom:*` selections that are no longer in [validCustomIds],
+  /// falling back to built-in [BaseModelCatalog.sparkId] and rebalancing weights.
+  BaseModelSettings pruneUnavailableCustomModels(Set<String> validCustomIds) {
+    final nextPaper = BaseModelCatalog.isCustomModelId(paperModelId) &&
+            !validCustomIds.contains(paperModelId)
+        ? BaseModelCatalog.sparkId
+        : paperModelId;
+    final nextAssistant = BaseModelCatalog.isCustomModelId(assistantModelId) &&
+            !validCustomIds.contains(assistantModelId)
+        ? BaseModelCatalog.sparkId
+        : assistantModelId;
+    final keptWeights = <String, int>{};
+    for (final entry in gradingWeights.entries) {
+      if (BaseModelCatalog.isCustomModelId(entry.key) &&
+          !validCustomIds.contains(entry.key)) {
+        continue;
+      }
+      keptWeights[entry.key] = entry.value;
+    }
+    final nextWeights = keptWeights.isEmpty
+        ? const {BaseModelCatalog.sparkId: 100}
+        : _sanitizeWeights(keptWeights);
+    if (nextPaper == paperModelId &&
+        nextAssistant == assistantModelId &&
+        mapEquals(nextWeights, gradingWeights)) {
+      return this;
+    }
+    return BaseModelSettings(
+      paperModelId: nextPaper,
+      gradingWeights: nextWeights,
+      assistantModelId: nextAssistant,
+      selectedCustomModels: selectedCustomModels,
+      activeAssistantModel: activeAssistantModel,
+    );
+  }
+
+  static String _normId(String raw) {
+    final trimmed = raw.trim();
+    if (BaseModelCatalog.isCustomModelId(trimmed)) {
+      return BaseModelCatalog.customModelId(trimmed);
+    }
+    return trimmed.toLowerCase();
+  }
 
   static Map<String, int> _sanitizeWeights(Map<String, num> raw) {
     if (raw.isEmpty) {

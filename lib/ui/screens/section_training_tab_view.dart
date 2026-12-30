@@ -141,10 +141,12 @@ class _SectionTrainingTabViewState extends State<SectionTrainingTabView> {
       MaterialPageRoute<void>(
         builder: (_) => SectionTrainingDetailPage(
           section: section,
-          catalogPapers: [
-            ...widget.onlineFeedPapers,
-            ...widget.catalogPapers,
-          ],
+          catalogPapers: widget.catalogPapers
+              .where(
+                (e) =>
+                    e.category != 'online_bank' && e.category != 'online_feed',
+              )
+              .toList(),
           sectionAiEntries: _sectionAiEntries[section] ?? const [],
           paperCache: widget.paperCache,
           sessionGeneratedAiPaperIds: widget.sessionGeneratedAiPaperIds,
@@ -202,7 +204,14 @@ class _SectionTrainingTabViewState extends State<SectionTrainingTabView> {
                   Builder(
                     builder: (_) {
                       final meta = _metaForSection(sections[i], p);
-                      final totalCount = widget.catalogPapers.length +
+                      final realCount = widget.catalogPapers
+                          .where(
+                            (e) =>
+                                e.category != 'online_bank' &&
+                                e.category != 'online_feed',
+                          )
+                          .length;
+                      final totalCount = realCount +
                           (_sectionAiEntries[meta.section]?.length ?? 0);
                       return PressableScale(
                         child: GlassSurface(
@@ -353,8 +362,13 @@ class SectionTrainingEmbeddedSection extends StatelessWidget {
 
     Widget buildCard(ExamSection sec) {
       final meta = _metaForSection(sec, p);
+      final realCount = catalogPapers
+          .where(
+            (e) => e.category != 'online_bank' && e.category != 'online_feed',
+          )
+          .length;
       final totalCount =
-          catalogPapers.length + (sectionAiEntries[sec]?.length ?? 0);
+          realCount + (sectionAiEntries[sec]?.length ?? 0);
       return PressableScale(
         child: GlassSurface(
           material: GlassMaterial.regular,
@@ -743,13 +757,21 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     final aiIds = _localAiEntries.map((e) => e.id).toSet();
     final source =
         _fetchedCatalog.isNotEmpty ? _fetchedCatalog : widget.catalogPapers;
-    final base = source.where((e) => !aiIds.contains(e.id));
+    final base = source.where(
+      (e) =>
+          !aiIds.contains(e.id) &&
+          e.category != 'online_bank' &&
+          e.category != 'online_feed',
+    );
     return [..._localAiEntries, ...base];
   }
 
   List<int> get _availableYears {
     final source =
-        _fetchedCatalog.isNotEmpty ? _fetchedCatalog : widget.catalogPapers;
+        (_fetchedCatalog.isNotEmpty ? _fetchedCatalog : widget.catalogPapers)
+            .where(
+      (e) => e.category != 'online_bank' && e.category != 'online_feed',
+    );
     final years = <int>{};
     for (final e in source) {
       if (e.year != null && e.year! > 2000) years.add(e.year!);
@@ -762,9 +784,6 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     if (_selectedYear == 'all') return all;
     if (_selectedYear == 'ai') {
       return all.where((e) => e.url.startsWith('local://')).toList();
-    }
-    if (_selectedYear == 'online_feed') {
-      return all.where((e) => e.category == 'online_feed').toList();
     }
     final y = int.tryParse(_selectedYear);
     if (y == null) return all;
@@ -1307,12 +1326,8 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   Widget _buildYearFilterChips() {
     final aiCount = _localAiEntries.length;
-    final onlineCount =
-        _allEntries.where((e) => e.category == 'online_feed').length;
     final items = <CelstChipItem>[
       CelstChipItem(id: 'all', label: '全部 (${_allEntries.length})'),
-      if (onlineCount > 0)
-        CelstChipItem(id: 'online_feed', label: '在线精选 ($onlineCount)'),
       if (aiCount > 0) CelstChipItem(id: 'ai', label: 'AI 专项 ($aiCount)'),
       ..._availableYears.map((y) => CelstChipItem(id: '$y', label: '$y')),
     ];

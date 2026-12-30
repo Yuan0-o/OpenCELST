@@ -519,52 +519,69 @@ class _ScoreDistributionPieChartState extends State<ScoreDistributionPieChart> {
       ),
     );
 
-    final legend = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final legend = Table(
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      columnWidths: const {
+        0: FlexColumnWidth(),
+        1: IntrinsicColumnWidth(),
+        2: FixedColumnWidth(8),
+        3: IntrinsicColumnWidth(),
+      },
       children: [
         for (final s in slices)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: s.color,
-                    shape: BoxShape.circle,
-                  ),
+          TableRow(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: s.color,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.caption1(color: p.label),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    s.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: IosText.caption1(color: p.label),
-                  ),
-                ),
-                Text(
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
                   '${s.count} 次',
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.right,
                   style: IosText.caption1(color: p.secondaryLabel).copyWith(
                     fontFeatures: IosText.tabular,
                   ),
                 ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 36,
-                  child: Text(
-                    total > 0 ? '${(s.count * 100 / total).round()}%' : '0%',
-                    textAlign: TextAlign.right,
-                    style: IosText.caption1(color: p.label).copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: IosText.tabular,
-                    ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  total > 0 ? '${(s.count * 100 / total).round()}%' : '0%',
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.right,
+                  style: IosText.caption1(color: p.label).copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: IosText.tabular,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
       ],
     );

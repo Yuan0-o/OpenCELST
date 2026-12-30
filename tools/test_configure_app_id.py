@@ -390,11 +390,34 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
                 'set(APPLICATION_ID "cv.opencelst.opencelst")\n',
                 encoding="utf-8",
             )
+            runner = root / "linux" / "runner"
+            runner.mkdir(parents=True)
+            my_app = runner / "my_application.cc"
+            my_app.write_text(
+                "struct _MyApplication {\n"
+                "  GtkApplication parent_instance;\n"
+                "};\n\n"
+                "static void my_application_activate(GApplication* application) {\n"
+                "  MyApplication* self = MY_APPLICATION(application);\n"
+                "  fl_register_plugins(FL_PLUGIN_REGISTRY(view));\n"
+                "}\n\n"
+                "static void my_application_dispose(GObject* object) {\n"
+                "  MyApplication* self = MY_APPLICATION(object);\n"
+                "  G_OBJECT_CLASS(my_application_parent_class)->dispose(object);\n"
+                "}\n",
+                encoding="utf-8",
+            )
             mod._configure_linux(root, "cv.opencelst.app")
             first = cmake.read_text(encoding="utf-8")
+            first_cc = my_app.read_text(encoding="utf-8")
             self.assertIn('set(APPLICATION_ID "cv.opencelst.app")', first)
+            self.assertIn("cv.opencelst.app/wakelock", first_cc)
+            self.assertIn("setScreenKeepAwake", first_cc)
+            self.assertIn("gtk_application_inhibit", first_cc)
+            self.assertIn("gtk_application_uninhibit", first_cc)
             mod._configure_linux(root, "cv.opencelst.app")
             self.assertEqual(cmake.read_text(encoding="utf-8"), first)
+            self.assertEqual(my_app.read_text(encoding="utf-8"), first_cc)
 
     def test_configure_windows_notifications_and_idempotent(self) -> None:
         with tempfile.TemporaryDirectory(prefix="opencelst-win-cfg-") as td:
@@ -435,6 +458,9 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn("SetThreadExecutionState", cpp_txt)
             self.assertIn("cv.opencelst.app/notifications", cpp_txt)
             self.assertIn("cv.opencelst.app/updater", cpp_txt)
+            self.assertIn("cv.opencelst.app/wakelock", cpp_txt)
+            self.assertIn("setScreenKeepAwake", cpp_txt)
+            self.assertIn("ES_DISPLAY_REQUIRED", cpp_txt)
             self.assertIn("onNotificationTap", cpp_txt)
 
     def test_android_upgrades_legacy_main_activity_without_save_file_to_downloads(self) -> None:

@@ -2459,11 +2459,6 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                       onPressed: _openInSystemBrowser,
                       child: const Text('在系统浏览器中打开'),
                     ),
-                    GlassButton(
-                      variant: GlassButtonVariant.plain,
-                      onPressed: () => unawaited(_copyLink()),
-                      child: const Text('复制链接'),
-                    ),
                   ],
                 ),
               ],
@@ -2663,14 +2658,25 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                       ),
                     ),
                     const SizedBox(height: IosSpacing.s16),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        for (final engine in BrowserSearchEngine.values)
-                          _buildSearchEngineChip(p, engine),
-                      ],
+                    Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0;
+                                i < BrowserSearchEngine.values.length;
+                                i++) ...[
+                              if (i > 0) const SizedBox(width: 6),
+                              _buildSearchEngineChip(
+                                p,
+                                BrowserSearchEngine.values[i],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(height: IosSpacing.s24),
                     // Quick access learning shortcuts
@@ -2846,7 +2852,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               padding: const EdgeInsets.symmetric(
-                horizontal: IosSpacing.s16,
+                horizontal: IosSpacing.s12,
                 vertical: IosSpacing.s8,
               ),
               decoration: BoxDecoration(

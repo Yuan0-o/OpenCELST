@@ -315,6 +315,89 @@ void main() {
       );
       expect(path, isNull);
     });
+
+    test('resolveDirectFallbackClips filters embeds/images and falls back across providers', () async {
+      final requestedProviders = <String>[];
+      final mockClient = MockClient((req) async {
+        final provider = req.url.queryParameters['provider'] ?? '';
+        requestedProviders.add(provider);
+        if (provider == 'coverr') {
+          return http.Response(
+            jsonEncode({
+              'clips': [
+                {
+                  'url': 'https://player.vimeo.com/video/123?dnt=1',
+                  'kind': 'vimeo_embed',
+                  'provider': 'vimeo',
+                  'durationSec': 60,
+                },
+                {
+                  'url': 'https://example.com/poster.jpg',
+                  'kind': 'image',
+                  'provider': 'coverr',
+                  'durationSec': 10,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (provider == 'europeana') {
+          return http.Response(
+            jsonEncode({
+              'clips': [
+                {
+                  'url': 'https://cdn.europeana.example/clip1.mp4',
+                  'fallbackUrl': 'https://cdn.europeana.example/clip1_low.mp4',
+                  'kind': 'video',
+                  'provider': 'europeana',
+                  'assetId': 'eu-1',
+                  'title': 'Calm Ocean',
+                  'durationSec': 20,
+                },
+                {
+                  'url': 'https://cdn.europeana.example/clip2.mp4',
+                  'kind': 'video',
+                  'provider': 'europeana',
+                  'assetId': 'eu-2',
+                  'durationSec': 40,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('error', 503);
+      });
+
+      final resolver = VideoSourceResolver(
+        backendBaseUrl: 'https://api.opencelst.cv',
+        httpClient: mockClient,
+      );
+      final clips = await resolver.resolveDirectFallbackClips(
+        query: 'Calm Ocean Coast 123',
+        totalDurationMs: 60000,
+      );
+      expect(requestedProviders, ['coverr', 'europeana']);
+      expect(clips.length, 2);
+      expect(clips.first.uri, 'https://cdn.europeana.example/clip1.mp4');
+      expect(clips.first.fallbackUri, 'https://cdn.europeana.example/clip1_low.mp4');
+      expect(clips.first.title, 'Calm Ocean');
+      expect(clips.first.startMs, 0);
+      expect(clips.first.endMs, 20000);
+      expect(clips.last.startMs, 20000);
+      expect(clips.last.endMs, 60000);
+
+      final offlineResolver = VideoSourceResolver(
+        backendBaseUrl: 'https://api.opencelst.cv',
+        httpClient: MockClient((_) async => http.Response('down', 503)),
+      );
+      final empty = await offlineResolver.resolveDirectFallbackClips(
+        query: '中文标题',
+        totalDurationMs: 45000,
+      );
+      expect(empty, isEmpty);
+    });
   });
 
   group('Subtitle window alignment', () {

@@ -702,6 +702,7 @@ async def resolve_stock_clips(
                 long_hits = sum(
                     1 for c in cands
                     if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
+                    and (pref or part_a_video._is_direct_video_candidate(c))
                 )
                 if pref and provider == pref:
                     playable_hits = sum(
@@ -718,7 +719,8 @@ async def resolve_stock_clips(
                         prov_total = sum(
                             max(0.0, part_a_video._safe_float(c.get("duration_sec"), 0.0))
                             for c in cands
-                            if part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
+                            if part_a_video._is_direct_video_candidate(c)
+                            and part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
                         )
                         if prov_total >= part_a_video.PARTA_TARGET_CLIP_SEC:
                             break
@@ -735,7 +737,8 @@ async def resolve_stock_clips(
                 if len(pref_playable) >= safe_count or (pref_playable and safe_count == 1):
                     break
             elif any(
-                part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
+                part_a_video._is_direct_video_candidate(c)
+                and part_a_video._safe_float(c.get("duration_sec"), 0.0) >= safe_min_dur
                 for c in candidate_pool
             ):
                 break
@@ -744,11 +747,13 @@ async def resolve_stock_clips(
                     max(0.0, part_a_video._safe_float(c.get("duration_sec"), 0.0))
                     for c in candidate_pool
                     if c.get("source") == configured_providers[0]
+                    and part_a_video._is_direct_video_candidate(c)
                     and part_a_video._safe_float(c.get("duration_sec"), 0.0) >= part_a_video.PARTA_FLOOR_MIN_CLIP_SEC
                 )
                 if primary_total >= part_a_video.PARTA_TARGET_CLIP_SEC:
                     break
 
+    embed_only_fallback: list[dict[str, Any]] = []
     if candidate_pool:
         picked_raw: list[dict[str, Any]] = []
         for t in thresholds:
@@ -772,9 +777,13 @@ async def resolve_stock_clips(
                 if picked_raw:
                     break
         if picked_raw:
-            await part_a_video._report_coverr_stats_for_clips(picked_raw, coverr_headers_by_asset)
-            for item in picked_raw:
-                _append_meta(item)
+            if not pref and not any(part_a_video._is_direct_video_candidate(it) for it in picked_raw):
+                # Hold vimeo_embed results and try Wikimedia direct MP4/WebM first.
+                embed_only_fallback = picked_raw
+            else:
+                await part_a_video._report_coverr_stats_for_clips(picked_raw, coverr_headers_by_asset)
+                for item in picked_raw:
+                    _append_meta(item)
 
     if not clips:
         for t in thresholds:
@@ -790,6 +799,10 @@ async def resolve_stock_clips(
                 _append_meta(meta)
             if clips:
                 break
+
+    if not clips and embed_only_fallback:
+        for item in embed_only_fallback:
+            _append_meta(item)
 
     if not clips:
         raise RuntimeError(f"未检索到匹配高清视频素材: {q}")

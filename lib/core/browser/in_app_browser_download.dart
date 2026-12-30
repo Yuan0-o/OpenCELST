@@ -5,7 +5,6 @@ import '../navigation/online_assessment_router.dart';
 
 enum BrowserSearchEngine {
   bing(id: 'bing', label: '必应'),
-  bingGlobal(id: 'bing_global', label: '必应国际'),
   baidu(id: 'baidu', label: '百度'),
   google(id: 'google', label: 'Google'),
   duckduckgo(id: 'duckduckgo', label: 'DuckDuckGo');
@@ -32,8 +31,6 @@ String buildBrowserSearchUrl(
   switch (engine) {
     case BrowserSearchEngine.bing:
       return 'https://www.bing.com/search?q=$encoded';
-    case BrowserSearchEngine.bingGlobal:
-      return 'https://www.bing.com/search?q=$encoded&ensearch=1&setmkt=zh-SG&setlang=zh-Hans';
     case BrowserSearchEngine.baidu:
       return 'https://m.baidu.com/s?word=$encoded';
     case BrowserSearchEngine.google:

@@ -391,6 +391,107 @@ class VimeoFetcherTests(unittest.TestCase):
         self.assertEqual(pref["video_source"], "vimeo")
         self.assertEqual(pref["clips"][0]["kind"], "vimeo_embed")
 
+    def test_direct_mp4_strictly_outranks_vimeo_embed_everywhere(self) -> None:
+        embed_cand = {
+            "source": "vimeo",
+            "asset_id": "vm-emb-1",
+            "kind": "vimeo_embed",
+            "url": "https://player.vimeo.com/video/111?dnt=1",
+            "embed_url": "https://player.vimeo.com/video/111?dnt=1",
+            "duration_sec": 62.0,
+            "duration_verified": True,
+            "width": 1920,
+            "height": 1080,
+        }
+        coverr_cand = {
+            "source": "coverr",
+            "asset_id": "cv-dir-1",
+            "kind": "video",
+            "url": "https://cdn.coverr.co/videos/demo/1080p.mp4",
+            "duration_sec": 22.0,
+            "duration_verified": True,
+            "width": 1920,
+            "height": 1080,
+        }
+        eu_cand = {
+            "source": "europeana",
+            "asset_id": "eu-dir-1",
+            "kind": "video",
+            "url": "https://cdn.europeana.example/full.mp4",
+            "duration_sec": 65.0,
+            "duration_verified": True,
+            "width": 1280,
+            "height": 720,
+        }
+
+        ranked = pav._rank_long_candidates([embed_cand, coverr_cand], target_sec=60.0, min_duration=10.0)
+        self.assertEqual([c["asset_id"] for c in ranked], ["cv-dir-1", "vm-emb-1"])
+
+        covered = pav._select_cover_clips([embed_cand, coverr_cand], target_sec=60.0)
+        self.assertEqual([c["asset_id"] for c in covered], ["cv-dir-1"])
+
+        async def _fake_collect(provider, _q, _used, _hdrs, *, min_duration=0.0, max_duration=600.0):
+            if provider == "vimeo":
+                return [dict(embed_cand)]
+            if provider == "europeana":
+                return [dict(eu_cand)]
+            if provider == "coverr":
+                return [dict(coverr_cand)]
+            return []
+
+        env = {"VIMEO_ACCESS_TOKEN": "vm-1", "EUROPEANA_API_KEY": "eu-1", "COVERR_API_KEY": "cv-1"}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
+            mock.patch.object(pav, "_fetch_wikimedia_video_candidates", new=mock.AsyncMock(return_value=[])),
+            mock.patch.object(pav, "_fetch_wikimedia_video_meta", new=mock.AsyncMock(return_value=None)),
+        ):
+            pav.reset_stock_rotators()
+            pref = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
+            self.assertEqual(pref["clips"][0]["kind"], "video")
+            self.assertEqual(pref["video_source"], "europeana")
+
+            pav.reset_stock_rotators()
+            vr._resolve_cache.clear()
+            stock = asyncio.run(vr.resolve_stock_clips("ocean", count=1, min_duration=20.0))
+            self.assertEqual(stock["clips"][0]["kind"], "video")
+            self.assertEqual(stock["provider"], "europeana")
+
+            pav.reset_stock_rotators()
+            with mock.patch.object(
+                pav,
+                "build_part_a_audio_and_playlist",
+                new=mock.AsyncMock(side_effect=lambda _t, _d, pf: {"clips": pf["clips"], "source": pf["video_source"]}),
+            ):
+                built = asyncio.run(pav.build_part_a_video("Ocean waves roll calmly onto the beach.", Path("/tmp")))
+            self.assertEqual(built["clips"][0]["kind"], "video")
+            self.assertEqual(built["source"], "europeana")
+
+            # When general search sees ONLY vimeo_embed and Wikimedia returns direct video, Wikimedia wins
+            async def _only_embed(provider, _q, _used, _hdrs, *, min_duration=0.0, max_duration=600.0):
+                return [dict(embed_cand)] if provider == "vimeo" else []
+
+            wiki_direct = {
+                "source": "wikimedia",
+                "asset_id": "wm-1",
+                "kind": "video",
+                "url": "https://upload.wikimedia.org/sample.webm",
+                "duration_sec": 60.0,
+                "duration_verified": True,
+                "width": 1280,
+                "height": 720,
+            }
+            vr._resolve_cache.clear()
+            pav.reset_stock_rotators()
+            with (
+                mock.patch.object(pav, "_collect_provider_candidates", side_effect=_only_embed),
+                mock.patch.object(pav, "_fetch_wikimedia_video_meta", new=mock.AsyncMock(return_value=wiki_direct)),
+            ):
+                stock_wm = asyncio.run(vr.resolve_stock_clips("harbor", count=1, min_duration=20.0))
+            self.assertEqual(stock_wm["provider"], "wikimedia")
+            self.assertEqual(stock_wm["clips"][0]["kind"], "video")
+
 
 class VimeoSecretAndClientIsolationTests(unittest.TestCase):
     def test_env_example_and_vault_isolation(self) -> None:

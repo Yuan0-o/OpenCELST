@@ -412,44 +412,33 @@ class _HomeScreenState extends State<HomeScreen> {
     _sessionGeneratedAiPaperIds.add(paper.id);
     unawaited(widget.authController?.refreshMe());
     _localPaperCache[paper.id] = paper;
-    setState(() {
-      if (_statusMessage == '已转入后台生成') {
-        _setStatusMessage(null);
-      }
+    if (section == 'part_a' || section == 'part_b' || section == 'part_c') {
       final entry = OnlinePaperEntry(
         id: paper.id,
         title: paper.title,
-        url: '',
+        url: 'local://${paper.id}',
         sourceType: 'ai_local',
         sourceLabel: 'AI 模拟卷',
         hasPartAVideo: paper.partA.videoSource != null,
         createdAt: DateTime.now().toIso8601String(),
       );
-      if (section == 'part_a') {
-        _sectionAiEntries[ExamSection.partA] = [
+      final targetSec = parseExamSectionKey(section);
+      setState(() {
+        if (_statusMessage == '已转入后台生成') {
+          _setStatusMessage(null);
+        }
+        _sectionAiEntries[targetSec] = [
           entry,
-          ...(_sectionAiEntries[ExamSection.partA] ?? const [])
+          ...(_sectionAiEntries[targetSec] ?? const [])
               .where((e) => e.id != entry.id),
         ];
-      } else if (section == 'part_b') {
-        _sectionAiEntries[ExamSection.partB] = [
-          entry,
-          ...(_sectionAiEntries[ExamSection.partB] ?? const [])
-              .where((e) => e.id != entry.id),
-        ];
-      } else if (section == 'part_c') {
-        _sectionAiEntries[ExamSection.partC] = [
-          entry,
-          ...(_sectionAiEntries[ExamSection.partC] ?? const [])
-              .where((e) => e.id != entry.id),
-        ];
-      } else {
-        _onlinePapers = [
-          entry,
-          ..._onlinePapers.where((e) => e.id != entry.id),
-        ];
-      }
-    });
+      });
+    } else {
+      _addAndSelectLocalPaper(
+        paper,
+        status: _statusMessage == '已转入后台生成' ? null : _statusMessage,
+      );
+    }
     unawaited(_loadOnlineScrapedFeed());
   }
 
@@ -570,6 +559,42 @@ class _HomeScreenState extends State<HomeScreen> {
       (widget.aiPaperService ?? AiPaperService(widget.keyPool))
           .cancelOrphanedJobIfAny(),
     );
+    final completed = widget.backgroundJobManager?.completedPapers;
+    if (completed != null && completed.isNotEmpty) {
+      for (final item in completed.reversed) {
+        final cp = item.paper;
+        _sessionGeneratedAiPaperIds.add(cp.id);
+        _localPaperCache[cp.id] = cp;
+        final entry = OnlinePaperEntry(
+          id: cp.id,
+          title: cp.title,
+          url: 'local://${cp.id}',
+          sourceType: 'ai_local',
+          sourceLabel: 'AI 模拟卷',
+          hasPartAVideo: cp.partA.videoSource != null,
+          createdAt: DateTime.now().toIso8601String(),
+        );
+        if (item.section == 'part_a' ||
+            item.section == 'part_b' ||
+            item.section == 'part_c') {
+          final targetSec = parseExamSectionKey(item.section);
+          _sectionAiEntries[targetSec] = [
+            entry,
+            ...(_sectionAiEntries[targetSec] ?? const [])
+                .where((e) => e.id != entry.id),
+          ];
+        } else {
+          _onlinePapers = [
+            entry,
+            ..._onlinePapers.where((e) => e.id != entry.id),
+          ];
+          _selectedPaper = cp;
+          _selectedOnline = entry;
+          _selectedYear = 'all';
+          _userPickedPaper = true;
+        }
+      }
+    }
     _loadOnlinePapers();
     unawaited(_loadOnlineScrapedFeed());
     if (widget.openIssueOnStart && widget.authController != null) {
@@ -1159,10 +1184,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _addAndSelectLocalPaper(CelstPaper paper, {String? status}) {
+    final isAi = paper.id.startsWith('celst-ai-');
     final entry = OnlinePaperEntry(
       id: paper.id,
       title: paper.title,
       url: 'local://${paper.id}',
+      sourceType: isAi ? 'ai_local' : null,
+      sourceLabel: isAi ? 'AI 模拟卷' : null,
+      hasPartAVideo: paper.partA.videoSource != null,
+      createdAt: isAi ? DateTime.now().toIso8601String() : null,
     );
     _localPaperCache[paper.id] = paper;
     _userPickedPaper = true;
@@ -1801,10 +1831,12 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute<void>(
         builder: (_) => SectionTrainingDetailPage(
           section: target,
-          catalogPapers: [
-            ..._onlineFeedPapers,
-            ..._onlinePapers,
-          ],
+          catalogPapers: _onlinePapers
+              .where(
+                (e) =>
+                    e.category != 'online_bank' && e.category != 'online_feed',
+              )
+              .toList(),
           sectionAiEntries: _sectionAiEntries[target] ?? const [],
           paperCache: _localPaperCache,
           sessionGeneratedAiPaperIds: _sessionGeneratedAiPaperIds,
@@ -2454,7 +2486,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
               SectionTrainingEmbeddedSection(
-                catalogPapers: _onlinePapers,
+                catalogPapers: _onlinePapers
+                    .where(
+                      (e) =>
+                          e.category != 'online_bank' &&
+                          e.category != 'online_feed',
+                    )
+                    .toList(),
                 sectionAiEntries: _sectionAiEntries,
                 onOpenSection: _openSectionTrainingDetail,
                 desktop: true,
@@ -2620,7 +2658,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               SectionTrainingEmbeddedSection(
-                catalogPapers: _onlinePapers,
+                catalogPapers: _onlinePapers
+                    .where(
+                      (e) =>
+                          e.category != 'online_bank' &&
+                          e.category != 'online_feed',
+                    )
+                    .toList(),
                 sectionAiEntries: _sectionAiEntries,
                 onOpenSection: _openSectionTrainingDetail,
                 desktop: false,
@@ -2799,7 +2843,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: p.secondaryFill,
                       ),
                       child: CelstGroupedRow(
-                        title: '选择历年真题',
+                        title: '选择试题',
                         subtitle: activeEntry != null
                             ? _displayTitleFor(activeEntry)
                             : '正在加载真题题库...',
@@ -2994,7 +3038,7 @@ class _PaperPickerSheetState extends State<_PaperPickerSheet> {
             padding: const EdgeInsets.fromLTRB(20, 2, 12, 8),
             child: Row(
               children: [
-                Text('选择历年真题', style: IosText.headline(color: p.label)),
+                Text('选择试题', style: IosText.headline(color: p.label)),
                 if (widget.initialYearKey != 'all') ...[
                   const SizedBox(width: 8),
                   Container(

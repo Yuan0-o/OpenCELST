@@ -12,6 +12,7 @@ class ResolvedVideoClip {
   final String? fallbackUri;
   final String? posterUrl;
   final String kind; // 'video' | 'image'
+  final String? title;
   final int startMs;
   final int endMs;
   final bool isLocalCache;
@@ -21,6 +22,7 @@ class ResolvedVideoClip {
     this.fallbackUri,
     this.posterUrl,
     this.kind = 'video',
+    this.title,
     required this.startMs,
     required this.endMs,
     this.isLocalCache = false,
@@ -314,6 +316,7 @@ class VideoSourceResolver {
           fallbackUri: clip.fallbackUrl,
           posterUrl: clip.posterUrl,
           kind: clip.kind,
+          title: clip.title,
           startMs: clip.startMs,
           endMs: clip.endMs,
           isLocalCache: isLocal,
@@ -328,6 +331,109 @@ class VideoSourceResolver {
       durationMs: source.durationMs,
       clips: resolvedClips,
     );
+  }
+
+  /// Resolves direct MP4/WebM fallback clips from backend metadata API when a
+  /// `vimeo_embed` fails to load or is unsupported on the current platform.
+  Future<List<ResolvedVideoClip>> resolveDirectFallbackClips({
+    String query = 'nature',
+    int totalDurationMs = 60000,
+  }) async {
+    if (backendBaseUrl.isEmpty) return const [];
+    final tokens = <String>[];
+    final seenTokens = <String>{};
+    for (final m in RegExp(r'[A-Za-z]{3,}').allMatches(query)) {
+      final w = m.group(0)!.toLowerCase();
+      if (seenTokens.add(w)) {
+        tokens.add(w);
+        if (tokens.length >= 3) break;
+      }
+    }
+    final cleanQuery = tokens.isNotEmpty ? tokens.join(' ') : 'nature';
+    final safeTotalMs = totalDurationMs > 0 ? totalDurationMs : 60000;
+
+    for (final provider in const ['coverr', 'europeana', 'wikimedia']) {
+      try {
+        final uri = Uri.parse('$backendBaseUrl/api/video/resolve').replace(
+          queryParameters: {
+            'provider': provider,
+            'query': cleanQuery,
+            'count': '4',
+            'min_duration': '10',
+          },
+        );
+        final resp = await _client.get(uri).timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) continue;
+        final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+        if (decoded is! Map<String, dynamic>) continue;
+        final rawClips = decoded['clips'] as List<dynamic>? ?? const [];
+        final candidates = <Map<String, dynamic>>[];
+        for (final item in rawClips) {
+          if (item is! Map) continue;
+          final map = item.map((k, v) => MapEntry(k.toString(), v));
+          final rawUrl = (map['url'] as String? ?? '').trim();
+          final kind = (map['kind'] as String? ?? 'video').trim().toLowerCase();
+          if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
+            continue;
+          }
+          if (kind == 'image' ||
+              kind == 'vimeo_embed' ||
+              VideoClipSegment.isVimeoPlayerUrl(rawUrl)) {
+            continue;
+          }
+          candidates.add(map);
+        }
+        if (candidates.isEmpty) continue;
+
+        final weights = candidates
+            .map((c) {
+              final d = (c['durationSec'] as num?)?.toDouble() ?? 0.0;
+              return d > 0 ? d : 15.0;
+            })
+            .toList();
+        final weightSum = weights.fold<double>(0.0, (a, b) => a + b);
+        final totalWeight = weightSum > 0 ? weightSum : candidates.length.toDouble();
+
+        final result = <ResolvedVideoClip>[];
+        var cursorMs = 0;
+        for (var i = 0; i < candidates.length; i++) {
+          final c = candidates[i];
+          final endMs = (i == candidates.length - 1)
+              ? safeTotalMs
+              : (cursorMs + (safeTotalMs * (weights[i] / totalWeight)).round())
+                  .clamp(cursorMs + 1, safeTotalMs - (candidates.length - 1 - i));
+          var clipUri = (c['url'] as String).trim();
+          var isLocal = false;
+          if (!kIsWeb && clipUri.startsWith('http')) {
+            final assetId = (c['assetId'] as String?)?.trim();
+            final prov = (c['provider'] as String? ?? provider).trim();
+            final key = 'clip_${prov}_${assetId ?? clipUri.hashCode}';
+            final cached = await ClientVideoCache.getCachedPath(key);
+            if (cached != null) {
+              clipUri = cached;
+              isLocal = true;
+            }
+          }
+          result.add(
+            ResolvedVideoClip(
+              uri: clipUri,
+              fallbackUri: (c['fallbackUrl'] as String?)?.trim(),
+              posterUrl: (c['posterUrl'] as String?)?.trim(),
+              kind: 'video',
+              title: (c['title'] as String?)?.trim(),
+              startMs: cursorMs,
+              endMs: endMs,
+              isLocalCache: isLocal,
+            ),
+          );
+          cursorMs = endMs;
+        }
+        if (result.isNotEmpty) return result;
+      } catch (_) {
+        continue;
+      }
+    }
+    return const [];
   }
 
   Future<ResolvedVideoStream> _resolveBilibili(

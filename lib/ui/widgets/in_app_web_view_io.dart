@@ -260,7 +260,6 @@ const String _bingSerpCleanJs = r'''
         var wrap = document.createElement('div');
         wrap.className = 'oc-bing-empty-switchers';
         var engines = [
-          { label: '必应国际', href: 'https://www.bing.com/search?q=' + enc + '&ensearch=1&setmkt=zh-SG&setlang=zh-Hans&oc_recover=1' },
           { label: '百度', href: 'https://m.baidu.com/s?word=' + enc },
           { label: 'Google', href: 'https://www.google.com/search?q=' + enc },
           { label: 'DuckDuckGo', href: 'https://duckduckgo.com/?q=' + enc }

@@ -609,41 +609,15 @@ class CelstEvaluator {
 
     SparkGradeResult? grade;
     final gradeErrors = <String>[];
-
-    // 0) User-supplied OpenAI-compatible BYOK endpoint: grade directly from device (zero VPS usage).
-    if (preferDirectByok) {
-      try {
-        final custom = await AssistantCustomLlm.load();
-        if (custom.isActive &&
-            custom.protocol.trim().toLowerCase() == 'openai' &&
-            custom.apiKey.trim().isNotEmpty) {
-          final byokClient = OpenAiCompatClient(
-            id: 'custom_byok',
-            baseUrl: custom.baseUrl.trim(),
-            apiKey: custom.apiKey.trim(),
-            model: custom.model.trim().isEmpty
-                ? 'gpt-4o-mini'
-                : custom.model.trim(),
-          );
-          grade = await byokClient.gradeOpenAnswer(
-            taskType: taskType,
-            prompt: prompt,
-            studentTranscript: studentTranscript,
-            keyPoints: keyPoints,
-            fullScore: fullScore,
-            referenceAnswer: referenceAnswer,
-          );
-        }
-      } catch (e) {
-        gradeErrors.add('自定义模型直连判分: ${_sanitizeGradeError(e, '')}');
-      }
-    }
-
-    // 1) Production backend proxy FIRST (keeps all API secrets strictly on VPS)
+    final modelSettings = await BaseModelSettings.load();
+    final custom = await AssistantCustomLlm.load();
+    final hasCustomWeight = modelSettings.gradingWeights.keys
+        .any((k) => BaseModelCatalog.isCustomModelId(k));
     final backendBase = _backendBaseUrl;
+
+    // 1) Production backend proxy FIRST (supports built-in + custom LLM + weighted ensemble)
     if (grade == null && backendBase.isNotEmpty) {
       final token = _backendToken;
-      final modelSettings = await BaseModelSettings.load();
       try {
         final decoded = await _postBackendJson(
           '/api/grade-open',
@@ -655,6 +629,14 @@ class CelstEvaluator {
             'full_score': fullScore,
             'reference_answer': referenceAnswer,
             'grading_weights': modelSettings.normalizedGradingWeights,
+            if (hasCustomWeight &&
+                custom.isActive &&
+                custom.apiKey.trim().isNotEmpty)
+              'custom_llm': {
+                'protocol': custom.protocol,
+                'base_url': custom.baseUrl.trim(),
+                'api_key': custom.apiKey.trim(),
+              },
           },
           timeout: const Duration(seconds: 50),
         );
@@ -666,6 +648,37 @@ class CelstEvaluator {
         );
       } catch (e) {
         gradeErrors.add('判分后端: ${_sanitizeGradeError(e, token)}');
+      }
+    }
+
+    // 1b) Direct client-side BYOK fallback when backend is absent (dev / offline)
+    if (grade == null &&
+        backendBase.isEmpty &&
+        preferDirectByok &&
+        custom.isActive &&
+        custom.protocol.trim().toLowerCase() == 'openai' &&
+        custom.apiKey.trim().isNotEmpty &&
+        hasCustomWeight) {
+      try {
+        final customKey = modelSettings.gradingWeights.keys.firstWhere(
+          (k) => BaseModelCatalog.isCustomModelId(k),
+        );
+        final byokClient = OpenAiCompatClient(
+          id: 'custom_byok',
+          baseUrl: custom.baseUrl.trim(),
+          apiKey: custom.apiKey.trim(),
+          model: BaseModelCatalog.extractCustomModelName(customKey),
+        );
+        grade = await byokClient.gradeOpenAnswer(
+          taskType: taskType,
+          prompt: prompt,
+          studentTranscript: studentTranscript,
+          keyPoints: keyPoints,
+          fullScore: fullScore,
+          referenceAnswer: referenceAnswer,
+        );
+      } catch (e) {
+        gradeErrors.add('自定义模型直连判分: ${_sanitizeGradeError(e, '')}');
       }
     }
 

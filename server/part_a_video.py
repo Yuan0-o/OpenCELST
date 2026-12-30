@@ -1276,6 +1276,14 @@ def _hd_stream_rank(height: int, width: int) -> tuple[int, int, int]:
     return (2, PARTA_MIN_HD_HEIGHT - height, -width)
 
 
+def _is_direct_video_candidate(c: Mapping[str, Any]) -> bool:
+    return (
+        isinstance(c, Mapping)
+        and str(c.get("kind") or "video").strip().lower() == "video"
+        and bool(str(c.get("url") or "").strip())
+    )
+
+
 def _rank_long_candidates(
     candidates: Sequence[dict],
     *,
@@ -1283,20 +1291,28 @@ def _rank_long_candidates(
     min_duration: float = PARTA_MIN_LONG_CLIP_SEC,
     max_duration: float = PARTA_MAX_CLIP_SEC,
 ) -> list[dict]:
-    """Filter HD video candidates and strictly prioritize complete single videos (>= target_sec)."""
+    """Filter HD video candidates and strictly prioritize direct video streams over vimeo_embed,
+    and complete single videos (>= target_sec) within each tier."""
     eff_target = max(1.0, float(target_sec))
     near_full_floor = max(min_duration, PARTA_MIN_LONG_CLIP_SEC)
 
-    bucket_complete_verified: list[dict] = []   # target_sec..180s, verified duration
-    bucket_complete_estimated: list[dict] = []  # target_sec..180s, unverified (e.g. Europeana without edmDuration)
-    bucket_complete_extended: list[dict] = []   # 180s..max_duration, complete longer video
-    bucket_near_full: list[dict] = []           # 45s..target_sec
-    bucket_other: list[dict] = []               # remaining qualifying clips
+    def _bucket_group() -> dict[str, list[dict]]:
+        return {
+            "complete_verified": [],   # target_sec..180s, verified duration
+            "complete_estimated": [],  # target_sec..180s, unverified (e.g. Europeana without edmDuration)
+            "complete_extended": [],   # 180s..max_duration, complete longer video
+            "near_full": [],           # 45s..target_sec
+            "other": [],               # remaining qualifying clips
+        }
+
+    direct_buckets = _bucket_group()
+    embed_buckets = _bucket_group()
 
     for c in candidates:
         if not isinstance(c, dict):
             continue
-        if str(c.get("kind") or "video").strip().lower() not in PLAYABLE_VIDEO_KINDS:
+        kind = str(c.get("kind") or "video").strip().lower()
+        if kind not in PLAYABLE_VIDEO_KINDS:
             continue
         if not str(c.get("url") or "").strip():
             continue
@@ -1306,30 +1322,26 @@ def _rank_long_candidates(
         if min_duration > 0 and dur < min_duration:
             continue
 
+        group = direct_buckets if kind == "video" else embed_buckets
         if eff_target <= dur <= 180.0:
             if c.get("duration_verified") is False:
-                bucket_complete_estimated.append(c)
+                group["complete_estimated"].append(c)
             else:
-                bucket_complete_verified.append(c)
+                group["complete_verified"].append(c)
         elif 180.0 < dur <= max_duration:
-            bucket_complete_extended.append(c)
+            group["complete_extended"].append(c)
         elif near_full_floor <= dur < eff_target:
-            bucket_near_full.append(c)
+            group["near_full"].append(c)
         else:
-            bucket_other.append(c)
+            group["other"].append(c)
 
-    random.shuffle(bucket_complete_verified)
-    random.shuffle(bucket_complete_estimated)
-    random.shuffle(bucket_complete_extended)
-    random.shuffle(bucket_near_full)
-    random.shuffle(bucket_other)
-    return (
-        bucket_complete_verified
-        + bucket_complete_estimated
-        + bucket_complete_extended
-        + bucket_near_full
-        + bucket_other
-    )
+    out: list[dict] = []
+    for group in (direct_buckets, embed_buckets):
+        for key in ("complete_verified", "complete_estimated", "complete_extended", "near_full", "other"):
+            items = group[key]
+            random.shuffle(items)
+            out.extend(items)
+    return out
 
 
 def _select_cover_clips(
@@ -1338,8 +1350,9 @@ def _select_cover_clips(
     target_sec: float = PARTA_TARGET_CLIP_SEC,
     max_clips: int = PARTA_MAX_PLAYLIST_CLIPS,
 ) -> list[dict]:
-    """Pick the fewest longest unique HD video clips whose durations sum to >= target_sec."""
-    unique: list[dict] = []
+    """Pick the fewest longest unique HD video clips whose durations sum to >= target_sec.
+    Always prefers direct video streams over vimeo_embed when any direct clips exist."""
+    unique_all: list[dict] = []
     seen_keys: set[str] = set()
     for c in candidates:
         if not isinstance(c, dict):
@@ -1356,10 +1369,13 @@ def _select_cover_clips(
             continue
         seen_keys.add(dedup_key)
         seen_keys.add(url)
-        unique.append(c)
+        unique_all.append(c)
 
-    if not unique:
+    if not unique_all:
         return []
+
+    direct_unique = [c for c in unique_all if _is_direct_video_candidate(c)]
+    unique = direct_unique if direct_unique else unique_all
 
     relaxed = [c for c in unique if _safe_float(c.get("duration_sec"), 0.0) >= PARTA_RELAXED_MIN_CLIP_SEC]
     pool = relaxed if relaxed else [
@@ -2865,6 +2881,9 @@ async def prefetch_random_part_a_clips(
 
     # Stage 1: Rotated active primary pool (Vimeo / Europeana / Coverr when Vimeo or Europeana configured;
     # otherwise configured order across Pexels / Pixabay / Coverr).
+    # Only direct kind=="video" streams may win early-return; vimeo_embed is held strictly as fallback
+    # after Stages 1-3 fail to return any direct MP4/WebM stream.
+    embed_fallback_primary: list[dict] = []
     if ai_primary:
         collected_ai_primary: list[dict] = []
         total_steps = max(1, len(selected_themes) * max(1, len(ai_primary)))
@@ -2887,10 +2906,16 @@ async def prefetch_random_part_a_clips(
                     valid_hd = [c for c in cands if _is_valid_hd(c)]
                     if not valid_hd:
                         continue
-                    collected_ai_primary.extend(valid_hd)
-                    provider_valid_hd.extend(valid_hd)
+                    direct_hd = [c for c in valid_hd if _is_direct_video_candidate(c)]
+                    embed_hd = [c for c in valid_hd if not _is_direct_video_candidate(c)]
+                    if embed_hd:
+                        embed_fallback_primary.extend(embed_hd)
+                    if not direct_hd:
+                        continue
+                    collected_ai_primary.extend(direct_hd)
+                    provider_valid_hd.extend(direct_hd)
                     complete_ranked = _rank_long_candidates(
-                        valid_hd,
+                        direct_hd,
                         target_sec=target_duration_sec,
                         min_duration=target_duration_sec,
                         max_duration=PARTA_MAX_CLIP_SEC,
@@ -2925,7 +2950,7 @@ async def prefetch_random_part_a_clips(
                         f"正在筛选 {provider} 高清完整视频（{theme_name}）...",
                     )
 
-        # Up to 2 broad queries across ai_primary looking for a complete single video.
+        # Up to 2 broad queries across ai_primary looking for a complete single direct video.
         broad_for_complete = ["nature", "ocean", "forest", "city", "mountain", "river"]
         random.shuffle(broad_for_complete)
         for q_broad in broad_for_complete[:2]:
@@ -2941,9 +2966,15 @@ async def prefetch_random_part_a_clips(
                 valid_hd = [c for c in cands if _is_valid_hd(c)]
                 if not valid_hd:
                     continue
-                collected_ai_primary.extend(valid_hd)
+                direct_hd = [c for c in valid_hd if _is_direct_video_candidate(c)]
+                embed_hd = [c for c in valid_hd if not _is_direct_video_candidate(c)]
+                if embed_hd:
+                    embed_fallback_primary.extend(embed_hd)
+                if not direct_hd:
+                    continue
+                collected_ai_primary.extend(direct_hd)
                 complete_ranked = _rank_long_candidates(
-                    valid_hd,
+                    direct_hd,
                     target_sec=target_duration_sec,
                     min_duration=target_duration_sec,
                     max_duration=PARTA_MAX_CLIP_SEC,
@@ -2977,9 +3008,15 @@ async def prefetch_random_part_a_clips(
                         valid_hd = [c for c in cands if _is_valid_hd(c)]
                         if not valid_hd:
                             continue
-                        collected_ai_primary.extend(valid_hd)
+                        direct_hd = [c for c in valid_hd if _is_direct_video_candidate(c)]
+                        embed_hd = [c for c in valid_hd if not _is_direct_video_candidate(c)]
+                        if embed_hd:
+                            embed_fallback_primary.extend(embed_hd)
+                        if not direct_hd:
+                            continue
+                        collected_ai_primary.extend(direct_hd)
                         complete_ranked = _rank_long_candidates(
-                            valid_hd,
+                            direct_hd,
                             target_sec=target_duration_sec,
                             min_duration=target_duration_sec,
                             max_duration=PARTA_MAX_CLIP_SEC,
@@ -3158,6 +3195,31 @@ async def prefetch_random_part_a_clips(
             return {
                 "theme": primary_theme,
                 "clips": picked,
+                "video_source": "+".join(sources_used),
+                "keyframes_b64": [],
+            }
+
+    # Stage 3.5: Vimeo embed fallback only when all direct MP4/WebM stages returned empty.
+    if embed_fallback_primary:
+        ranked_embed = _rank_long_candidates(
+            embed_fallback_primary,
+            target_sec=target_duration_sec,
+            min_duration=min_long_sec,
+            max_duration=PARTA_MAX_CLIP_SEC,
+        )
+        if ranked_embed:
+            return await _finalize_single(ranked_embed[0], primary_theme)
+        picked_embed = _select_cover_clips(
+            embed_fallback_primary,
+            target_sec=target_duration_sec,
+            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+        )
+        if picked_embed:
+            sources_used = sorted({str(c.get("source") or "vimeo") for c in picked_embed})
+            _report_picked_meta(picked_embed, primary_theme, on_progress)
+            return {
+                "theme": primary_theme,
+                "clips": picked_embed,
                 "video_source": "+".join(sources_used),
                 "keyframes_b64": [],
             }
@@ -3499,6 +3561,7 @@ async def build_part_a_video(
         if not providers:
             return [], set(), []
         collected_tier: list[dict] = []
+        embed_tier: list[dict] = []
         for provider in providers:
             provider_valid_hd: list[dict] = []
             for q in candidate_queries[:3]:
@@ -3513,10 +3576,16 @@ async def build_part_a_video(
                 valid_hd = [c for c in cands if _is_valid_hd(c)]
                 if not valid_hd:
                     continue
-                collected_tier.extend(valid_hd)
-                provider_valid_hd.extend(valid_hd)
+                direct_hd = [c for c in valid_hd if _is_direct_video_candidate(c)]
+                embed_hd = [c for c in valid_hd if not _is_direct_video_candidate(c)]
+                if embed_hd:
+                    embed_tier.extend(embed_hd)
+                if not direct_hd:
+                    continue
+                collected_tier.extend(direct_hd)
+                provider_valid_hd.extend(direct_hd)
                 complete_ranked = _rank_long_candidates(
-                    valid_hd,
+                    direct_hd,
                     target_sec=PARTA_TARGET_CLIP_SEC,
                     min_duration=PARTA_TARGET_CLIP_SEC,
                     max_duration=PARTA_MAX_CLIP_SEC,
@@ -3524,7 +3593,7 @@ async def build_part_a_video(
                 if complete_ranked:
                     chosen = complete_ranked[0]
                     await _report_coverr_stats_for_clips([chosen], coverr_headers_by_asset)
-                    return [chosen], {str(chosen["source"])}, collected_tier
+                    return [chosen], {str(chosen["source"])}, embed_tier
             if provider_valid_hd and _covered_duration(provider_valid_hd) >= PARTA_TARGET_CLIP_SEC and allow_multi:
                 picked_prov = _select_cover_clips(
                     provider_valid_hd,
@@ -3533,7 +3602,7 @@ async def build_part_a_video(
                 )
                 if picked_prov:
                     await _report_coverr_stats_for_clips(picked_prov, coverr_headers_by_asset)
-                    return picked_prov, {str(c.get("source") or provider) for c in picked_prov}, collected_tier
+                    return picked_prov, {str(c.get("source") or provider) for c in picked_prov}, embed_tier
 
         if collected_tier:
             near_full_ranked = _rank_long_candidates(
@@ -3545,7 +3614,7 @@ async def build_part_a_video(
             if near_full_ranked:
                 chosen = near_full_ranked[0]
                 await _report_coverr_stats_for_clips([chosen], coverr_headers_by_asset)
-                return [chosen], {str(chosen["source"])}, collected_tier
+                return [chosen], {str(chosen["source"])}, embed_tier
             if allow_multi:
                 picked = _select_cover_clips(
                     collected_tier,
@@ -3554,15 +3623,18 @@ async def build_part_a_video(
                 )
                 if picked:
                     await _report_coverr_stats_for_clips(picked, coverr_headers_by_asset)
-                    return picked, {str(c.get("source") or "stock") for c in picked}, collected_tier
-        return [], set(), collected_tier
+                    return picked, {str(c.get("source") or "stock") for c in picked}, embed_tier
+        return [], set(), embed_tier
 
     # 1) Rotated active primary pool (Vimeo / Europeana / Coverr when Vimeo or Europeana configured).
-    clips, sources_used, _ = await _search_tier(ai_primary, allow_multi=True)
+    embed_fallback: list[dict] = []
+    clips, sources_used, primary_embeds = await _search_tier(ai_primary, allow_multi=True)
+    embed_fallback.extend(primary_embeds)
 
     # 2) Secondary configured providers (e.g. Pexels / Pixabay).
     if not clips and other_providers:
-        clips, sources_used, _ = await _search_tier(other_providers, allow_multi=True)
+        clips, sources_used, secondary_embeds = await _search_tier(other_providers, allow_multi=True)
+        embed_fallback.extend(secondary_embeds)
 
     # 3) Keyless Wikimedia HD video fallback.
     if not clips:
@@ -3577,6 +3649,23 @@ async def build_part_a_video(
                 clips = [meta]
                 sources_used.add("wikimedia")
                 break
+
+    # 3.5) Vimeo embed fallback only when no direct MP4/WebM stream was found anywhere.
+    if not clips and embed_fallback:
+        ranked_embed = _rank_long_candidates(
+            embed_fallback,
+            target_sec=PARTA_TARGET_CLIP_SEC,
+            min_duration=min_long_sec,
+            max_duration=PARTA_MAX_CLIP_SEC,
+        )
+        picked_embed = [ranked_embed[0]] if ranked_embed else _select_cover_clips(
+            embed_fallback,
+            target_sec=PARTA_TARGET_CLIP_SEC,
+            max_clips=PARTA_MAX_PLAYLIST_CLIPS,
+        )
+        if picked_embed:
+            clips = picked_embed
+            sources_used = {str(c.get("source") or "vimeo") for c in picked_embed}
 
     if not clips:
         sources_used.add("gradient_fallback")

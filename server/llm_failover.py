@@ -793,15 +793,185 @@ def is_spark_lite_spec(spec: ProviderSpec) -> bool:
 
 
 def normalize_model_id(raw_id: Optional[str]) -> str:
-    """规范化前端/API 传入的底层模型 ID（遗留 lite 别名自动迁移至 spark）。"""
-    cleaned = str(raw_id or "").strip().lower()
-    if not cleaned:
+    """规范化前端/API 传入的底层模型 ID（遗留 lite 别名自动迁移至 spark，保留 custom: 大小写）。"""
+    raw = str(raw_id or "").strip()
+    if not raw:
         return ""
+    if raw.lower().startswith("custom:"):
+        model_name = raw[7:].strip()
+        return f"custom:{model_name}" if model_name else ""
+    cleaned = raw.lower()
     if cleaned in ("lite", "spark-lite", "spark_lite", "sparklite"):
         return "spark"
     if cleaned in ("spark", "spark-x2", "spark-x2.6-4b", "spark_x2", "spark_x2_6_4b"):
         return "spark"
     return _normalize_provider_id(cleaned)
+
+
+async def build_custom_provider_spec(
+    custom_llm: Mapping[str, Any],
+    *,
+    model_override: str = "",
+) -> ProviderSpec:
+    """Validate and construct a ProviderSpec from a user-supplied custom LLM payload."""
+    from server import assistant as _assistant  # local import avoids import cycle
+
+    proto = str(custom_llm.get("protocol") or "openai").strip().lower()
+    raw_base = str(custom_llm.get("base_url") or "").strip()
+    api_key = str(custom_llm.get("api_key") or "").strip()
+    raw_model = str(model_override or custom_llm.get("model") or "").strip()
+    if raw_model.lower().startswith("custom:"):
+        raw_model = raw_model[7:].strip()
+    if not api_key:
+        raise ValueError("启用自定义模型前，请填写 API Key")
+    if proto == "anthropic":
+        clean_base = await _assistant._validate_custom_base(raw_base)
+        model = raw_model or "claude-3-5-sonnet-latest"
+        return ProviderSpec(
+            name=f"custom:{model}",
+            display=f"custom ({model})",
+            kind="anthropic",
+            api_key=api_key,
+            model=model,
+            base_url=clean_base,
+            provider_id=f"custom:{model}",
+            max_tokens=4096,
+        )
+    if proto == "gemini":
+        clean_base = await _assistant._validate_custom_base(raw_base)
+        model = raw_model or "gemini-2.0-flash"
+        return ProviderSpec(
+            name=f"custom:{model}",
+            display=f"custom ({model})",
+            kind="gemini",
+            api_key=api_key,
+            model=model,
+            base_url=clean_base,
+            provider_id=f"custom:{model}",
+            max_tokens=4096,
+        )
+    # Default: OpenAI-compatible
+    full_url = await _assistant.validate_custom_endpoint(raw_base)
+    base_url = full_url[: -len("/chat/completions")] if full_url.endswith("/chat/completions") else full_url
+    model = raw_model or "gpt-4o-mini"
+    return ProviderSpec(
+        name=f"custom:{model}",
+        display=f"custom ({model})",
+        kind="openai_compat",
+        api_key=api_key,
+        model=model,
+        base_url=base_url,
+        provider_id=f"custom:{model}",
+    )
+
+
+async def _call_anthropic_compat(
+    spec: ProviderSpec,
+    *,
+    prompt_text: str,
+    system_text: str,
+    messages: Optional[Sequence[Mapping[str, Any]]] = None,
+    temperature: float = 0.7,
+    timeout: float = 90.0,
+) -> str:
+    import httpx
+
+    base = spec.base_url.rstrip("/")
+    url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+    api_messages: list[dict[str, Any]] = []
+    if messages:
+        for m in messages:
+            role = "assistant" if str(m.get("role") or "user").strip().lower() == "assistant" else "user"
+            content = str(m.get("content") or "").strip()
+            if content:
+                api_messages.append({"role": role, "content": content})
+    if not api_messages:
+        api_messages.append({"role": "user", "content": prompt_text})
+    payload: dict[str, Any] = {
+        "model": spec.model,
+        "max_tokens": spec.max_tokens or 4096,
+        "temperature": temperature,
+        "messages": api_messages,
+    }
+    if system_text:
+        payload["system"] = system_text
+    headers = {
+        "x-api-key": spec.api_key,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+    client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
+    async with httpx.AsyncClient(timeout=client_timeout) as client:
+        r = await client.post(url, json=payload, headers=headers)
+        if r.status_code >= 400:
+            raise ProviderCallError(
+                _compact_provider_error(r.status_code, r.text or "", (spec.api_key,)),
+                provider=spec.name,
+                status_code=r.status_code,
+                is_quota=is_quota_error(r.status_code, r.text or ""),
+            )
+        data = r.json()
+        blocks = data.get("content") or []
+        parts = [str(b.get("text") or "") for b in blocks if isinstance(b, Mapping) and b.get("type") == "text"]
+        cleaned = strip_thinking_tags("".join(parts)).strip()
+        if not cleaned:
+            raise ProviderCallError("Anthropic empty message content", provider=spec.name, status_code=502)
+        return cleaned
+
+
+async def _call_gemini_compat(
+    spec: ProviderSpec,
+    *,
+    prompt_text: str,
+    system_text: str,
+    messages: Optional[Sequence[Mapping[str, Any]]] = None,
+    temperature: float = 0.7,
+    timeout: float = 90.0,
+) -> str:
+    import httpx
+    from urllib.parse import quote
+
+    base = spec.base_url.rstrip("/")
+    if not re.search(r"/v\d+(?:beta|alpha)?$", base):
+        base = f"{base}/v1beta"
+    url = f"{base}/models/{quote(spec.model, safe='-_.')}:generateContent?key={quote(spec.api_key, safe='')}"
+    contents: list[dict[str, Any]] = []
+    if messages:
+        for m in messages:
+            role = "model" if str(m.get("role") or "user").strip().lower() == "assistant" else "user"
+            content = str(m.get("content") or "").strip()
+            if content:
+                contents.append({"role": role, "parts": [{"text": content}]})
+    if not contents:
+        contents.append({"role": "user", "parts": [{"text": prompt_text}]})
+    payload: dict[str, Any] = {
+        "contents": contents,
+        "generationConfig": {"temperature": temperature},
+    }
+    if system_text:
+        payload["systemInstruction"] = {"parts": [{"text": system_text}]}
+    client_timeout = _build_httpx_timeout(httpx, read=timeout, connect=10.0)
+    async with httpx.AsyncClient(timeout=client_timeout) as client:
+        r = await client.post(url, json=payload, headers={"Content-Type": "application/json"})
+        if r.status_code >= 400:
+            raise ProviderCallError(
+                _compact_provider_error(r.status_code, r.text or "", (spec.api_key,)),
+                provider=spec.name,
+                status_code=r.status_code,
+                is_quota=is_quota_error(r.status_code, r.text or ""),
+            )
+        data = r.json()
+        cands = data.get("candidates") or []
+        parts_text: list[str] = []
+        if cands and isinstance(cands[0], Mapping):
+            content_obj = cands[0].get("content") or {}
+            for p in (content_obj.get("parts") or []):
+                if isinstance(p, Mapping) and p.get("text"):
+                    parts_text.append(str(p["text"]))
+        cleaned = strip_thinking_tags("".join(parts_text)).strip()
+        if not cleaned:
+            raise ProviderCallError("Gemini empty message content", provider=spec.name, status_code=502)
+        return cleaned
 
 
 def _clone_specs_with_provider_id(specs: Sequence[ProviderSpec], provider_id: str) -> list[ProviderSpec]:
@@ -1792,6 +1962,24 @@ async def call_openai_compat(
             timeout=timeout,
             on_progress=on_progress,
         )
+    if spec.kind == "anthropic":
+        return await _call_anthropic_compat(
+            spec,
+            prompt_text=prompt_text,
+            system_text=system_text,
+            messages=messages,
+            temperature=temperature,
+            timeout=timeout,
+        )
+    if spec.kind == "gemini":
+        return await _call_gemini_compat(
+            spec,
+            prompt_text=prompt_text,
+            system_text=system_text,
+            messages=messages,
+            temperature=temperature,
+            timeout=timeout,
+        )
 
     import httpx  # lazy import so pure-stdlib unit tests can mock httpx
 
@@ -2237,18 +2425,21 @@ async def generate_with_failover(
     rotator: Optional[KeyRotator] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
     model_id: Optional[str] = None,
+    custom_spec: Optional[ProviderSpec] = None,
 ) -> FailoverResult:
-    """出卷通道（单 AI 执行）：默认使用讯飞星火 Spark-X2.6-4B；如传入 model_id 则按指定模型执行。"""
+    """出卷通道（单 AI 执行）：默认使用讯飞星火 Spark-X2.6-4B；如传入 model_id 或 custom_spec 则按指定模型执行。"""
     del keyframes_b64, rotator
     source = os.environ if env is None else env
     mid = normalize_model_id(model_id)
-    if mid:
+    if custom_spec is not None:
+        chain: list[list[ProviderSpec]] = [[custom_spec]]
+    elif mid:
         specs = resolve_model_specs(mid, source, capability="generation")
         if not specs:
             raise NoProvidersConfiguredError(
                 f"所选生卷模型「{mid}」尚未在服务器配置或暂未打通，请在高级设置中切换为其他模型"
             )
-        chain: list[list[ProviderSpec]] = [specs]
+        chain = [specs]
     else:
         chain = resolve_generation_chain(source)
         if not chain:
@@ -2450,8 +2641,9 @@ async def grade_open_weighted(
     log_fn: Optional[Callable[[str], None]] = None,
     rotator: Optional[KeyRotator] = None,
     model_weights: Optional[Mapping[str, float]] = None,
+    custom_llm: Optional[Mapping[str, Any]] = None,
 ) -> WeightedGradeResult:
-    """开放题评分通道：默认单 AI（星火 Spark-X2.6-4B）；传入 model_weights 或开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分。"""
+    """开放题评分通道：默认单 AI（星火 Spark-X2.6-4B）；传入 model_weights 或开启 LLM_GRADING_ENSEMBLE 后支持多 AI 加权评分（支持用户自定义 API 模型）。"""
     del rotator
     source = os.environ if env is None else env
     logger = log_fn or (lambda msg: print(msg, flush=True))
@@ -2468,6 +2660,20 @@ async def grade_open_weighted(
         selected_groups: list[tuple[str, list[ProviderSpec], float]] = []
         missing_errors: list[str] = []
         for pid, w in requested_weights.items():
+            if pid.startswith("custom:"):
+                if custom_llm:
+                    model_name = pid[7:].strip()
+                    try:
+                        cspec = await build_custom_provider_spec(
+                            custom_llm,
+                            model_override=model_name,
+                        )
+                        selected_groups.append((pid, [cspec], w))
+                    except Exception as exc:
+                        missing_errors.append(f"{pid}: {exc}")
+                else:
+                    missing_errors.append(f"{pid}: 缺少自定义大模型接口配置")
+                continue
             specs = resolve_model_specs(pid, source, capability="grading")
             if specs:
                 selected_groups.append((pid, specs, w))

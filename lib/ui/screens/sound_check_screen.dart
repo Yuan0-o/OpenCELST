@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/audio/boosted_audio_player.dart';
 import '../../core/audio/dual_track_recorder.dart';
 import '../../core/navigation/web_focus_guard.dart';
+import '../../core/system/screen_wakelock.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -100,6 +101,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(ScreenWakelock.acquire());
     _ownsPlayer = widget.audioPlayer == null;
     _player = widget.audioPlayer ?? BoostedAudioPlayer();
     _ownsRecorder = widget.recorder == null;
@@ -150,6 +152,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   @override
   void dispose() {
+    unawaited(ScreenWakelock.release());
     _audioOpGen += 1;
     _lifecycleListener?.dispose();
     _lifecycleListener = null;

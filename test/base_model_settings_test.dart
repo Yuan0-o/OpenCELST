@@ -289,7 +289,7 @@ void main() {
     expect(find.text('生卷模型 · 单选'), findsOneWidget);
     expect(find.text('评分模型（开放题评分） · 可多选'), findsOneWidget);
     expect(find.text('助手底层模型 · 单选'), findsOneWidget);
-    expect(find.text('Aure 自定义大模型接口'), findsOneWidget);
+    expect(find.text('自定义大模型接口'), findsOneWidget);
     expect(find.textContaining('AURE'), findsNothing);
     expect(find.textContaining('为生卷、开放题评分'), findsNothing);
     expect(find.textContaining('AI 生成模拟卷与板块特训'), findsNothing);
@@ -300,5 +300,84 @@ void main() {
     expect(find.textContaining('内置'), findsNothing);
     expect(find.text('Spark Lite'), findsNothing);
     expect(find.text('接口规范说明'), findsNothing);
+  });
+
+  test('mergeWithCustomModels grants equal capabilities across all 3 channels',
+      () {
+    final merged = BaseModelCatalog.mergeWithCustomModels(
+      BaseModelCatalog.builtinModels,
+      customEnabled: true,
+      protocol: 'openai',
+      customModels: const ['gpt-4o', 'claude-3-7', 'gemini-2.5'],
+    );
+    expect(merged.length, 4);
+    for (final cap in const [
+      AiCapability.paperGeneration,
+      AiCapability.openGrading,
+      AiCapability.assistant,
+    ]) {
+      final list = BaseModelCatalog.forCapability(cap, merged);
+      expect(list.length, 4);
+      expect(
+        list.map((m) => m.id).toList(),
+        [
+          BaseModelCatalog.sparkId,
+          'custom:gpt-4o',
+          'custom:claude-3-7',
+          'custom:gemini-2.5',
+        ],
+      );
+    }
+
+    final selected = const BaseModelSettings()
+        .selectPaperModel('custom:gpt-4o')
+        .selectAssistantModel('custom:claude-3-7')
+        .toggleGradingModel('custom:gemini-2.5');
+    final pruned = selected.pruneUnavailableCustomModels(const {'custom:gpt-4o'});
+    expect(pruned.paperModelId, 'custom:gpt-4o');
+    expect(pruned.assistantModelId, BaseModelCatalog.sparkId);
+    expect(pruned.gradingWeights.keys, [BaseModelCatalog.sparkId]);
+  });
+
+  testWidgets(
+      'AdvancedSettingsPage shows compact searchable picker dialogs when >3 models exist',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await const AssistantCustomLlm(
+      enabled: true,
+      protocol: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test-123456',
+      model: 'gpt-4o',
+    ).save();
+    await const BaseModelSettings()
+        .setSelectedCustomModels(const ['gpt-4o', 'claude-3-7', 'gemini-2.5'])
+        .save();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: const AdvancedSettingsPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // All 3 model sections (paper, grading, assistant) collapse into pickers.
+    expect(find.byIcon(Icons.unfold_more_rounded), findsNWidgets(3));
+    expect(find.text('选择评分模型'), findsOneWidget);
+    expect(find.text('自定义大模型接口'), findsOneWidget);
+    expect(find.text('Aure 自定义大模型接口'), findsNothing);
+
+    await tester.ensureVisible(find.text('选择评分模型'));
+    await tester.tap(find.text('选择评分模型'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('搜索模型名称'), findsOneWidget);
+    expect(find.text('gpt-4o'), findsOneWidget);
+    expect(find.text('claude-3-7'), findsOneWidget);
+    expect(find.text('gemini-2.5'), findsOneWidget);
   });
 }

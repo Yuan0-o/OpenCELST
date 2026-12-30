@@ -326,6 +326,40 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     return c;
   }
 
+  AssistantCustomLlm _effectiveCustomForAssistant() {
+    if (BaseModelCatalog.isCustomModelId(_baseModels.assistantModelId) &&
+        _custom.isActive &&
+        _custom.apiKey.trim().isNotEmpty) {
+      return _custom.copyWith(
+        enabled: true,
+        model: BaseModelCatalog.extractCustomModelName(
+          _baseModels.assistantModelId,
+        ),
+      );
+    }
+    if (BaseModelCatalog.isCustomModelId(_baseModels.assistantModelId)) {
+      return const AssistantCustomLlm(enabled: false);
+    }
+    if (_baseModels.assistantModelId == BaseModelCatalog.sparkId) {
+      return const AssistantCustomLlm(enabled: false);
+    }
+    return const AssistantCustomLlm(enabled: false);
+  }
+
+  String _activeAssistantModelLabel() {
+    if (BaseModelCatalog.isCustomModelId(_baseModels.assistantModelId) &&
+        _custom.isActive &&
+        _custom.apiKey.trim().isNotEmpty) {
+      return BaseModelCatalog.extractCustomModelName(
+        _baseModels.assistantModelId,
+      );
+    }
+    return BaseModelCatalog.displayNameFor(
+      _baseModels.assistantModelId,
+      BaseModelCatalog.builtinModels,
+    );
+  }
+
   // ---------------------------------------------------------------- sending
 
   Future<void> _pickAttachmentsSheet() async {
@@ -562,7 +596,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
         conversation: conv,
         text: text,
         attachments: readyAttachments,
-        custom: _custom,
+        custom: _effectiveCustomForAssistant(),
         modelId: _baseModels.assistantModelId,
       ),
     );
@@ -635,7 +669,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     _follow = true;
     _controller.retryLastError(
       conversation: conv,
-      custom: _custom,
+      custom: _effectiveCustomForAssistant(),
       modelId: _baseModels.assistantModelId,
     );
     _scheduleScroll(force: true);
@@ -831,8 +865,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   Widget _buildHeader(BuildContext context, CelstPalette p) {
-    final custom = _custom.isActive && _custom.model.trim().isNotEmpty;
-    final activeModelLabel = custom ? _custom.model.trim() : 'Spark-X2.6-4B';
+    final activeModelLabel = _activeAssistantModelLabel();
     return _buildHeroHeader(
       context,
       p,
@@ -1364,81 +1397,139 @@ class _AssistantTabViewState extends State<AssistantTabView> {
           !_baseModels.selectedCustomModels.contains(manualModel))
         manualModel,
     ];
-    final hasCustomBase =
-        _custom.baseUrl.trim().isNotEmpty && _custom.apiKey.trim().isNotEmpty;
-    final isUsingCustom = _custom.isActive && manualModel.isNotEmpty;
+    final hasCustomBase = _custom.isActive &&
+        _custom.baseUrl.trim().isNotEmpty &&
+        _custom.apiKey.trim().isNotEmpty;
+    final allCustomActive = hasCustomBase &&
+        BaseModelCatalog.isCustomModelId(_baseModels.assistantModelId);
+    final activeCustomName = allCustomActive
+        ? BaseModelCatalog.extractCustomModelName(_baseModels.assistantModelId)
+        : '';
+    final totalOptions = 1 + (hasCustomBase ? customModels.length : 0);
+    var query = '';
     showCelstSheet<void>(
       context: context,
       builder: (ctx) {
         final p = CelstColors.of(ctx);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                child: Text('切换模型', style: IosText.title3(color: p.label)),
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final q = query.trim().toLowerCase();
+            final filteredCustom = hasCustomBase
+                ? customModels
+                    .where((m) => q.isEmpty || m.toLowerCase().contains(q))
+                    .toList(growable: false)
+                : const <String>[];
+            final showSpark = q.isEmpty ||
+                'spark-x2.6-4b'.contains(q) ||
+                'spark'.contains(q);
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
               ),
-              CelstGroupedList(
-                children: [
-                  CelstGroupedRow(
-                    icon: Icons.auto_awesome_rounded,
-                    iconBg: p.indigo,
-                    title: 'Spark-X2.6-4B',
-                    subtitle: BaseModelCatalog.builtinModels.first.subtitle,
-                    trailing: !isUsingCustom
-                        ? Icon(Icons.check_circle_rounded, size: 22, color: p.accent)
-                        : null,
-                    onTap: () async {
-                      triggerIosHaptic(selection: true);
-                      final cleared = _custom.copyWith(enabled: false);
-                      final nextBase = _baseModels.selectAssistantModel(BaseModelCatalog.sparkId);
-                      await cleared.save();
-                      await nextBase.save();
-                      if (!mounted) return;
-                      setState(() {
-                        _custom = cleared;
-                        _baseModels = nextBase;
-                      });
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                    },
-                  ),
-                  if (hasCustomBase)
-                    for (final mid in customModels)
-                      CelstGroupedRow(
-                        icon: Icons.bolt_rounded,
-                        iconBg: p.teal,
-                        title: mid,
-                        subtitle: '自定义模型 · ${_custom.protocol.toUpperCase()}',
-                        trailing: (isUsingCustom && manualModel == mid)
-                            ? Icon(Icons.check_circle_rounded, size: 22, color: p.accent)
-                            : null,
-                        onTap: () async {
-                          triggerIosHaptic(selection: true);
-                          final updated = _custom.copyWith(
-                            enabled: true,
-                            model: mid,
-                          );
-                          await updated.save();
-                          if (!mounted) return;
-                          setState(() => _custom = updated);
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                      child:
+                          Text('切换模型', style: IosText.title3(color: p.label)),
+                    ),
+                    if (totalOptions > 3) ...[
+                      TextField(
+                        autocorrect: false,
+                        style: IosText.subheadline(color: p.label),
+                        decoration: celstGlassInputDecoration(
+                          p,
+                          hintText: '搜索模型名称',
+                          prefixIcon: Icon(
+                            Icons.search_rounded,
+                            size: 18,
+                            color: p.secondaryLabel,
+                          ),
+                        ),
+                        onChanged: (v) => setSheetState(() => query = v),
                       ),
-                ],
-              ),
-              if (!hasCustomBase || customModels.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12, left: 4, right: 4),
-                  child: Text(
-                    '可在「设置 · 高级设置」中配置自定义 API 并拉取模型列表',
-                    style: IosText.caption1(color: p.secondaryLabel),
-                  ),
+                      const SizedBox(height: IosSpacing.s12),
+                    ],
+                    Flexible(
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        child: CelstGroupedList(
+                          children: [
+                            if (showSpark)
+                              CelstGroupedRow(
+                                icon: Icons.auto_awesome_rounded,
+                                iconBg: p.indigo,
+                                title: 'Spark-X2.6-4B',
+                                subtitle:
+                                    BaseModelCatalog.builtinModels.first.subtitle,
+                                trailing: !allCustomActive
+                                    ? Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 22,
+                                        color: p.accent,
+                                      )
+                                    : null,
+                                onTap: () async {
+                                  triggerIosHaptic(selection: true);
+                                  final nextBase =
+                                      _baseModels.selectAssistantModel(
+                                    BaseModelCatalog.sparkId,
+                                  );
+                                  await nextBase.save();
+                                  if (!mounted) return;
+                                  setState(() => _baseModels = nextBase);
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                },
+                              ),
+                            for (final mid in filteredCustom)
+                              CelstGroupedRow(
+                                icon: Icons.bolt_rounded,
+                                iconBg: p.teal,
+                                title: mid,
+                                subtitle:
+                                    '自定义模型 · ${_custom.protocol.toUpperCase()}',
+                                trailing:
+                                    (allCustomActive && activeCustomName == mid)
+                                        ? Icon(
+                                            Icons.check_circle_rounded,
+                                            size: 22,
+                                            color: p.accent,
+                                          )
+                                        : null,
+                                onTap: () async {
+                                  triggerIosHaptic(selection: true);
+                                  final cid =
+                                      BaseModelCatalog.customModelId(mid);
+                                  final nextBase =
+                                      _baseModels.selectAssistantModel(cid);
+                                  final updated = _custom.copyWith(
+                                    enabled: true,
+                                    model: mid,
+                                  );
+                                  await updated.save();
+                                  await nextBase.save();
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _custom = updated;
+                                    _baseModels = nextBase;
+                                  });
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            );
+          },
         );
       },
     );
