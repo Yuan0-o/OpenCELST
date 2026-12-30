@@ -22,7 +22,7 @@
 
 - **全真 CELST 机考与前卫优雅的响应式界面**
   - 自适应桌面横屏与手机竖屏布局，兼顾大屏沉浸与移动单手操作体验。
-  - **首页选卷与 AI 出卷**：支持按年份筛选并下拉选择内置题库（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-E`）、严格导入符合规范的 `.zip`  试卷包，以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**随机抓取 Part A 视频素材并据画面编写 95～115 词字幕**与随机主题）。
+  - **首页选卷与 AI 出卷**：支持按年份筛选并下拉选择内置题库（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-E`）、严格导入符合规范的 `.zip` 试卷包（支持全卷与 `part_a` / `part_b` / `part_c` 专项包），以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**随机抓取高清横屏 Part A 视频直链（`Pexels → Pixabay → Coverr → Vimeo → Europeana → Wikimedia Commons` 自动降级，VPS 零视频存储/转码）并据画面编写 95～115 词字幕**与随机主题）。
   - **独立设备试音页**：进入后自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（可点击「跳过试音」直接进入考试）。
   - **完整机考流程（1:1 还原广东高考英语听说考试）**：开场导语（`assets/audio/exam_intro.mp3`）→ **Part A 模仿朗读（20 分**：题型说明 → 看视频原声 → 准备指令 + 60 秒练读 → 再听指令 + 5 秒倒计时 + 原声 → 录音指令 + 5 秒倒计时 + 滴声消音跟读录音）→ **Part B 角色扮演（16 分**：题型说明 → 30 秒情景阅读 + 叠加红色大数字 3-2-1 → 对话 1 遍 → 三问说明 → 3×[20 秒准备 + 滴声 10 秒提问 + 电脑回答 2 遍（间隔 2.7 秒）] → 五答说明 → 5×[引导语 + 2.7 秒停顿 + 提问 1 遍 + 10 秒准备 + 滴声 10 秒作答]）→ **Part C 故事复述（24 分**：题型说明 → 15 秒看梗概与关键词 → 故事第 1 遍 → 5 秒倒计时 → 故事第 2 遍 → 60 秒准备 → 复述指令 + 5 秒倒计时 + 滴声 120 秒复述）。
 - **考后统一批量评分与诊断成绩单**
@@ -35,8 +35,8 @@
   - `XfKeyPool` 支持讯飞多账号轮询：遇到 `11200`（总额度耗尽/未授权）、`11201`（当日上限）或 `10114` / `11202` / `11203`（并发或 QPS 限流）时自动冷却并切换下一可用账号，无缝重推内存音频。
   - 开放题判分与 AI 出卷当前默认走 **讯飞星火 spark-x2.6-4b**（12-31 冻结前使用，保留 Spark Lite 作为备选兜底），并为未来多 AI（出卷单 AI、评分支持多 AI 加权集成及 AI 助手）保留可扩展通道。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
-- **标准化题库包 `.zip`与 AI 出卷体系**
-  - 单文件 zip（根目录 `manifest.json` + `media/` 媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入。
+- **标准化题库包 `.zip` 与 AI 出卷体系**
+  - 单文件 `.zip`（根目录 `manifest.json` + `media/` 媒体目录），支持全卷（`full`）与专项（`part_a` / `part_b` / `part_c`），Part A 支持内嵌 `media/partA/video.mp4` 或外链 `partA.videoSource`（`clip_playlist` / `single_stream` / `youtube_embed`），Python 与 Rust 原生校验器共用同一套契约，三端内存中直接解压导入（详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md) 与 [`docs/VIDEO_STREAMING_ARCHITECTURE.md`](docs/VIDEO_STREAMING_ARCHITECTURE.md)）。
 - **全平台云端自动构建与发布**
   - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**MacOS Universal DMG**（`OpenCELST-MacOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。所有安装包入口（官网下载页、API 与客户端自动更新）优先走国内镜像（Cloudflare R2 / VPS 镜像），并以 GitHub Releases 作为自动回退。正式稳定版通过推送版本标签或手动选择 `stable` 渠道单独发布为正式 Release。
 
@@ -48,48 +48,49 @@
 - **音频采集与播放**：`record`（16kHz / 16-bit / 单声道 PCM 流式采集 + 内存 WAV 封装）+ `audioplayers`
 - **评测与 AI 接口**：讯飞语音评测 ISE（`/v2/open-ise`）、语音听写 IAT（`/v2/iat`，支持长语音静音平滑分段）、星辰 MaaS **spark-x2.6-4b**（`https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions`，`Bearer ak-...` 鉴权，并保留 Spark Lite WS/HTTP 备选兜底），并保留 OpenAI 兼容多供应商扩展通道（`web_socket_channel`、`http`、`crypto`、`http_parser`）
 - **解析与本地存储**：`xml`、`archive`、`file_picker`、`shared_preferences`
-- **出卷与配音工具链**：Python 3.12+、`edge-tts`（`en-GB-SoniaNeural` / `en-GB-RyanNeural` 英音男女双音色）+ `ffmpeg`（64kbps 单声道压制）、FastAPI + Uvicorn + Caddy（可选自建配音后端）
+- **出卷与配音工具链**：Python 3.12+、`edge-tts`（Part A 旁白使用美式 Neural 音色 `en-US-AndrewNeural`，可选女声 `en-US-AriaNeural`，`rate=-6%`；Part B/C 使用英音 `en-GB-SoniaNeural` / `en-GB-RyanNeural`，`rate=-10%`）+ `ffmpeg`（`-11 LUFS` 响度标准化、64kbps 单声道 24kHz MP3）、Rust 原生加速模块（`opencelst-core`，与 `tools/validate_pack.py` 共用校验规则）、FastAPI + Uvicorn + Caddy（可选自建配音后端）
 - **CI/CD 与托管**：GitHub Actions、Cloudflare Pages、GitHub Releases
 
 ---
 
 ## 导入试卷 ZIP 格式规范（`.zip`）
 
-客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)。
+客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。导入器支持全卷与专项（通过 `manifest.section` 声明：`full` 为默认全卷，或 `part_a` / `part_b` / `part_c` 单板块专项）。完整字段与 `flow` / `prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)。
 
 ### 1. 压缩包目录结构（位于 ZIP 根目录）
 
 ```text
 my-paper.zip
-├── manifest.json                 # 【必填】试卷元数据、题目文本、flow 流程参数与媒体索引
+├── manifest.json                 # 【必填】试卷元数据、section、题目文本、flow 流程参数与媒体索引
 └── media/
-    ├── partA/
-    │   ├── video.mp4             # 【可选/推荐】Part A 朗读视频（H.264/AAC MP4）
-    │   ├── audio.mp3             # 【条件必填】Part A 示范朗读音频（已内嵌 video.mp4 时可省略）
-    │   └── subtitles.srt         # 【可选】Part A 外挂 SRT/VTT 字幕（自动解析）
-    ├── partB/
-    │   ├── dialogue.mp3          # 【必填】Part B 双人对话音频（播放 1 遍）
-    │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（考试中播放 2 遍，间隔 2.7 秒）
+    ├── partA/                    # section 为 full 或 part_a 时使用
+    │   ├── video.mp4             # 【可选/离线】Part A 朗读视频（H.264/AAC MP4，须 > 10KB；内嵌时可省略 audio.mp3）
+    │   ├── audio.mp3             # 【条件必填】Part A 示范朗读音频（须 > 1KB；AI 生成卷仅打包此音频，不内嵌视频）
+    │   └── subtitles.srt         # 【可选】Part A 外挂 SRT/VTT 字幕（UTF-8，自动解析）
+    ├── partB/                    # section 为 full 或 part_b 时使用
+    │   ├── dialogue.mp3          # 【必填】Part B 双人对话音频（单遍，默认播放 1 遍，须 > 1KB）
+    │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（单遍，考试中默认播放 2 遍，间隔 2.7 秒）
     │   ├── reply2.mp3            # 【必填】三问第 2 题电脑回答音频
     │   ├── reply3.mp3            # 【必填】三问第 3 题电脑回答音频
-    │   ├── question1.mp3         # 【必填】五答第 1 题提问音频（仅题目本体，播 1 遍）
-    │   ├── question2.mp3         # 【必填】五答第 2 题提问音频
-    │   ├── question3.mp3         # 【必填】五答第 3 题提问音频
-    │   ├── question4.mp3         # 【必填】五答第 4 题提问音频
+    │   ├── question1.mp3         # 【必填】五答第 1 题英文提问音频（仅题目本体，播 1 遍）
+    │   ├── question2.mp3         # 【必填】五答第 2 题英文提问音频
+    │   ├── question3.mp3         # 【必填】五答第 3 题英文提问音频
+    │   ├── question4.mp3         # 【必填】五答第 4 题英文提问音频
     │   └── question5.mp3         # 【必填】五答第 5 题提问音频
-    ├── partC/
-    │   └── story.mp3             # 【必填】Part C 故事独白音频（考试中播放 2 遍，间隔 5 秒）
-    └── prompts/                  # 【可选】覆盖内置系统引导语音频（通过 manifest.prompts 映射）
+    ├── partC/                    # section 为 full 或 part_c 时使用
+    │   └── story.mp3             # 【必填】Part C 故事独白音频（单遍，考试中默认播放 2 遍，间隔 5 秒，须 > 1KB）
+    └── prompts/                  # 【可选】覆盖内置系统引导语音频（通过 manifest.prompts 映射，须 > 1KB）
         └── *.mp3
 ```
 
-> 音频建议使用 MP3（单声道、64kbps、24kHz），所有文字与 JSON 文件须为 **UTF-8** 编码。若 ZIP 内存在 `media/partA/video.mp4` 或 `media/partA/subtitles.srt`，即使未在 `manifest.json` 中显式填写路径，系统也会自动绑定与解析。
+> 音频建议编码：MP3 单声道、64kbps、24kHz（响度标准化 `-11 LUFS`），所有文字与 JSON 文件须为 **UTF-8** 编码。导入时自动忽略 `__MACOSX/` 目录，但 **`manifest.json` 必须位于 ZIP 根目录**。AI 生成的 `.zip` 试卷包**不会内嵌视频文件**，仅打包 `media/partA/audio.mp3` 并通过 `partA.videoSource` 写入高清视频外链直链；若手工制作离线包且放入了 `media/partA/video.mp4`、`media/partA/subtitles.srt` 或 `media/partA/subtitles.vtt`，即使未在 `manifest.json` 中显式填写路径，客户端也会自动绑定与解析。
 
 ### 2. `manifest.json` 完整示例
 
 ```json
 {
   "id": "my-paper-001",
+  "section": "full",
   "title": "自定义模拟卷 · 校园环保",
   "description": "可选的试卷说明",
   "flow": {
@@ -112,11 +113,35 @@ my-paper.zip
     "partCRetellCountdownSec": 5,
     "partCRecordSec": 120
   },
+  "prompts": {
+    "partA_prep": "media/prompts/partA_prep.mp3"
+  },
   "partA": {
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "media/partA/audio.mp3",
-    "videoAsset": "media/partA/video.mp4",
+    "videoSource": {
+      "provider": "pexels",
+      "mode": "clip_playlist",
+      "hasAudioTrack": false,
+      "durationMs": 59000,
+      "clips": [
+        {
+          "url": "https://videos.pexels.com/video-files/123456/123456-hd_1920_1080_30fps.mp4",
+          "fallbackUrl": "https://videos.pexels.com/video-files/123456/123456-sd_960_540_30fps.mp4",
+          "posterUrl": "https://images.pexels.com/videos/123456/pexels-photo-123456.jpeg",
+          "kind": "video",
+          "startMs": 0,
+          "endMs": 59000,
+          "provider": "pexels",
+          "assetId": "123456",
+          "title": "urban morning park",
+          "durationSec": 61.5,
+          "width": 1920,
+          "height": 1080
+        }
+      ]
+    },
     "burnedInSubtitles": false,
     "subtitles": [
       { "startMs": 0, "endMs": 4200, "text": "First sentence shown on screen." },
@@ -124,8 +149,10 @@ my-paper.zip
     ],
     "text": "95 to 115 words English passage without any parentheses or brackets.",
     "highlightSentence": "First sentence shown on screen.",
+    "speakerHint": "en-US-AndrewNeural",
     "prepareSec": 60,
-    "recordSec": 59
+    "recordSec": 59,
+    "durationSec": 59
   },
   "partB": {
     "title": "Part B Role Play（角色扮演）",
@@ -144,7 +171,9 @@ my-paper.zip
         "keyPoints": ["when", "hold", "event"],
         "references": ["When did you hold the event?"],
         "computerReplyAudio": "media/partB/reply1.mp3",
-        "computerReplyTranscript": "We held it last Saturday morning."
+        "computerReplyTranscript": "We held it last Saturday morning.",
+        "replyPlayCount": 2,
+        "replyGapMs": 2700
       }
     ],
     "fiveAnswers": [
@@ -154,7 +183,9 @@ my-paper.zip
         "prepareSec": 10,
         "recordSec": 10,
         "keyPoints": ["last Saturday morning"],
-        "references": ["Last Saturday morning."]
+        "references": ["Last Saturday morning."],
+        "questionPlayCount": 1,
+        "includesLeadIn": false
       }
     ]
   },
@@ -172,7 +203,10 @@ my-paper.zip
     "storyAudio": "media/partC/story.mp3",
     "storyTranscript": "185 to 210 words English story monologue without parentheses or brackets.",
     "playCount": 2,
+    "synopsisReadSec": 15,
+    "interPlayGapSec": 5,
     "prepareSec": 60,
+    "retellCountdownSec": 5,
     "recordSec": 120,
     "keyPoints": [
       "Core scoring point 1",
@@ -183,28 +217,74 @@ my-paper.zip
 }
 ```
 
+> 上述示例展示了 AI 生成卷常用的外链视频播放列表（`mode: "clip_playlist"`）。另支持两种 Part A 视频形态：
+> - **离线内嵌视频**：在 `partA` 中填写 `"videoAsset": "media/partA/video.mp4"`（且文件 > 10KB），此时可省略 `modelAudio`。
+> - **单流外链 / 官方嵌入**：使用 `partA.videoSource` 配置 `provider: "direct_url" | "bilibili"`（`mode: "single_stream"`，配合 `window` 或可选 `partA.videoTimeline: { listenStartSec, listenEndSec, recStartSec, recEndSec }`），或 `provider: "youtube"`（`mode: "youtube_embed"`）。
+
 ### 3. 必填字段与强校验规则
+
+校验规则在 `tools/validate_pack.py`、`rust/crates/opencelst-core/src/pack.rs` 与客户端 `lib/core/papers/paper_repository.dart` 中保持 1:1 一致：
 
 | 模块 | 关键字段 / 文件 | 校验要求 |
 | --- | --- | --- |
-| 顶层 | `id`、`title` | 均必填且非空；压缩包必须为合法 `.zip`（`PK` 文件头） |
-| 流程/引导 | `flow`、`prompts` | 可选；`flow` 数值须为有限非负数；`prompts` 指向的音频须真实存在且 > 1KB |
-| Part A | `modelAudio`、`text` | 已内嵌 `videoAsset` 时可省略 `modelAudio`；`text` 非空且**禁止出现** `()` `[]` |
-| Part A 视频字幕 | `videoAsset`、`subtitles` / `subtitles.srt` | 若指定 `videoAsset` 则文件必须存在且 > 10KB；字幕须满足 `0 <= startMs <= endMs` 且 `text` 非空 |
-| Part B 情景 | `scenarioZh`、`dialogueAudio` | 中文情景提示词非空；对话音频须存在且 > 1KB；`dialoguePlayCount` 为 `1` 或 `2`（默认 `1`） |
-| Part B 三问 | `threeQuestions` | **必须正好 3 题**；每题 `promptZh`、`computerReplyTranscript` 非空且对应回答音频存在 |
-| Part B 五答 | `fiveAnswers` | **必须正好 5 题**；每题 `questionEn` 非空且对应提问音频存在 |
-| Part C | `storyHintZh`、`keywords`、`storyAudio`、`storyTranscript`、`keyPoints` | 全部必填且非空；`storyTranscript` **禁止出现** `()` `[]`；默认 `prepareSec: 60`、`recordSec: 120` |
+| 顶层 | `id`、`title`、`section` | `id`/`title` 必填且非空；`section` 可选（默认 `full`，仅支持 `full` / `part_a` / `part_b` / `part_c`）；必须为合法 `.zip`（`PK` 文件头）且根目录含 JSON 对象形式的 `manifest.json` |
+| 流程/引导 | `flow`、`prompts` | 均为可选对象；`flow` 数值须为有限非负数（拒绝 `NaN` / `Infinity` / 布尔值）；`prompts` 路径非空且音频真实存在（> 1KB） |
+| Part A（`full` / `part_a`） | `text`、`modelAudio`、`videoAsset` | `text` 非空且**禁止出现** `()` `[]`；`modelAudio` 与 `videoAsset` 不可同时为空（已内嵌 `videoAsset` 且 > 10KB 时可省略 `modelAudio`，否则 `modelAudio` 须存在且 > 1KB） |
+| Part A 字幕与时间轴 | `subtitles` / `subtitles.srt`、`videoTimeline` | 字幕若填写须为数组且每条满足有限数 `0 <= startMs <= endMs`、`text` 非空（留空时自动解析 `media/partA/subtitles.srt` 或 `.vtt`）；`videoTimeline` 若存在须含有限非负 `listenStartSec`、`listenEndSec`、`recStartSec`、`recEndSec`，且 `listenEndSec > listenStartSec`、`recEndSec > recStartSec` |
+| Part A 视频源 | `videoSource` | 若存在须含非空 `provider` 与 `mode`；`clips` 若存在须为数组且每条 `clips[i].url` 以 `http://` 或 `https://` 开头 |
+| Part B 情景（`full` / `part_b`） | `scenarioZh`、`dialogueAudio` | 中文情景提示词非空；对话音频须存在且 > 1KB；`dialoguePlayCount` 仅允许 `1` 或 `2`（默认 `1`） |
+| Part B 三问（`full` / `part_b`） | `threeQuestions` | **必须正好 3 题**；每题 `promptZh`、`computerReplyTranscript` 非空，对应回答音频存在且 > 1KB，`replyPlayCount` 仅允许 `1` 或 `2`（默认 `2`） |
+| Part B 五答（`full` / `part_b`） | `fiveAnswers` | **必须正好 5 题**；每题 `questionEn` 非空，对应提问音频存在且 > 1KB，`questionPlayCount` 仅允许 `1` 或 `2`（默认 `1`） |
+| Part C（`full` / `part_c`） | `storyHintZh`、`keywords`、`storyAudio`、`storyTranscript`、`keyPoints` | 全部必填且非空（`keywords` 与 `keyPoints` 须为非空数组）；`storyAudio` > 1KB；`storyTranscript` **禁止出现** `()` `[]` |
 
 ### 4. 本地打包与校验命令
 
 ```bash
-# 在包含 manifest.json、media/ 的目录内打包（确保 manifest.json 在 zip 根目录）
+# 使用配音打包工具一键合成音频并打包（支持 full | part_a | part_b | part_c）
+python3 tools/tts_packager.py --in work/my-paper --topic "校园环保" --section full
+
+# 或在包含 manifest.json、media/ 的目录内手动打包（确保 manifest.json 在 zip 根目录）
 zip -r my-paper.zip manifest.json media/
 
-# 使用项目自带脚本提前校验
+# 使用项目自带校验器提前校验（Python 与 Rust 原生加速共享同一契约）
 python3 tools/validate_pack.py my-paper.zip
 ```
+
+---
+
+## Part A 视频抓取与分发来源
+
+OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（核心实现位于 `server/part_a_video.py` 与 `server/video_resolver.py`；旧视频代理端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`）。完整流式播放与缓存架构见 [`docs/VIDEO_STREAMING_ARCHITECTURE.md`](docs/VIDEO_STREAMING_ARCHITECTURE.md)。
+
+### 1. AI 生成模拟卷的视频抓取来源（多源高清直链 + 自动降级）
+
+每次生成包含 Part A 的模拟卷或专项卷时，后端会从内置 20 组纪录片视觉主题（`DOCUMENTARY_SEED_THEMES`）中随机抽样，检索约 60 秒横屏高清视频（`>= 1280×720`，优先 1080p），优先选取单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，上限 `300s`）的长片段，或挑选最少数量（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`）无缝覆盖全时长的视频直链写入 `partA.videoSource`（`mode: "clip_playlist"`）。
+
+默认供应商优先级由 `PARTA_VIDEO_PROVIDER_ORDER` 控制（默认：`pexels,pixabay,coverr,vimeo,europeana`），均支持多 Key 轮换（`*_API_KEY`、`*_API_KEY_2...`、`*_API_KEYS`，遇限流 / `401` / `403` 自动冷却 300 秒并切换下一个 Key 或下一供应商）：
+
+| 优先级 | 来源 | 抓取 API 端点 | 筛选规则与备注 | 环境变量 |
+| --- | --- | --- | --- | --- |
+| 1 | **Pexels** | `https://api.pexels.com/v1/videos/search`（兜底 `/v1/videos/popular`） | 横屏高清 MP4，优先 1080p 长视频，带降级流与封面图 | `PEXELS_API_KEY` / `_2...` / `PEXELS_API_KEYS` |
+| 2 | **Pixabay** | `https://pixabay.com/api/videos/` | `video_type=film`、`safesearch=true`、`min_width=1280`、`min_height=720` | `PIXABAY_API_KEY` / `_2...` / `PIXABAY_API_KEYS` |
+| 3 | **Coverr** | `https://api.coverr.co/videos` | 仅横屏；仅对最终选中的素材轻量上报 `PATCH /videos/{id}/stats/downloads` | `COVERR_API_KEY` / `_2...` / `COVERR_API_KEYS` |
+| 4 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，仅选取 CC 授权可播横屏 MP4 | `VIMEO_ACCESS_TOKEN` / `_2...` / `VIMEO_ACCESS_TOKENS` |
+| 5 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `qf=TYPE:VIDEO`、`reusability=open`，仅提取开放授权直链视频 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
+| 6 (Tier 3) | **Wikimedia Commons** | `https://commons.wikimedia.org/w/api.php` | **免 Key 兜底**；`generator=search` + `prop=videoinfo`，横屏高清 WebM/MP4（原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime） | 无需 Key |
+
+- **Tier 4 终极降级（`gradient_fallback`）**：当所有外部视频 API 不可用或离线时，回退至纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕，**绝不使用静态图片拼接视频**。
+- **客户端直连播放与链接刷新**：客户端直接从原平台 CDN 拉流（Native 端 250MB LRU 文件缓存 + 双槽预加载；Web 端浏览器 HTTP Range 缓存）。若带令牌直链（如 Coverr `?token=`）过期，可通过无状态接口 `GET /api/video/resolve`（15 分钟内存 TTL 缓存，最多 500 条，零视频字节代理）重新获取。
+
+### 2. 内置 48 套真题（2016–2026）视频分发
+
+- 48 套真题媒体归档托管于 GitHub prerelease 标签 **`media-2016-2026`**，部署时解压至 VPS `/var/www/opencelst-media`，由 Nginx `location ^~ /media/` 静态直出（不经过 Python 应用层代理）。
+- 主域名：`https://api.opencelst.cv/media/papers/<id>/partA.mp4`；备域名：`https://app.opencelst.cv/media/papers/<id>/partA.mp4`。
+- `manifest` 配置为 `provider: "direct_url"`、`mode: "single_stream"`、`burnedInSubtitles: true`，并附带精确毫秒时间窗（`window.listenStartMs`～`listenEndMs` / `recordStartMs`～`recordEndMs`）。
+
+### 3. 扩展与自制卷视频源
+
+- **Bilibili（`bilibili`）**：调用 `https://api.bilibili.com/x/player/playurl`（失败自动拉取 `/x/web-interface/nav` 签名回退 `/x/player/wbi/playurl`）解析 720p H.264+AAC MP4 `durl` 直链；Native 端附带 `Referer: https://www.bilibili.com/` 直连 CDN，Web 端通过 `/api/video/resolve` 获取约 1KB JSON 并在页面启用 `<meta name="referrer" content="no-referrer">` 后直连 B站 CDN（HTTP 206，零视频代理）。
+- **YouTube（`youtube`）**：严格遵守 ToS，仅使用官方无 Cookie 嵌入域 `https://www.youtube-nocookie.com/embed/{videoId}?enablejsapi=1...`（可选 `youtube.com/oembed` 元数据），不提取也不缓存原始视频流。
+- **ZIP 内嵌视频（`videoAsset`）**：自制离线包将 `media/partA/video.mp4` 随 `.zip` 一起打包，由客户端直接本地播放。
 
 ## 合规与免责声明
 

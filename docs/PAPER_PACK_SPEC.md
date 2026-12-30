@@ -5,18 +5,19 @@
 - 扩展名：统一使用 **`.zip`**。
 - 编码：所有 JSON 与字幕文本必须为 **UTF-8**。
 - 标准布局：根目录放置 `manifest.json`，全部媒体文件统一放置于 `media/` 目录。
+- 板块范围：通过顶层可选字段 `section` 指定 `full`（默认全卷）、`part_a`、`part_b` 或 `part_c` 专项包。
 
 ## 1. 标准目录结构
 
 ```text
 my-paper.zip
-├── manifest.json                 # 【必填】试卷元数据、题目文本、流程参数与媒体索引
+├── manifest.json                 # 【必填】试卷元数据、section、题目文本、流程参数与媒体索引
 └── media/
-    ├── partA/
-    │   ├── video.mp4             # 【可选/推荐】Part A 原真题视频（H.264/AAC MP4）
+    ├── partA/                    # section 为 full 或 part_a 时使用
+    │   ├── video.mp4             # 【可选/离线】Part A 视频（H.264/AAC MP4，> 10KB；AI 生成卷不内嵌视频）
     │   ├── audio.mp3             # 【条件必填】Part A 示范朗读音频（若已内嵌 video.mp4 可省略）
     │   └── subtitles.srt         # 【可选】Part A 外挂 SRT/VTT 字幕（manifest 未填 subtitles 时自动解析）
-    ├── partB/
+    ├── partB/                    # section 为 full 或 part_b 时使用
     │   ├── dialogue.mp3          # 【必填】Part B 双人对话音频（单遍，考试中播放 1 遍）
     │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（单遍，考试中播放 2 遍，间隔 2.7s）
     │   ├── reply2.mp3            # 【必填】三问第 2 题电脑回答音频
@@ -26,19 +27,20 @@ my-paper.zip
     │   ├── question3.mp3         # 【必填】五答第 3 题英文提问音频
     │   ├── question4.mp3         # 【必填】五答第 4 题英文提问音频
     │   └── question5.mp3         # 【必填】五答第 5 题英文提问音频
-    ├── partC/
+    ├── partC/                    # section 为 full 或 part_c 时使用
     │   └── story.mp3             # 【必填】Part C 故事独白音频（单遍，考试中播放 2 遍，间隔 5s）
     └── prompts/                  # 【可选】自定义系统引导语音频（通过 manifest.prompts 映射覆盖内置音频）
         └── *.mp3
 ```
 
-> 音频建议编码：MP3 单声道、64kbps、24kHz（响度标准化 `-11 LUFS`）。若 ZIP 内存在 `media/partA/video.mp4`、`media/partA/subtitles.srt` 或 `media/partA/subtitles.vtt`，即使未在 `manifest.json` 中显式填写路径，客户端也会自动绑定与解析。
+> 音频建议编码：MP3 单声道、64kbps、24kHz（响度标准化 `-11 LUFS`）。导入时自动忽略 `__MACOSX/`。AI 生成的 `.zip` 试卷包**不内嵌视频文件**，仅打包 `media/partA/audio.mp3` 并通过 `partA.videoSource` 写入高清视频直链；若 ZIP 内存在 `media/partA/video.mp4`、`media/partA/subtitles.srt` 或 `media/partA/subtitles.vtt`，即使未在 `manifest.json` 中显式填写路径，客户端也会自动绑定与解析。
 
 ## 2. `manifest.json` 完整示例
 
 ```json
 {
   "id": "celst-sample-01",
+  "section": "full",
   "title": "自定义模拟卷 · 校园环保",
   "description": "按 OpenCELST 统一标准封装的广东高考英语听说模拟卷",
   "flow": {
@@ -68,13 +70,35 @@ my-paper.zip
     "title": "Part A Reading Aloud（模仿朗读）",
     "fullScore": 20,
     "modelAudio": "media/partA/audio.mp3",
-    "videoAsset": "media/partA/video.mp4",
+    "videoSource": {
+      "provider": "pexels",
+      "mode": "clip_playlist",
+      "hasAudioTrack": false,
+      "durationMs": 58000,
+      "clips": [
+        {
+          "url": "https://videos.pexels.com/video-files/123456/123456-hd_1920_1080_30fps.mp4",
+          "fallbackUrl": "https://videos.pexels.com/video-files/123456/123456-sd_960_540_30fps.mp4",
+          "posterUrl": "https://images.pexels.com/videos/123456/pexels-photo-123456.jpeg",
+          "kind": "video",
+          "startMs": 0,
+          "endMs": 58000,
+          "provider": "pexels",
+          "assetId": "123456",
+          "title": "urban morning park",
+          "durationSec": 61.5,
+          "width": 1920,
+          "height": 1080
+        }
+      ]
+    },
     "burnedInSubtitles": false,
     "subtitles": [
       { "startMs": 0, "endMs": 4200, "text": "First sentence shown on screen." }
     ],
     "text": "95 to 115 words English passage without any parentheses or brackets.",
     "highlightSentence": "First sentence shown on screen.",
+    "speakerHint": "en-US-AndrewNeural",
     "prepareSec": 60,
     "recordSec": 58,
     "durationSec": 58
@@ -181,14 +205,25 @@ my-paper.zip
 ## 5. 强校验规则
 
 - `manifest.json` 必须位于 ZIP 根目录且根节点为 JSON 对象。
-- `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**。
+- `section` 可选（默认 `full`），仅支持 `full`、`part_a`、`part_b`、`part_c`；专项包仅校验并要求对应板块的字段与音频。
+- `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**；`dialoguePlayCount`、`replyPlayCount`、`questionPlayCount` 若指定须为整数 `1` 或 `2`。
 - `partA.text` 与 `partC.storyTranscript` 禁止包含 `()` `[]`。
 - 所有音频文件必须真实存在且 > 1KB；`videoAsset` 若指定则必须真实存在且 > 10KB。
-- 已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`。
-- `flow`、`videoTimeline`、`subtitles` 内数值必须为有限非负数（拒绝 `NaN` / `Infinity`）。
-- 校验命令：`python3 tools/validate_pack.py my-paper.zip`。
+- `partA.modelAudio` 与 `partA.videoAsset` 不能同时为空；已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`。
+- `partA.videoTimeline` 若指定，须含有限非负 `listenStartSec`、`listenEndSec`、`recStartSec`、`recEndSec`，且 `listenEndSec > listenStartSec`、`recEndSec > recStartSec`。
+- `partA.videoSource` 若指定，须含非空 `provider` 与 `mode`；`clips` 若存在须为数组且每条 `url` 以 `http://` 或 `https://` 开头（支持 `clip_playlist` / `single_stream` / `youtube_embed`）。
+- `flow`、`videoTimeline`、`subtitles` 内数值必须为有限非负数（拒绝 `NaN` / `Infinity` / 布尔值）。
+- 校验命令：`python3 tools/validate_pack.py my-paper.zip`（与 `rust/crates/opencelst-core/src/pack.rs` 及客户端导入器契约一致）。
 
-## 6. 与内置 48 套真题（远端合轨音频）的差异说明
+## 6. Part A 视频抓取与分发来源
+
+完整流式架构与缓存矩阵详见 [`VIDEO_STREAMING_ARCHITECTURE.md`](VIDEO_STREAMING_ARCHITECTURE.md)：
+
+- **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 从 20 组纪录片主题中随机抽样，按 `Pexels → Pixabay → Coverr → Vimeo → Europeana`（`PARTA_VIDEO_PROVIDER_ORDER`）顺序抓取约 60s 横屏高清（`>= 1280×720`）视频直链；Tier 3 免 Key 兜底为 **Wikimedia Commons**（横屏高清 WebM/MP4）；Tier 4 离线回退 `gradient_fallback` 纯动态渐变画布（绝不使用静态图片拼接）。
+- **内置 48 套真题（2016–2026）**：媒体归档位于 GitHub prerelease 标签 `media-2016-2026`，由 VPS `/var/www/opencelst-media` 经 Nginx `location ^~ /media/` 静态直出（主 `api.opencelst.cv`，备 `app.opencelst.cv`，`provider: "direct_url"`、`mode: "single_stream"`）。
+- **扩展与自制卷**：支持 B站直链解析（`provider: "bilibili"`，无状态 `GET /api/video/resolve`）、YouTube 官方无 Cookie 嵌入（`provider: "youtube"`，`youtube-nocookie.com`）与离线内嵌 `media/partA/video.mp4`（`videoAsset`）。
+
+## 7. 与内置 48 套真题（远端合轨音频）的差异说明
 
 内置 48 套真题 JSON 指向远端合轨 `partB.m4a`（已包含电脑回答两遍播报与五答引导语）：
 
