@@ -128,8 +128,6 @@ class CfIpAccelerator extends ChangeNotifier implements CfRouteResolver {
     final ordered = <String>[
       if (_settings.selectedIp != null) _settings.selectedIp!,
       ..._settings.rankedIps,
-      ..._settings.remoteIps,
-      ...kDefaultCfPreferredIps,
     ];
     final seen = <String>{};
     for (final ip in ordered) {
@@ -158,11 +156,7 @@ class CfIpAccelerator extends ChangeNotifier implements CfRouteResolver {
     _cooldownUntil[ip] = now.add(failureCooldown);
     if (_settings.selectedIp == ip) {
       String? replacement;
-      for (final cand in <String>[
-        ..._settings.rankedIps,
-        ..._settings.remoteIps,
-        ...kDefaultCfPreferredIps,
-      ]) {
+      for (final cand in _settings.rankedIps) {
         if (cand == ip) continue;
         if (!CfIpValidator.isValidIpv4(cand)) continue;
         if (!_isInCooldown(cand, now)) {
@@ -340,7 +334,13 @@ class CfIpAccelerator extends ChangeNotifier implements CfRouteResolver {
       passed.sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
       final nowMs = _nowFn().millisecondsSinceEpoch;
       if (passed.isEmpty) {
-        _settings = _settings.copyWith(lastProbeEpochMs: nowMs);
+        _settings = _settings.copyWith(
+          clearSelectedIp: true,
+          selectedColo: '',
+          clearSelectedLatency: true,
+          rankedIps: const <String>[],
+          lastProbeEpochMs: nowMs,
+        );
         await _persist();
         return null;
       }

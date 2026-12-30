@@ -76,12 +76,18 @@ ConnectionTask<Socket> _connectViaPreferredIp({
   required CfRouteResolver resolver,
 }) {
   final completer = Completer<Socket>();
+  final watch = Stopwatch()..start();
+  var usingPreferred = true;
   var cancelled = false;
   Socket? activeRaw;
   SecureSocket? activeSecure;
 
   void onCancel() {
     cancelled = true;
+    watch.stop();
+    if (usingPreferred && watch.elapsedMilliseconds >= 1500) {
+      resolver.reportFailure(preferredIp);
+    }
     try {
       activeSecure?.destroy();
     } catch (_) {}
@@ -98,7 +104,7 @@ ConnectionTask<Socket> _connectViaPreferredIp({
       final raw = await Socket.connect(
         InternetAddress(preferredIp),
         port,
-        timeout: const Duration(seconds: 6),
+        timeout: const Duration(milliseconds: 2200),
       );
       if (cancelled) {
         raw.destroy();
@@ -109,7 +115,7 @@ ConnectionTask<Socket> _connectViaPreferredIp({
         raw,
         host: sniHost,
         context: context,
-      );
+      ).timeout(const Duration(milliseconds: 2800));
       activeRaw = null;
       if (cancelled) {
         secure.destroy();
@@ -128,6 +134,7 @@ ConnectionTask<Socket> _connectViaPreferredIp({
       } catch (_) {}
       activeRaw = null;
       if (cancelled) return;
+      usingPreferred = false;
       resolver.reportFailure(preferredIp);
       // Transparently fall back to system DNS for this in-flight request.
       try {
@@ -152,6 +159,8 @@ ConnectionTask<Socket> _connectViaPreferredIp({
           completer.completeError(fallbackErr, st);
         }
       }
+    } finally {
+      watch.stop();
     }
   }());
 

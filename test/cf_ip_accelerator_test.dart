@@ -103,7 +103,8 @@ void main() {
       );
       await accel.initialize(installOverrides: false);
       expect(accel.enabled, isTrue);
-      expect(accel.resolvePreferredIp('api.opencelst.cv'), isNotNull);
+      // Before any probe succeeds or a custom IP is set, stay on system DNS.
+      expect(accel.resolvePreferredIp('api.opencelst.cv'), isNull);
 
       expect(await accel.setCustomIp('invalid-ip'), isFalse);
       expect(await accel.setCustomIp('104.16.132.229'), isTrue);
@@ -204,6 +205,62 @@ void main() {
       accel.reportSuccess('104.16.132.229');
       expect(await accel.setCustomIp('104.16.132.229'), isTrue);
       expect(accel.resolvePreferredIp('api.opencelst.cv'), '104.16.132.229');
+    });
+
+    test('empty probe clears stale verified IPs and falls back to system DNS', () async {
+      var allowPass = true;
+      final accel = CfIpAccelerator(
+        isSupportedOverride: true,
+        domainLookupFn: (domains, {timeout = const Duration(seconds: 2)}) async =>
+            const <String>[],
+        probeFn: (ip, {host = '', path = '', timeout = const Duration(seconds: 2)}) async {
+          if (allowPass && ip == '104.16.132.229') {
+            return CfProbeResult(ip: ip, latencyMs: 35, colo: 'LAX', ok: true);
+          }
+          return CfProbeResult.failed(ip, error: 'timeout');
+        },
+      );
+      await accel.initialize(installOverrides: false);
+      final first = await accel.rebenchmarkNow();
+      expect(first?.ip, '104.16.132.229');
+      expect(accel.resolvePreferredIp('api.opencelst.cv'), '104.16.132.229');
+
+      allowPass = false;
+      final second = await accel.rebenchmarkNow();
+      expect(second, isNull);
+      expect(accel.selectedIp, isNull);
+      expect(accel.rankedIps, isEmpty);
+      expect(accel.resolvePreferredIp('api.opencelst.cv'), isNull);
+    });
+
+    test('all verified IPs in cooldown return null instead of unprobed defaults', () async {
+      final now = DateTime(2026, 12, 30, 12, 0, 0);
+      final accel = CfIpAccelerator(
+        isSupportedOverride: true,
+        nowFn: () => now,
+        domainLookupFn: (domains, {timeout = const Duration(seconds: 2)}) async =>
+            const <String>[],
+        probeFn: (ip, {host = '', path = '', timeout = const Duration(seconds: 2)}) async {
+          if (ip == '104.16.132.229') {
+            return CfProbeResult(ip: ip, latencyMs: 30, colo: 'HKG', ok: true);
+          }
+          if (ip == '104.17.148.22') {
+            return CfProbeResult(ip: ip, latencyMs: 45, colo: 'SJC', ok: true);
+          }
+          return CfProbeResult.failed(ip, error: 'timeout');
+        },
+      );
+      await accel.initialize(installOverrides: false);
+      await accel.rebenchmarkNow();
+      expect(accel.rankedIps, const <String>['104.16.132.229', '104.17.148.22']);
+
+      accel.reportFailure('104.16.132.229');
+      accel.reportFailure('104.16.132.229');
+      expect(accel.resolvePreferredIp('api.opencelst.cv'), '104.17.148.22');
+
+      accel.reportFailure('104.17.148.22');
+      accel.reportFailure('104.17.148.22');
+      expect(accel.resolvePreferredIp('api.opencelst.cv'), isNull);
     });
   });
 

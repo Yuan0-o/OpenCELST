@@ -250,9 +250,16 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _feedMinSpinTimer;
   Completer<void>? _feedMinSpinCompleter;
   int _visibleFeedCount = _kDefaultOnlineFeedCards;
+  int _lastFeedAutoRetrySessionGen = -1;
   OnlinePaperEntry? _selectedOnline;
   String _selectedYear = 'all'; // 'all' | '2026' | '2025' | ...
   bool _userPickedPaper = false;
+
+  String get _onlineBankApiBase =>
+      (widget.authController?.apiBaseUrl ??
+              widget.aiPaperService?.config.apiBaseUrl ??
+              '')
+          .trim();
 
   UserAccount? get _currentUser => widget.authController?.user;
   bool get _enforcePro => _currentUser != null;
@@ -269,7 +276,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onAuthChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final gen = widget.authController?.sessionGeneration ?? -1;
+    if (_onlineFeedPapers.isEmpty &&
+        !_refreshingFeed &&
+        _onlineBankApiBase.isNotEmpty &&
+        gen != _lastFeedAutoRetrySessionGen) {
+      _lastFeedAutoRetrySessionGen = gen;
+      unawaited(_loadOnlineScrapedFeed());
+    }
+    setState(() {});
   }
 
   void _onOnlineAssessmentReturn() {
@@ -554,6 +570,7 @@ class _HomeScreenState extends State<HomeScreen> {
           .cancelOrphanedJobIfAny(),
     );
     _loadOnlinePapers();
+    unawaited(_loadOnlineScrapedFeed());
     if (widget.openIssueOnStart && widget.authController != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || widget.authController == null) return;
@@ -630,7 +647,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (autoSelect != null) {
       await _selectOnlinePaper(autoSelect!, fromUser: false);
     }
-    unawaited(_loadOnlineScrapedFeed());
   }
 
   Future<void> _startFeedMinSpin(Duration duration) {
@@ -658,6 +674,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bool fromUserTap = false,
   }) async {
     if (_refreshingFeed) return;
+    final apiBase = _onlineBankApiBase;
     Future<void>? minSpinFuture;
     if (fromUserTap) {
       final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -671,12 +688,10 @@ class _HomeScreenState extends State<HomeScreen> {
         minSpinFuture = _startFeedMinSpin(const Duration(milliseconds: 520));
       }
     } else {
+      if (apiBase.isEmpty) return;
       _refreshingFeed = true;
     }
-    final apiBase = widget.authController?.apiBaseUrl ??
-        widget.aiPaperService?.config.apiBaseUrl ??
-        '';
-    if (apiBase.trim().isEmpty) {
+    if (apiBase.isEmpty) {
       if (minSpinFuture != null) await minSpinFuture;
       if (mounted) {
         setState(() {
@@ -938,7 +953,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildOnlineFeedSection({required bool desktop}) {
-    if (_onlineFeedPapers.isEmpty) return const SizedBox.shrink();
+    if (_onlineFeedPapers.isEmpty &&
+        !_refreshingFeed &&
+        _onlineBankApiBase.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final p = CelstColors.of(context);
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final total = _onlineFeedPapers.length;
@@ -1013,16 +1032,64 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         const SizedBox(height: IosSpacing.s12),
-        AnimatedOpacity(
-          opacity: _refreshingFeed ? 0.56 : 1.0,
-          duration: disableAnim
-              ? Duration.zero
-              : const Duration(milliseconds: 180),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: rows,
+        if (_onlineFeedPapers.isNotEmpty)
+          AnimatedOpacity(
+            opacity: _refreshingFeed ? 0.56 : 1.0,
+            duration: disableAnim
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: rows,
+            ),
+          )
+        else if (_refreshingFeed)
+          GlassSurface(
+            material: GlassMaterial.regular,
+            shape: CelstShape.squircle(
+              IosRadius.md,
+              side: BorderSide(color: p.borderSubtle, width: 0.6),
+            ),
+            backdrop: false,
+            sheen: false,
+            elevated: false,
+            padding: const EdgeInsets.symmetric(vertical: IosSpacing.s24),
+            child: const Center(child: CircularProgressIndicator()),
+          )
+        else
+          GlassSurface(
+            material: GlassMaterial.regular,
+            shape: CelstShape.squircle(
+              IosRadius.md,
+              side: BorderSide(color: p.borderSubtle, width: 0.6),
+            ),
+            backdrop: false,
+            sheen: false,
+            elevated: false,
+            padding: const EdgeInsets.all(IosSpacing.s16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '在线题库暂未加载',
+                  style: IosText.subheadline(color: p.secondaryLabel),
+                ),
+                const SizedBox(height: IosSpacing.s12),
+                GlassButton(
+                  key: const Key('online-feed-retry-button'),
+                  variant: GlassButtonVariant.glass,
+                  size: GlassButtonSize.medium,
+                  onPressed: () => unawaited(
+                    _loadOnlineScrapedFeed(
+                      forceRemote: true,
+                      fromUserTap: true,
+                    ),
+                  ),
+                  child: const Text('重新加载'),
+                ),
+              ],
+            ),
           ),
-        ),
       ],
     );
   }

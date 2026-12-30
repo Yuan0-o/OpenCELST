@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
 import 'package:opencelst/core/auth/xf_key_pool.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
@@ -450,5 +452,182 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.text('加载题目失败，请稍后重试'), findsNothing);
     expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'HomeScreen keeps 在线题库 entry visible with retry button when initial fetch is empty',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = _FakeOnlineBankRepository(const []);
+    final keyPool = XfKeyPool();
+    final aiSvc = AiPaperService(keyPool);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: keyPool,
+          paperRepository: repo,
+          aiPaperService: aiSvc,
+          onEnterSoundCheck: (_) {},
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('在线题库'), findsOneWidget);
+    expect(find.text('在线题库暂未加载'), findsOneWidget);
+    final retryFinder = find.byKey(const Key('online-feed-retry-button'));
+    expect(retryFinder, findsOneWidget);
+
+    repo.batch = const [
+      OnlinePaperEntry(
+        id: 'recovered-bank-1',
+        title: 'Recovered Bank Paper 1',
+        url: 'https://api.opencelst.cv/api/exercises/recovered-bank-1/download.zip',
+        category: 'online_bank',
+        sourceType: 'online_bank',
+        sourceLabel: 'Coverr',
+        createdAt: '2026-12-30',
+      ),
+    ];
+
+    await tester.ensureVisible(retryFinder);
+    await tester.tap(retryFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    expect(find.text('Recovered Bank Paper 1'), findsOneWidget);
+    expect(find.byKey(const Key('online-feed-retry-button')), findsNothing);
+  });
+
+  testWidgets(
+      'SectionTrainingDetailPage keeps 更多在线资源 entry visible with retry button when initial fetch is empty',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final repo = _FakeOnlineBankRepository(const []);
+    final keyPool = XfKeyPool();
+    final aiSvc = AiPaperService(keyPool);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: SectionTrainingDetailPage(
+          section: ExamSection.partA,
+          catalogPapers: const [],
+          sectionAiEntries: const [],
+          paperCache: <String, CelstPaper>{},
+          sessionGeneratedAiPaperIds: <String>{},
+          paperRepository: repo,
+          aiPaperService: aiSvc,
+          keyPool: keyPool,
+          onStartTraining: (_, __) {},
+        ),
+      ),
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('更多在线资源'), findsOneWidget);
+    expect(find.text('在线资源暂未加载'), findsOneWidget);
+    final retryFinder =
+        find.byKey(const Key('section-online-bank-retry-button'));
+    expect(retryFinder, findsOneWidget);
+
+    repo.batch = const [
+      OnlinePaperEntry(
+        id: 'recovered-part-a-1',
+        title: 'Recovered Part A 1',
+        url: 'https://api.opencelst.cv/api/exercises/recovered-part-a-1/download.zip',
+        category: 'online_bank',
+        sourceType: 'online_bank',
+        sourceLabel: 'Coverr',
+        createdAt: '2026-12-30',
+      ),
+    ];
+
+    await tester.ensureVisible(retryFinder);
+    await tester.tap(retryFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    expect(find.text('Recovered Part A 1'), findsOneWidget);
+    expect(
+      find.byKey(const Key('section-online-bank-retry-button')),
+      findsNothing,
+    );
+  });
+
+  test(
+      'PaperRepository.fetchOnlineBankWithRetry parses non-bool hasPartAVideo and retries transient failures',
+      () async {
+    var calls = 0;
+    final mockClient = MockClient((req) async {
+      calls += 1;
+      if (calls == 1) {
+        return http.Response('upstream error', 503);
+      }
+      return http.Response(
+        jsonEncode({
+          'ok': true,
+          'items': [
+            {
+              'id': 'bank-int-bool',
+              'title': 'Int Flag Paper',
+              'url': '/api/exercises/bank-int-bool/download.zip',
+              'sourceLabel': 'Coverr',
+              'hasPartAVideo': 1,
+              'createdAt': '2026-12-30',
+            },
+            {
+              'id': 'bank-str-bool',
+              'title': 'String Flag Paper',
+              'url': '/api/exercises/bank-str-bool/download.zip',
+              'sourceLabel': 'Gradient_Fallback',
+              'hasPartAVideo': 'false',
+              'createdAt': '2026-12-30',
+            },
+            {
+              'id': 'bank-empty-url',
+              'title': 'Broken Item',
+              'url': '',
+            },
+          ],
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    final repo = PaperRepository();
+    final items = await repo.fetchOnlineBankWithRetry(
+      'https://api.opencelst.cv',
+      kind: 'part_a',
+      limit: 10,
+      client: mockClient,
+      maxAttempts: 2,
+      retryDelay: Duration.zero,
+    );
+
+    expect(calls, 2);
+    expect(items.length, 2);
+    expect(items[0].id, 'bank-int-bool');
+    expect(items[0].hasPartAVideo, isTrue);
+    expect(
+      items[0].url,
+      'https://api.opencelst.cv/api/exercises/bank-int-bool/download.zip',
+    );
+    expect(items[1].id, 'bank-str-bool');
+    expect(items[1].hasPartAVideo, isFalse);
+    expect(items[1].sourceLabel, 'AI 模拟卷');
   });
 }

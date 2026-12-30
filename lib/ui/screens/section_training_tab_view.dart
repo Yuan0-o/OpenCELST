@@ -616,6 +616,12 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
   AiGenerationCancelToken? _cancelToken;
   int _genSeq = 0;
 
+  String get _onlineBankApiBase =>
+      (widget.authController?.apiBaseUrl ??
+              widget.aiPaperService?.config.apiBaseUrl ??
+              '')
+          .trim();
+
   String get _onlineBankKind => switch (widget.section) {
         ExamSection.partA => 'part_a',
         ExamSection.partB => 'part_b',
@@ -672,9 +678,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   Future<void> _loadOnlineBank({bool fromUserTap = false}) async {
     if (_loadingOnlineBank) return;
-    final apiBase = widget.authController?.apiBaseUrl ??
-        widget.aiPaperService?.config.apiBaseUrl ??
-        '';
+    final apiBase = _onlineBankApiBase;
     Future<void>? minSpinFuture;
     if (fromUserTap) {
       final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -688,10 +692,10 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
             _startOnlineBankMinSpin(const Duration(milliseconds: 520));
       }
     } else {
-      if (apiBase.trim().isEmpty) return;
+      if (apiBase.isEmpty) return;
       _loadingOnlineBank = true;
     }
-    if (apiBase.trim().isEmpty) {
+    if (apiBase.isEmpty) {
       if (minSpinFuture != null) await minSpinFuture;
       if (mounted) {
         setState(() => _loadingOnlineBank = false);
@@ -1579,7 +1583,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
 
   Widget _buildMoreOnlineResourcesSection(CelstPalette p) {
     final items = _onlineBankEntries;
-    if (!_loadingOnlineBank && items.isEmpty) {
+    if (!_loadingOnlineBank && items.isEmpty && _onlineBankApiBase.isEmpty) {
       return const SizedBox.shrink();
     }
     final disableAnim = MediaQuery.disableAnimationsOf(context);
@@ -1647,6 +1651,28 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Center(child: CircularProgressIndicator()),
+            )
+          else if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: IosSpacing.s16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '在线资源暂未加载',
+                    style: IosText.subheadline(color: p.secondaryLabel),
+                  ),
+                  const SizedBox(height: IosSpacing.s12),
+                  GlassButton(
+                    key: const Key('section-online-bank-retry-button'),
+                    variant: GlassButtonVariant.glass,
+                    size: GlassButtonSize.medium,
+                    onPressed: () =>
+                        unawaited(_loadOnlineBank(fromUserTap: true)),
+                    child: const Text('重新加载'),
+                  ),
+                ],
+              ),
             )
           else
             AnimatedOpacity(

@@ -561,103 +561,195 @@ class PaperRepository {
 
   static final http.Client _sharedClient = http.Client();
 
+  static bool? _parseOptionalBool(Object? raw) {
+    if (raw is bool) return raw;
+    if (raw is num) {
+      if (raw == 1) return true;
+      if (raw == 0) return false;
+      return null;
+    }
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized == 'true' || normalized == '1') return true;
+      if (normalized == 'false' || normalized == '0') return false;
+    }
+    return null;
+  }
+
   /// Fetches persistent VPS online question bank items (`full`, `part_a`, `part_b`, `part_c`).
   Future<List<OnlinePaperEntry>> fetchOnlineBank(
     String apiBaseUrl, {
     String kind = 'full',
     int limit = 20,
     http.Client? client,
+  }) =>
+      fetchOnlineBankWithRetry(
+        apiBaseUrl,
+        kind: kind,
+        limit: limit,
+        client: client,
+      );
+
+  /// Internal retry-capable implementation of [fetchOnlineBank] exposed for unit testing
+  /// without changing the public signature overridden by widget test fakes.
+  @visibleForTesting
+  Future<List<OnlinePaperEntry>> fetchOnlineBankWithRetry(
+    String apiBaseUrl, {
+    String kind = 'full',
+    int limit = 20,
+    http.Client? client,
+    int? maxAttempts,
+    Duration retryDelay = const Duration(milliseconds: 350),
   }) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return const [];
     final safeLimit = limit.clamp(1, 50);
-    final httpClient = client ?? _sharedClient;
-    try {
-      final uri = Uri.parse(
-        '$base/api/papers/online-bank?kind=${Uri.encodeQueryComponent(kind)}&shuffle=1&limit=$safeLimit',
-      );
-      final resp = await httpClient.get(uri).timeout(const Duration(seconds: 8));
-      if (resp.statusCode != 200) return const [];
-      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
-      if (obj is! Map<String, dynamic>) return const [];
-      final rawItems = obj['items'];
-      if (rawItems is! List) return const [];
-      final out = <OnlinePaperEntry>[];
-      for (final raw in rawItems) {
-        if (raw is! Map) continue;
-        final m = Map<String, dynamic>.from(raw);
-        final rawUrl = (m['url'] ?? '').toString().trim();
-        final absUrl = rawUrl.startsWith('http')
-            ? rawUrl
-            : (rawUrl.startsWith('/') ? '$base$rawUrl' : '$base/$rawUrl');
-        final rawLabel = (m['sourceLabel'] ?? '在线题库').toString().trim();
-        final srcLabel = rawLabel.toLowerCase() == 'gradient_fallback'
-            ? 'AI 模拟卷'
-            : (rawLabel.isNotEmpty ? rawLabel : '在线题库');
-        out.add(
-          OnlinePaperEntry(
-            id: (m['id'] ?? '').toString(),
-            title: (m['title'] ?? '').toString(),
-            url: absUrl,
-            topic: m['topic']?.toString(),
-            category: 'online_bank',
-            sourceType: 'online_bank',
-            sourceLabel: srcLabel,
-            posterUrl: m['posterUrl']?.toString(),
-            hasPartAVideo: (m['videoUrl']?.toString().isNotEmpty ?? false) ||
-                (m['hasPartAVideo'] as bool? ?? (kind == 'full' || kind == 'part_a')),
-            isRealExam: false,
-            createdAt: m['createdAt']?.toString(),
-          ),
-        );
+    final attempts = (maxAttempts ?? (client == null ? 2 : 1)).clamp(1, 3);
+    final uri = Uri.parse(
+      '$base/api/papers/online-bank?kind=${Uri.encodeQueryComponent(kind)}&shuffle=1&limit=$safeLimit',
+    );
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      final ownsClient = client == null && attempt > 0;
+      final httpClient =
+          ownsClient ? http.Client() : (client ?? _sharedClient);
+      try {
+        final resp =
+            await httpClient.get(uri).timeout(const Duration(seconds: 10));
+        if (resp.statusCode == 200) {
+          final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (obj is Map<String, dynamic>) {
+            final rawItems = obj['items'];
+            if (rawItems is List) {
+              final out = <OnlinePaperEntry>[];
+              for (final raw in rawItems) {
+                if (raw is! Map) continue;
+                try {
+                  final m = Map<String, dynamic>.from(raw);
+                  final rawUrl = (m['url'] ?? '').toString().trim();
+                  if (rawUrl.isEmpty) continue;
+                  final absUrl = rawUrl.startsWith('http')
+                      ? rawUrl
+                      : (rawUrl.startsWith('/')
+                          ? '$base$rawUrl'
+                          : '$base/$rawUrl');
+                  final rawLabel = (m['sourceLabel'] ?? '在线题库').toString().trim();
+                  final srcLabel = rawLabel.toLowerCase() == 'gradient_fallback'
+                      ? 'AI 模拟卷'
+                      : (rawLabel.isNotEmpty ? rawLabel : '在线题库');
+                  out.add(
+                    OnlinePaperEntry(
+                      id: (m['id'] ?? '').toString(),
+                      title: (m['title'] ?? '').toString(),
+                      url: absUrl,
+                      topic: m['topic']?.toString(),
+                      category: 'online_bank',
+                      sourceType: 'online_bank',
+                      sourceLabel: srcLabel,
+                      posterUrl: m['posterUrl']?.toString(),
+                      hasPartAVideo:
+                          (m['videoUrl']?.toString().isNotEmpty ?? false) ||
+                              (_parseOptionalBool(m['hasPartAVideo']) ??
+                                  (kind == 'full' || kind == 'part_a')),
+                      isRealExam: false,
+                      createdAt: m['createdAt']?.toString(),
+                    ),
+                  );
+                } catch (_) {}
+              }
+              if (out.isNotEmpty) {
+                return out.take(safeLimit).toList();
+              }
+            }
+          }
+        }
+      } catch (_) {
+      } finally {
+        if (ownsClient) httpClient.close();
       }
-      return out.take(safeLimit).toList();
-    } catch (_) {
-      return const [];
+      if (attempt + 1 < attempts && retryDelay > Duration.zero) {
+        await Future<void>.delayed(retryDelay);
+      }
     }
+    return const [];
   }
 
   /// Fetches the server-scheduled online scraped papers feed (max 20 cards, hourly rotation).
-  Future<List<OnlinePaperEntry>> fetchOnlineScrapedFeed(String apiBaseUrl) async {
+  Future<List<OnlinePaperEntry>> fetchOnlineScrapedFeed(
+    String apiBaseUrl,
+  ) =>
+      fetchOnlineScrapedFeedWithRetry(apiBaseUrl);
+
+  /// Internal retry-capable implementation of [fetchOnlineScrapedFeed] exposed for unit testing.
+  @visibleForTesting
+  Future<List<OnlinePaperEntry>> fetchOnlineScrapedFeedWithRetry(
+    String apiBaseUrl, {
+    http.Client? client,
+    int? maxAttempts,
+    Duration retryDelay = const Duration(milliseconds: 350),
+  }) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return const [];
-    try {
-      final resp = await _sharedClient
-          .get(Uri.parse('$base/api/papers/online-feed'))
-          .timeout(const Duration(seconds: 6));
-      if (resp.statusCode != 200) return const [];
-      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
-      if (obj is! Map<String, dynamic>) return const [];
-      final rawItems = obj['items'];
-      if (rawItems is! List) return const [];
-      final out = <OnlinePaperEntry>[];
-      for (final raw in rawItems) {
-        if (raw is! Map) continue;
-        final m = Map<String, dynamic>.from(raw);
-        final rawUrl = (m['url'] ?? '').toString().trim();
-        final absUrl = rawUrl.startsWith('http')
-            ? rawUrl
-            : (rawUrl.startsWith('/') ? '$base$rawUrl' : '$base/$rawUrl');
-        out.add(
-          OnlinePaperEntry(
-            id: (m['id'] ?? '').toString(),
-            title: (m['title'] ?? '').toString(),
-            url: absUrl,
-            topic: m['topic']?.toString(),
-            category: 'online_feed',
-            sourceType: 'online_feed',
-            sourceLabel: (m['sourceLabel'] ?? m['sourceProvider'] ?? '在线精选').toString(),
-            posterUrl: m['posterUrl']?.toString(),
-            hasPartAVideo: m['hasPartAVideo'] as bool? ?? true,
-            isRealExam: false,
-            createdAt: m['createdAt']?.toString(),
-          ),
-        );
+    final attempts = (maxAttempts ?? (client == null ? 2 : 1)).clamp(1, 3);
+    final uri = Uri.parse('$base/api/papers/online-feed');
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      final ownsClient = client == null && attempt > 0;
+      final httpClient =
+          ownsClient ? http.Client() : (client ?? _sharedClient);
+      try {
+        final resp =
+            await httpClient.get(uri).timeout(const Duration(seconds: 10));
+        if (resp.statusCode == 200) {
+          final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (obj is Map<String, dynamic>) {
+            final rawItems = obj['items'];
+            if (rawItems is List) {
+              final out = <OnlinePaperEntry>[];
+              for (final raw in rawItems) {
+                if (raw is! Map) continue;
+                try {
+                  final m = Map<String, dynamic>.from(raw);
+                  final rawUrl = (m['url'] ?? '').toString().trim();
+                  if (rawUrl.isEmpty) continue;
+                  final absUrl = rawUrl.startsWith('http')
+                      ? rawUrl
+                      : (rawUrl.startsWith('/')
+                          ? '$base$rawUrl'
+                          : '$base/$rawUrl');
+                  out.add(
+                    OnlinePaperEntry(
+                      id: (m['id'] ?? '').toString(),
+                      title: (m['title'] ?? '').toString(),
+                      url: absUrl,
+                      topic: m['topic']?.toString(),
+                      category: 'online_feed',
+                      sourceType: 'online_feed',
+                      sourceLabel:
+                          (m['sourceLabel'] ?? m['sourceProvider'] ?? '在线精选')
+                              .toString(),
+                      posterUrl: m['posterUrl']?.toString(),
+                      hasPartAVideo:
+                          _parseOptionalBool(m['hasPartAVideo']) ?? true,
+                      isRealExam: false,
+                      createdAt: m['createdAt']?.toString(),
+                    ),
+                  );
+                } catch (_) {}
+              }
+              if (out.isNotEmpty) {
+                return out.take(20).toList();
+              }
+            }
+          }
+        }
+      } catch (_) {
+      } finally {
+        if (ownsClient) httpClient.close();
       }
-      return out.take(20).toList();
-    } catch (_) {
-      return const [];
+      if (attempt + 1 < attempts && retryDelay > Duration.zero) {
+        await Future<void>.delayed(retryDelay);
+      }
     }
+    return const [];
   }
 
   Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
