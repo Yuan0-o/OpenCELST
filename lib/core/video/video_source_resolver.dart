@@ -27,6 +27,9 @@ class ResolvedVideoClip {
   });
 
   bool get isImage => kind == 'image';
+
+  bool get isVimeoEmbed =>
+      kind == 'vimeo_embed' || VideoClipSegment.isVimeoPlayerUrl(uri);
 }
 
 class ResolvedVideoStream {
@@ -107,11 +110,16 @@ class VideoSourceResolver {
   }) async {
     return switch (source.mode) {
       VideoPlaybackMode.youtubeEmbed => _resolveYouTube(source),
+      VideoPlaybackMode.vimeoEmbed => _resolveVimeo(source),
       VideoPlaybackMode.clipPlaylist => _resolveClipPlaylist(source),
       VideoPlaybackMode.singleStream => switch (source.provider) {
           VideoProvider.bilibili =>
             _resolveBilibili(source, forceRefresh: forceRefresh),
           VideoProvider.youtube => _resolveYouTube(source),
+          VideoProvider.vimeo => ((source.url ?? '').trim().isEmpty ||
+                  VideoClipSegment.isVimeoPlayerUrl(source.url ?? ''))
+              ? _resolveVimeo(source)
+              : _resolveDirectUrl(source),
           _ => _resolveDirectUrl(source),
         },
     };
@@ -151,6 +159,48 @@ class VideoSourceResolver {
     return ResolvedVideoStream(
       provider: VideoProvider.youtube,
       mode: VideoPlaybackMode.youtubeEmbed,
+      hasAudioTrack: source.hasAudioTrack,
+      embedUrl: embedUrl,
+      durationMs: source.durationMs,
+      isLocalCache: false,
+    );
+  }
+
+  Future<ResolvedVideoStream> _resolveVimeo(PartAVideoSource source) async {
+    final rawEmbed = (source.embedUrl ?? source.url ?? '').trim();
+    var id = (source.vimeoId ?? '').trim();
+    String? hashParam;
+    if (rawEmbed.isNotEmpty) {
+      final parsed = Uri.tryParse(rawEmbed);
+      if (parsed != null && parsed.host.toLowerCase() == 'player.vimeo.com') {
+        final match = RegExp(r'^/video/(\d+)/?$').firstMatch(parsed.path);
+        if (match != null && id.isEmpty) {
+          id = match.group(1)!;
+        }
+        final h = parsed.queryParameters['h']?.trim();
+        if (h != null && h.isNotEmpty) {
+          hashParam = h;
+        }
+      }
+    }
+    if (id.isEmpty && rawEmbed.isEmpty) {
+      throw const FormatException('Vimeo 视频源缺少 vimeoId 或 embedUrl');
+    }
+    final params = <String, String>{
+      if (hashParam != null) 'h': hashParam,
+      'dnt': '1',
+      'autopause': '0',
+      'controls': '0',
+      'api': '1',
+    };
+    final embedUrl = id.isNotEmpty
+        ? Uri.https('player.vimeo.com', '/video/$id', params).toString()
+        : rawEmbed;
+
+    // Never cache Vimeo HTML player embeds locally.
+    return ResolvedVideoStream(
+      provider: VideoProvider.vimeo,
+      mode: VideoPlaybackMode.vimeoEmbed,
       hasAudioTrack: source.hasAudioTrack,
       embedUrl: embedUrl,
       durationMs: source.durationMs,
@@ -203,7 +253,7 @@ class VideoSourceResolver {
   static Future<void> prefetchPartAClips(PartAVideoSource source) async {
     if (kIsWeb || source.mode != VideoPlaybackMode.clipPlaylist) return;
     for (final clip in source.clips) {
-      if (clip.isImage) continue;
+      if (clip.isImage || clip.isVimeoEmbed) continue;
       final uri = clip.url.trim();
       if (!uri.startsWith('http')) continue;
       try {
@@ -223,7 +273,7 @@ class VideoSourceResolver {
       final clip = source.clips[i];
       var uri = clip.url.trim();
       var isLocal = false;
-      if (!kIsWeb && !clip.isImage && uri.startsWith('http')) {
+      if (!kIsWeb && !clip.isImage && !clip.isVimeoEmbed && uri.startsWith('http')) {
         final cached = await ClientVideoCache.getCachedPath(clipCacheKey(clip));
         if (cached != null) {
           uri = cached;

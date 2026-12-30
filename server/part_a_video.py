@@ -11,6 +11,7 @@
 """
 import asyncio
 import base64
+import datetime
 import os
 import random
 import re
@@ -19,6 +20,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
@@ -52,6 +54,7 @@ PARTA_SUBTITLE_MIN_CHUNK_CHARS = 18
 PARTA_MIN_HD_WIDTH = 1280
 PARTA_MIN_HD_HEIGHT = 720
 PARTA_WIKIMEDIA_MAX_ORIG_BYTES = 80 * 1024 * 1024
+PLAYABLE_VIDEO_KINDS = frozenset({"video", "vimeo_embed"})
 AI_PAPER_PRIMARY_PROVIDERS = ("vimeo", "europeana")
 DEFAULT_STOCK_PROVIDER_ORDER = ("vimeo", "europeana", "pexels", "pixabay", "coverr")
 COMPLETE_VIDEO_PROVIDERS = ("vimeo", "europeana", "pexels", "pixabay")
@@ -436,6 +439,116 @@ def _is_vimeo_progressive_stream(entry: Mapping[str, Any]) -> bool:
     return low_path.endswith((".mp4", ".m4v", ".webm")) or "/external/" in low_path or "/progressive" in link.lower()
 
 
+def _normalize_vimeo_embed_url(raw_url: Any, video_id: str) -> str:
+    """规范化 Vimeo 播放器嵌入 URL（仅保留安全参数 h，绝不附带任何 Token）。"""
+    vid = str(video_id or "").strip()
+    raw = str(raw_url or "").strip()
+    hash_param = ""
+    parsed_vid = vid if vid.isdigit() else ""
+
+    if raw:
+        try:
+            parsed = urllib.parse.urlparse(raw)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme in ("http", "https") and host == "player.vimeo.com":
+                m = re.match(r"^/video/(\d+)/?$", parsed.path or "")
+                if m:
+                    parsed_vid = m.group(1)
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    h_vals = qs.get("h") or []
+                    if h_vals and re.match(r"^[0-9A-Za-z_-]{4,64}$", str(h_vals[0]).strip()):
+                        hash_param = str(h_vals[0]).strip()
+        except Exception:
+            pass
+
+    if not parsed_vid:
+        return ""
+
+    params: dict[str, str] = {}
+    if hash_param:
+        params["h"] = hash_param
+    params["badge"] = "0"
+    params["autopause"] = "0"
+    params["dnt"] = "1"
+    return f"https://player.vimeo.com/video/{parsed_vid}?" + urllib.parse.urlencode(params)
+
+
+def _parse_vimeo_retry_after_sec(response: Any) -> Optional[float]:
+    """解析 Vimeo 限流等待秒数：优先 Retry-After，回退 X-RateLimit-Reset。"""
+    retry_after = _parse_retry_after_sec(response)
+    if retry_after is not None:
+        return retry_after
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw_reset: Any = None
+    try:
+        items = headers.items()
+    except Exception:
+        return None
+    for k, v in items:
+        if str(k).lower() == "x-ratelimit-reset":
+            raw_reset = v
+            break
+    if raw_reset is None:
+        return None
+    text = str(raw_reset).strip()
+    if not text:
+        return None
+    now_ts = datetime.datetime.now(datetime.timezone.utc).timestamp()
+    reset_ts: Optional[float] = None
+    try:
+        reset_ts = float(text)
+    except (TypeError, ValueError):
+        try:
+            iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+            dt_val = datetime.datetime.fromisoformat(iso)
+            if dt_val.tzinfo is None:
+                dt_val = dt_val.replace(tzinfo=datetime.timezone.utc)
+            reset_ts = dt_val.timestamp()
+        except Exception:
+            return None
+    delta = reset_ts - now_ts
+    if delta <= 0:
+        return None
+    return min(max(delta, 1.0), 3600.0)
+
+
+def _pick_vimeo_poster(item: Mapping[str, Any]) -> Optional[str]:
+    pics = (item.get("pictures") or {}).get("sizes") if isinstance(item.get("pictures"), dict) else None
+    if not isinstance(pics, list) or not pics:
+        return None
+    valid = [
+        p for p in pics
+        if isinstance(p, dict) and str(p.get("link") or "").strip()
+    ]
+    if not valid:
+        return None
+    hd_like = [p for p in valid if _safe_int(p.get("width"), 0) >= 960]
+    if hd_like:
+        hd_like.sort(key=lambda p: (abs(_safe_int(p.get("width"), 0) - 1280), -_safe_int(p.get("width"), 0)))
+        return _normalize_media_url(hd_like[0].get("link")) or None
+    valid.sort(key=lambda p: _safe_int(p.get("width"), 0), reverse=True)
+    return _normalize_media_url(valid[0].get("link")) or None
+
+
+def _extract_vimeo_tags(item: Mapping[str, Any], fallback_query: str) -> list[str]:
+    raw_tags = item.get("tags")
+    tags: list[str] = []
+    if isinstance(raw_tags, list):
+        for t in raw_tags:
+            name = ""
+            if isinstance(t, Mapping):
+                name = str(t.get("name") or t.get("tag") or "").strip()
+            elif isinstance(t, str):
+                name = t.strip()
+            if name and name not in tags:
+                tags.append(name)
+            if len(tags) >= 8:
+                break
+    return tags or [fallback_query]
+
+
 async def _fetch_vimeo_candidates(
     query: str,
     used: set[str],
@@ -450,6 +563,15 @@ async def _fetch_vimeo_candidates(
         return []
     active_rotator = _DEFAULT_VIMEO_ROTATOR if rotator is None else rotator
     queries = _expand_search_queries(query, max_queries=3) or ["nature"]
+    vimeo_fields = (
+        "uri,name,description,duration,width,height,is_playable,license,"
+        "privacy.view,privacy.embed,player_embed_url,pictures.sizes,tags.name,files,play,download,link"
+    )
+    filter_passes: tuple[dict[str, Any], ...] = (
+        {"filter": "CC", "filter_playable": "true"},
+        {"filter": "CC"},
+        {"filter": "embeddable", "filter_embeddable": "true"},
+    )
 
     failed_in_call: set[str] = set()
     try:
@@ -462,176 +584,224 @@ async def _fetch_vimeo_candidates(
                 return []
 
             for q in queries:
-                items: Optional[list[dict]] = None
-                for token in attempt_tokens:
-                    if token in failed_in_call or active_rotator.is_cooling_down(token):
-                        continue
-                    headers = {
-                        "Authorization": f"Bearer {token}",
-                        "Accept": "application/vnd.vimeo.*+json;version=3.4",
-                        "User-Agent": "OpenCELST/1.0",
-                    }
-                    try:
-                        r = await client.get(
-                            "https://api.vimeo.com/videos",
-                            headers=headers,
-                            params={
-                                "query": q,
-                                "per_page": 25,
-                                "filter": "CC",
-                                "filter_playable": "true",
-                                "sort": "relevant",
-                                "fields": "uri,name,description,duration,width,height,pictures.sizes,files,play,download,link",
-                            },
-                        )
-                    except Exception:
-                        failed_in_call.add(token)
-                        continue
-
-                    status_code = int(getattr(r, "status_code", 200))
-                    if _is_coverr_rate_limit(status_code, r):
-                        active_rotator.mark_cooldown(token, cooldown_sec=_parse_retry_after_sec(r))
-                        failed_in_call.add(token)
-                        continue
-                    if status_code in (401, 403):
-                        active_rotator.mark_cooldown(token)
-                        failed_in_call.add(token)
-                        continue
-                    if status_code >= 400:
-                        failed_in_call.add(token)
-                        continue
-
-                    try:
-                        r.raise_for_status()
-                        payload = r.json()
-                    except Exception:
-                        failed_in_call.add(token)
-                        continue
-                    if not isinstance(payload, dict):
-                        failed_in_call.add(token)
-                        continue
-
-                    items = list(payload.get("data") or [])
-                    break
-
-                if items is None:
-                    if all(
-                        t in failed_in_call or active_rotator.is_cooling_down(t)
-                        for t in attempt_tokens
-                    ):
-                        return []
-                    continue
-
                 candidates: list[dict] = []
                 seen_in_call: set[str] = set()
-                for item in items:
-                    if not isinstance(item, dict):
-                        continue
-                    dur = _safe_float(item.get("duration"), 0.0)
-                    if dur <= 0:
-                        continue
-                    if min_duration > 0 and dur < min_duration:
-                        continue
-                    if max_duration > 0 and dur > max_duration:
-                        continue
-                    uri_val = str(item.get("uri") or "")
-                    vid_id = uri_val.rsplit("/", 1)[-1].strip() or str(item.get("link") or "").strip()
-                    dedup_key = f"vimeo:{vid_id}"
-                    if not vid_id or dedup_key in used or dedup_key in seen_in_call:
-                        continue
 
-                    item_w = _safe_int(item.get("width"), 0)
-                    item_h = _safe_int(item.get("height"), 0)
-
-                    raw_streams: list[dict] = []
-                    play_obj = item.get("play")
-                    if isinstance(play_obj, dict) and isinstance(play_obj.get("progressive"), list):
-                        raw_streams.extend(s for s in play_obj["progressive"] if isinstance(s, dict))
-                    if isinstance(item.get("files"), list):
-                        raw_streams.extend(s for s in item["files"] if isinstance(s, dict))
-                    if isinstance(item.get("download"), list):
-                        raw_streams.extend(s for s in item["download"] if isinstance(s, dict))
-
-                    hd_streams: list[tuple[tuple[int, int, int], int, int, str]] = []
-                    lower_streams: list[tuple[int, int, str]] = []
-                    seen_stream_urls: set[str] = set()
-                    for st in raw_streams:
-                        if not _is_vimeo_progressive_stream(st):
+                for extra_params in filter_passes:
+                    items: Optional[list[dict]] = None
+                    try_next_filter = False
+                    params = {
+                        "query": q,
+                        "per_page": 25,
+                        "sort": "relevant",
+                        "fields": vimeo_fields,
+                        **extra_params,
+                    }
+                    for token in attempt_tokens:
+                        if token in failed_in_call or active_rotator.is_cooling_down(token):
                             continue
-                        link = _normalize_media_url(st.get("link"))
-                        if not link or link in seen_stream_urls or _is_image_like_url(link):
-                            continue
-                        seen_stream_urls.add(link)
-                        sw = _safe_int(st.get("width"), item_w)
-                        sh = _safe_int(st.get("height"), item_h)
-                        if sw > 0 and sh > 0 and sw < sh:
-                            continue
-                        if _is_hd_landscape(sw, sh):
-                            hd_streams.append((_hd_stream_rank(sh, sw), sw, sh, link))
-                        else:
-                            lower_streams.append((sh, sw, link))
-
-                    if not hd_streams and not lower_streams:
-                        continue
-
-                    if hd_streams:
-                        hd_streams.sort(key=lambda t: t[0])
-                        _, best_w, best_h, best_url = hd_streams[0]
-                        best_fallback = _pick_lower_fallback(
-                            hd_streams,
-                            [(t[0], t[2]) for t in lower_streams],
-                            best_url,
-                            best_w,
-                            best_h,
-                        )
-                    else:
-                        lower_streams.sort(key=lambda t: (-t[0], -t[1]))
-                        best_h, best_w, best_url = lower_streams[0]
-                        best_fallback = _pick_lower_fallback(
-                            [],
-                            [(t[0], t[2]) for t in lower_streams[1:]],
-                            best_url,
-                            best_w,
-                            best_h,
-                        )
-
-                    if not best_url or best_url in used or best_url in seen_in_call:
-                        continue
-                    if best_w > 0 and best_h > 0 and best_w < best_h:
-                        continue
-
-                    poster = None
-                    pics = (item.get("pictures") or {}).get("sizes") if isinstance(item.get("pictures"), dict) else None
-                    if isinstance(pics, list) and pics:
-                        pics_sorted = sorted(
-                            [p for p in pics if isinstance(p, dict) and p.get("link")],
-                            key=lambda p: _safe_int(p.get("width"), 0),
-                            reverse=True,
-                        )
-                        if pics_sorted:
-                            poster = _normalize_media_url(pics_sorted[0].get("link")) or None
-
-                    seen_in_call.add(dedup_key)
-                    seen_in_call.add(best_url)
-                    candidates.append(
-                        {
-                            "source": "vimeo",
-                            "asset_id": vid_id,
-                            "url": best_url,
-                            "fallback_url": best_fallback,
-                            "poster_url": poster,
-                            "duration_sec": round(dur, 2),
-                            "duration_verified": True,
-                            "width": best_w or PARTA_MIN_HD_WIDTH,
-                            "height": best_h or PARTA_MIN_HD_HEIGHT,
-                            "title": str(item.get("name") or q).strip(),
-                            "description": str(item.get("description") or "").strip()[:300],
-                            "tags": [q],
-                            "query": q,
-                            "kind": "video",
+                        headers = {
+                            "Authorization": f"Bearer {token}",
+                            "Accept": "application/vnd.vimeo.*+json;version=3.4",
+                            "User-Agent": "OpenCELST/0.0.1 (+https://opencelst.cv)",
                         }
-                    )
+                        try:
+                            r = await client.get(
+                                "https://api.vimeo.com/videos",
+                                headers=headers,
+                                params=params,
+                            )
+                        except Exception:
+                            failed_in_call.add(token)
+                            continue
+
+                        status_code = int(getattr(r, "status_code", 200))
+                        if _is_coverr_rate_limit(status_code, r):
+                            active_rotator.mark_cooldown(
+                                token,
+                                cooldown_sec=_parse_vimeo_retry_after_sec(r),
+                            )
+                            failed_in_call.add(token)
+                            continue
+                        if status_code in (401, 403):
+                            active_rotator.mark_cooldown(token)
+                            failed_in_call.add(token)
+                            continue
+                        if status_code == 400 and extra_params.get("filter") in ("CC", "embeddable"):
+                            try_next_filter = True
+                            break
+                        if status_code >= 400:
+                            failed_in_call.add(token)
+                            continue
+
+                        try:
+                            r.raise_for_status()
+                            payload = r.json()
+                        except Exception:
+                            failed_in_call.add(token)
+                            continue
+                        if not isinstance(payload, dict):
+                            failed_in_call.add(token)
+                            continue
+
+                        items = list(payload.get("data") or [])
+                        break
+
+                    if try_next_filter:
+                        continue
+                    if items is None:
+                        if all(
+                            t in failed_in_call or active_rotator.is_cooling_down(t)
+                            for t in attempt_tokens
+                        ):
+                            return []
+                        continue
+                    if not items and extra_params.get("filter") == "CC" and extra_params.get("filter_playable") == "true":
+                        # Empty 200 on CC+filter_playable: advance to simpler query word first
+                        # instead of issuing redundant filter passes for the same empty query.
+                        break
+
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        dur = _safe_float(item.get("duration"), 0.0)
+                        if dur <= 0:
+                            continue
+                        if min_duration > 0 and dur < min_duration:
+                            continue
+                        if max_duration > 0 and dur > max_duration:
+                            continue
+                        uri_val = str(item.get("uri") or "")
+                        vid_id = uri_val.rsplit("/", 1)[-1].strip() or str(item.get("link") or "").strip()
+                        dedup_key = f"vimeo:{vid_id}"
+                        if not vid_id or dedup_key in used or dedup_key in seen_in_call:
+                            continue
+
+                        item_w = _safe_int(item.get("width"), 0)
+                        item_h = _safe_int(item.get("height"), 0)
+
+                        raw_streams: list[dict] = []
+                        play_obj = item.get("play")
+                        if isinstance(play_obj, dict) and isinstance(play_obj.get("progressive"), list):
+                            raw_streams.extend(s for s in play_obj["progressive"] if isinstance(s, dict))
+                        if isinstance(item.get("files"), list):
+                            raw_streams.extend(s for s in item["files"] if isinstance(s, dict))
+                        if isinstance(item.get("download"), list):
+                            raw_streams.extend(s for s in item["download"] if isinstance(s, dict))
+
+                        hd_streams: list[tuple[tuple[int, int, int], int, int, str]] = []
+                        lower_streams: list[tuple[int, int, str]] = []
+                        seen_stream_urls: set[str] = set()
+                        for st in raw_streams:
+                            if not _is_vimeo_progressive_stream(st):
+                                continue
+                            link = _normalize_media_url(st.get("link"))
+                            if not link or link in seen_stream_urls or _is_image_like_url(link):
+                                continue
+                            seen_stream_urls.add(link)
+                            sw = _safe_int(st.get("width"), item_w)
+                            sh = _safe_int(st.get("height"), item_h)
+                            if sw > 0 and sh > 0 and sw < sh:
+                                continue
+                            if _is_hd_landscape(sw, sh):
+                                hd_streams.append((_hd_stream_rank(sh, sw), sw, sh, link))
+                            else:
+                                lower_streams.append((sh, sw, link))
+
+                        poster = _pick_vimeo_poster(item)
+                        tags = _extract_vimeo_tags(item, q)
+                        embed_url = ""
+                        privacy = item.get("privacy") if isinstance(item.get("privacy"), Mapping) else {}
+                        privacy_view = str(privacy.get("view") or "").strip().lower()
+                        privacy_embed = str(privacy.get("embed") or "").strip().lower()
+                        if (not privacy_view or privacy_view == "anybody") and (
+                            not privacy_embed or privacy_embed == "public"
+                        ):
+                            embed_url = _normalize_vimeo_embed_url(item.get("player_embed_url"), vid_id)
+
+                        if hd_streams or lower_streams:
+                            if hd_streams:
+                                hd_streams.sort(key=lambda t: t[0])
+                                _, best_w, best_h, best_url = hd_streams[0]
+                                best_fallback = _pick_lower_fallback(
+                                    hd_streams,
+                                    [(t[0], t[2]) for t in lower_streams],
+                                    best_url,
+                                    best_w,
+                                    best_h,
+                                )
+                            else:
+                                lower_streams.sort(key=lambda t: (-t[0], -t[1]))
+                                best_h, best_w, best_url = lower_streams[0]
+                                best_fallback = _pick_lower_fallback(
+                                    [],
+                                    [(t[0], t[2]) for t in lower_streams[1:]],
+                                    best_url,
+                                    best_w,
+                                    best_h,
+                                )
+                            if not best_url or best_url in used or best_url in seen_in_call:
+                                continue
+                            if best_w > 0 and best_h > 0 and best_w < best_h:
+                                continue
+                            seen_in_call.add(dedup_key)
+                            seen_in_call.add(best_url)
+                            entry: dict[str, Any] = {
+                                "source": "vimeo",
+                                "asset_id": vid_id,
+                                "url": best_url,
+                                "fallback_url": best_fallback,
+                                "poster_url": poster,
+                                "duration_sec": round(dur, 2),
+                                "duration_verified": True,
+                                "width": best_w or PARTA_MIN_HD_WIDTH,
+                                "height": best_h or PARTA_MIN_HD_HEIGHT,
+                                "title": str(item.get("name") or q).strip(),
+                                "description": str(item.get("description") or "").strip()[:300],
+                                "tags": tags,
+                                "query": q,
+                                "kind": "video",
+                            }
+                            if embed_url:
+                                entry["embed_url"] = embed_url
+                            candidates.append(entry)
+                            continue
+
+                        # Public read-only token fallback: emit compliant player_embed_url (never cached).
+                        if item.get("is_playable") is False or not embed_url:
+                            continue
+                        if item_w > 0 and item_h > 0:
+                            if item_w < item_h or not _is_hd_landscape(item_w, item_h):
+                                continue
+                        if embed_url in used or embed_url in seen_in_call:
+                            continue
+                        seen_in_call.add(dedup_key)
+                        seen_in_call.add(embed_url)
+                        candidates.append(
+                            {
+                                "source": "vimeo",
+                                "asset_id": vid_id,
+                                "url": embed_url,
+                                "fallback_url": None,
+                                "embed_url": embed_url,
+                                "poster_url": poster,
+                                "duration_sec": round(dur, 2),
+                                "duration_verified": True,
+                                "width": item_w or PARTA_MIN_HD_WIDTH,
+                                "height": item_h or PARTA_MIN_HD_HEIGHT,
+                                "title": str(item.get("name") or q).strip(),
+                                "description": str(item.get("description") or "").strip()[:300],
+                                "tags": tags,
+                                "query": q,
+                                "kind": "vimeo_embed",
+                            }
+                        )
+
+                    if candidates:
+                        break
+
                 if candidates:
+                    candidates.sort(key=lambda c: 0 if c.get("kind") == "video" else 1)
                     return candidates
     except Exception:
         return []
@@ -943,6 +1113,12 @@ def reset_coverr_rotator() -> None:
     _DEFAULT_COVERR_ROTATOR.reset()
 
 
+def reset_vimeo_rotator() -> None:
+    """重置全局 Vimeo 轮询与冷却状态（主要供单元测试使用）。"""
+    _DEFAULT_VIMEO_ROTATOR.reset()
+    _VIMEO_OAUTH_CACHE.update({"token": "", "expires_at": 0.0, "cred_key": ""})
+
+
 def reset_stock_rotators() -> None:
     """重置所有视频素材 API 供应商的轮询与冷却状态。"""
     _DEFAULT_COVERR_ROTATOR.reset()
@@ -1075,7 +1251,7 @@ def _rank_long_candidates(
     for c in candidates:
         if not isinstance(c, dict):
             continue
-        if str(c.get("kind") or "video").lower() != "video":
+        if str(c.get("kind") or "video").strip().lower() not in PLAYABLE_VIDEO_KINDS:
             continue
         if not str(c.get("url") or "").strip():
             continue
@@ -1123,7 +1299,7 @@ def _select_cover_clips(
     for c in candidates:
         if not isinstance(c, dict):
             continue
-        if str(c.get("kind") or "video").lower() != "video":
+        if str(c.get("kind") or "video").strip().lower() not in PLAYABLE_VIDEO_KINDS:
             continue
         url = str(c.get("url") or "").strip()
         if not url:
@@ -3034,15 +3210,19 @@ async def prefetch_random_part_a_clips(
 
 def _build_playlist_clip_entry(chosen: dict, start_ms: int, end_ms: int) -> dict:
     provider = str(chosen.get("source") or "pexels")
+    raw_kind = str(chosen.get("kind") or "video").strip().lower()
+    kind = "vimeo_embed" if raw_kind == "vimeo_embed" else "video"
     entry: dict = {
         "url": str(chosen["url"]).strip(),
-        "kind": "video",
+        "kind": kind,
         "startMs": int(start_ms),
         "endMs": int(end_ms),
         "provider": provider,
     }
     if chosen.get("fallback_url"):
         entry["fallbackUrl"] = str(chosen["fallback_url"]).strip()
+    if chosen.get("embed_url"):
+        entry["embedUrl"] = str(chosen["embed_url"]).strip()
     if chosen.get("poster_url"):
         entry["posterUrl"] = str(chosen["poster_url"]).strip()
     if chosen.get("asset_id"):
@@ -3065,7 +3245,7 @@ def assemble_clip_playlist_source(slots: list[dict], clips: list[dict], total_se
     valid_clips = [
         c for c in (clips or [])
         if isinstance(c, dict)
-        and str(c.get("kind") or "video").strip().lower() == "video"
+        and str(c.get("kind") or "video").strip().lower() in PLAYABLE_VIDEO_KINDS
         and str(c.get("url") or "").strip()
     ]
     total_ms = int(round(max(_safe_float(total_sec, 0.0), 0.0) * 1000))

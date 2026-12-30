@@ -25,7 +25,8 @@ enum VideoProvider {
 enum VideoPlaybackMode {
   singleStream('single_stream'),
   clipPlaylist('clip_playlist'),
-  youtubeEmbed('youtube_embed');
+  youtubeEmbed('youtube_embed'),
+  vimeoEmbed('vimeo_embed');
 
   final String wire;
   const VideoPlaybackMode(this.wire);
@@ -97,7 +98,15 @@ class VideoClipSegment {
     this.title,
   });
 
+  static bool isVimeoPlayerUrl(String raw) {
+    final lower = raw.trim().toLowerCase();
+    return lower.startsWith('https://player.vimeo.com/video/') ||
+        lower.startsWith('http://player.vimeo.com/video/');
+  }
+
   bool get isImage => kind == 'image';
+
+  bool get isVimeoEmbed => kind == 'vimeo_embed' || isVimeoPlayerUrl(url);
 
   factory VideoClipSegment.fromJson(Map<String, dynamic> j) => VideoClipSegment(
         url: (j['url'] as String? ?? '').trim(),
@@ -138,6 +147,7 @@ class PartAVideoSource {
   final int? cid;
   final int page;
   final String? youtubeId;
+  final String? vimeoId;
   final String? url;
   final List<String> backupUrls;
   final String? embedUrl;
@@ -154,6 +164,7 @@ class PartAVideoSource {
     this.cid,
     this.page = 1,
     this.youtubeId,
+    this.vimeoId,
     this.url,
     this.backupUrls = const [],
     this.embedUrl,
@@ -198,6 +209,24 @@ class PartAVideoSource {
         window: window,
       );
 
+  factory PartAVideoSource.vimeo({
+    required String vimeoId,
+    String? embedUrl,
+    int? durationMs,
+    bool hasAudioTrack = false,
+    VideoSegmentWindow? window,
+  }) =>
+      PartAVideoSource(
+        provider: VideoProvider.vimeo,
+        mode: VideoPlaybackMode.vimeoEmbed,
+        hasAudioTrack: hasAudioTrack,
+        vimeoId: vimeoId,
+        durationMs: durationMs,
+        embedUrl: embedUrl ??
+            'https://player.vimeo.com/video/$vimeoId?dnt=1&autopause=0&controls=0&api=1',
+        window: window,
+      );
+
   factory PartAVideoSource.stockPlaylist({
     required List<VideoClipSegment> clips,
     VideoProvider provider = VideoProvider.stockPlaylist,
@@ -236,7 +265,10 @@ class PartAVideoSource {
     if (provider == VideoProvider.bilibili && bvid != null) {
       return 'bili_${bvid}_${cid ?? page}';
     }
-    return '${provider.wire}_${(url ?? youtubeId ?? '').hashCode}';
+    if (provider == VideoProvider.vimeo && vimeoId != null && vimeoId!.isNotEmpty) {
+      return 'vimeo_$vimeoId';
+    }
+    return '${provider.wire}_${(url ?? youtubeId ?? vimeoId ?? '').hashCode}';
   }
 
   /// Active clip segment at relative [positionMs] for `clipPlaylist` mode.
@@ -259,6 +291,7 @@ class PartAVideoSource {
         cid: (j['cid'] as num?)?.toInt(),
         page: (j['page'] as num?)?.toInt() ?? 1,
         youtubeId: (j['youtubeId'] as String?)?.trim(),
+        vimeoId: (j['vimeoId'] as String?)?.trim(),
         url: (j['url'] as String?)?.trim(),
         backupUrls: (j['backupUrls'] as List<dynamic>? ?? const [])
             .map((e) => e.toString().trim())
@@ -285,6 +318,7 @@ class PartAVideoSource {
         if (cid != null) 'cid': cid,
         if (page != 1) 'page': page,
         if (youtubeId != null && youtubeId!.isNotEmpty) 'youtubeId': youtubeId,
+        if (vimeoId != null && vimeoId!.isNotEmpty) 'vimeoId': vimeoId,
         if (url != null && url!.isNotEmpty) 'url': url,
         if (backupUrls.isNotEmpty) 'backupUrls': backupUrls,
         if (embedUrl != null && embedUrl!.isNotEmpty) 'embedUrl': embedUrl,

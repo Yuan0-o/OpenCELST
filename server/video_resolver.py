@@ -35,6 +35,7 @@ def _get_rust():
 
 BVID_RE = re.compile(r"^BV[0-9A-Za-z]{10}$")
 YOUTUBE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{11}$")
+VIMEO_ID_RE = re.compile(r"^\d{1,15}$")
 
 DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -405,6 +406,218 @@ async def resolve_youtube(video_id: str, *, origin: Optional[str] = None) -> dic
     return result
 
 
+def validate_vimeo_id(video_id: str) -> str:
+    clean = (video_id or "").strip()
+    if not VIMEO_ID_RE.match(clean):
+        raise ValueError(f"无效的 Vimeo video_id: {video_id!r}")
+    return clean
+
+
+def build_vimeo_embed_url(
+    video_id: str,
+    *,
+    hash_param: Optional[str] = None,
+    background: bool = False,
+    muted: bool = False,
+) -> str:
+    clean_id = validate_vimeo_id(video_id)
+    params: dict[str, str] = {}
+    if hash_param and re.match(r"^[0-9A-Za-z_-]{4,64}$", hash_param.strip()):
+        params["h"] = hash_param.strip()
+    params["badge"] = "0"
+    params["autopause"] = "0"
+    params["dnt"] = "1"
+    params["api"] = "1"
+    if background:
+        params["background"] = "1"
+        params["autoplay"] = "1"
+        params["loop"] = "1"
+        params["muted"] = "1"
+    elif muted:
+        params["muted"] = "1"
+    return f"https://player.vimeo.com/video/{clean_id}?" + urllib.parse.urlencode(params)
+
+
+def build_vimeo_result(
+    video_id: str,
+    *,
+    title: Optional[str] = None,
+    poster_url: Optional[str] = None,
+    duration_ms: Optional[int] = None,
+    embed_url: Optional[str] = None,
+    direct_url: Optional[str] = None,
+    backup_urls: Optional[list[str]] = None,
+    has_audio_track: bool = True,
+) -> dict[str, Any]:
+    clean_id = validate_vimeo_id(video_id)
+    norm_embed = (
+        part_a_video._normalize_vimeo_embed_url(embed_url, clean_id)
+        if embed_url
+        else build_vimeo_embed_url(clean_id)
+    )
+    if direct_url:
+        res: dict[str, Any] = {
+            "provider": "vimeo",
+            "mode": "single_stream",
+            "hasAudioTrack": has_audio_track,
+            "vimeoId": clean_id,
+            "url": direct_url,
+            "backupUrls": [u for u in (backup_urls or []) if u and u != direct_url],
+            "embedUrl": norm_embed,
+            "cacheAllowed": True,
+        }
+    else:
+        res = {
+            "provider": "vimeo",
+            "mode": "vimeo_embed",
+            "hasAudioTrack": has_audio_track,
+            "vimeoId": clean_id,
+            "embedUrl": norm_embed,
+            "cacheAllowed": False,
+        }
+    if poster_url:
+        res["posterUrl"] = poster_url
+    if duration_ms is not None and duration_ms > 0:
+        res["durationMs"] = int(duration_ms)
+    if title:
+        res["title"] = title
+    return res
+
+
+def _extract_vimeo_single_mp4(item: dict[str, Any]) -> tuple[str, Optional[str]]:
+    item_w = part_a_video._safe_int(item.get("width"), 0)
+    item_h = part_a_video._safe_int(item.get("height"), 0)
+    raw_streams: list[dict[str, Any]] = []
+    play_obj = item.get("play")
+    if isinstance(play_obj, dict) and isinstance(play_obj.get("progressive"), list):
+        raw_streams.extend(s for s in play_obj["progressive"] if isinstance(s, dict))
+    if isinstance(item.get("files"), list):
+        raw_streams.extend(s for s in item["files"] if isinstance(s, dict))
+    if isinstance(item.get("download"), list):
+        raw_streams.extend(s for s in item["download"] if isinstance(s, dict))
+
+    hd_streams: list[tuple[tuple[int, int, int], int, int, str]] = []
+    lower_streams: list[tuple[int, int, str]] = []
+    seen_urls: set[str] = set()
+    for st in raw_streams:
+        if not part_a_video._is_vimeo_progressive_stream(st):
+            continue
+        link = part_a_video._normalize_media_url(st.get("link"))
+        if not link or link in seen_urls or part_a_video._is_image_like_url(link):
+            continue
+        seen_urls.add(link)
+        sw = part_a_video._safe_int(st.get("width"), item_w)
+        sh = part_a_video._safe_int(st.get("height"), item_h)
+        if sw > 0 and sh > 0 and sw < sh:
+            continue
+        if part_a_video._is_hd_landscape(sw, sh):
+            hd_streams.append((part_a_video._hd_stream_rank(sh, sw), sw, sh, link))
+        else:
+            lower_streams.append((sh, sw, link))
+
+    if hd_streams:
+        hd_streams.sort(key=lambda t: t[0])
+        _, best_w, best_h, best_url = hd_streams[0]
+        fb = part_a_video._pick_lower_fallback(
+            hd_streams,
+            [(t[0], t[2]) for t in lower_streams],
+            best_url,
+            best_w,
+            best_h,
+        )
+        return best_url, fb
+    if lower_streams:
+        lower_streams.sort(key=lambda t: (-t[0], -t[1]))
+        best_h, best_w, best_url = lower_streams[0]
+        fb = part_a_video._pick_lower_fallback(
+            [],
+            [(t[0], t[2]) for t in lower_streams[1:]],
+            best_url,
+            best_w,
+            best_h,
+        )
+        return best_url, fb
+    return "", None
+
+
+async def resolve_vimeo(video_id: str, *, origin: Optional[str] = None) -> dict[str, Any]:
+    """解析单个 Vimeo 视频：有 progressive 直链返回 single_stream，否则返回合规 vimeo_embed。"""
+    del origin
+    clean_id = validate_vimeo_id(video_id)
+    cache_key = f"vimeo:{clean_id}"
+    cached = _resolve_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    if part_a_video.has_vimeo_credentials() and part_a_video.httpx is not None:
+        rotator = part_a_video._DEFAULT_VIMEO_ROTATOR
+        fields = (
+            "uri,name,description,duration,width,height,is_playable,"
+            "privacy.view,privacy.embed,player_embed_url,pictures.sizes,files,play,download,link"
+        )
+        try:
+            async with part_a_video.httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                tokens = await part_a_video._resolve_vimeo_runtime_tokens(client)
+                attempt_tokens = rotator.ordered_keys(tokens)
+                for token in attempt_tokens:
+                    if rotator.is_cooling_down(token):
+                        continue
+                    headers = {
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/vnd.vimeo.*+json;version=3.4",
+                        "User-Agent": "OpenCELST/0.0.1 (+https://opencelst.cv)",
+                    }
+                    try:
+                        r = await client.get(
+                            f"https://api.vimeo.com/videos/{clean_id}",
+                            headers=headers,
+                            params={"fields": fields},
+                        )
+                    except Exception:
+                        continue
+                    status_code = int(getattr(r, "status_code", 200))
+                    if part_a_video._is_coverr_rate_limit(status_code, r):
+                        rotator.mark_cooldown(
+                            token,
+                            cooldown_sec=part_a_video._parse_vimeo_retry_after_sec(r),
+                        )
+                        continue
+                    if status_code in (401, 403):
+                        rotator.mark_cooldown(token)
+                        continue
+                    if status_code != 200:
+                        continue
+                    try:
+                        data = r.json()
+                    except Exception:
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+                    primary_mp4, fallback_mp4 = _extract_vimeo_single_mp4(data)
+                    poster = part_a_video._pick_vimeo_poster(data)
+                    dur_sec = part_a_video._safe_float(data.get("duration"), 0.0)
+                    dur_ms = int(round(dur_sec * 1000)) if dur_sec > 0 else None
+                    title = str(data.get("name") or "").strip() or None
+                    raw_embed = data.get("player_embed_url")
+                    result = build_vimeo_result(
+                        clean_id,
+                        title=title,
+                        poster_url=poster,
+                        duration_ms=dur_ms,
+                        embed_url=str(raw_embed) if raw_embed else None,
+                        direct_url=primary_mp4 or None,
+                        backup_urls=[fallback_mp4] if fallback_mp4 else None,
+                    )
+                    _resolve_cache.set(cache_key, result, ttl_sec=1800.0)
+                    return result
+        except Exception:
+            pass
+
+    result = build_vimeo_result(clean_id)
+    _resolve_cache.set(cache_key, result, ttl_sec=1800.0)
+    return result
+
+
 async def resolve_stock_clips(
     query: str,
     count: int = 1,
@@ -469,17 +682,21 @@ async def resolve_stock_clips(
 
     def _append_meta(meta: dict[str, Any]) -> None:
         sources_used.add(meta["source"])
+        raw_kind = str(meta.get("kind") or "video").strip().lower()
+        kind = "vimeo_embed" if raw_kind == "vimeo_embed" else "video"
         entry: dict[str, Any] = {
             "url": meta["url"],
             "fallbackUrl": meta.get("fallback_url"),
             "posterUrl": meta.get("poster_url"),
-            "kind": "video",
+            "kind": kind,
             "provider": meta["source"],
             "assetId": meta.get("asset_id"),
             "title": meta.get("title"),
             "description": meta.get("description"),
             "tags": meta.get("tags") or [],
         }
+        if meta.get("embed_url"):
+            entry["embedUrl"] = str(meta["embed_url"]).strip()
         dur_sec = part_a_video._safe_float(meta.get("duration_sec"), 0.0)
         if dur_sec > 0:
             entry["durationSec"] = round(dur_sec, 2)

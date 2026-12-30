@@ -1192,6 +1192,8 @@ async def resolve_video(
             if not video_id:
                 raise HTTPException(status_code=400, detail="youtube 模式缺少 video_id 参数")
             return await video_resolver.resolve_youtube(video_id=video_id, origin=origin)
+        if kind == "vimeo" and video_id:
+            return await video_resolver.resolve_vimeo(video_id=video_id, origin=origin)
         if kind in ("pexels", "coverr", "vimeo", "europeana", "stock", "pixabay", "wikimedia"):
             return await video_resolver.resolve_stock_clips(
                 query=query or "nature park",

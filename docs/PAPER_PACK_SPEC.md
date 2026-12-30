@@ -211,7 +211,7 @@ my-paper.zip
 - 所有音频文件必须真实存在且 > 1KB；`videoAsset` 若指定则必须真实存在且 > 10KB。
 - `partA.modelAudio` 与 `partA.videoAsset` 不能同时为空；已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`；**使用外链 `videoSource` 而未内嵌 `videoAsset` 时，`partA.modelAudio` 仍不可为空且文件须 > 1KB**。
 - `partA.videoTimeline` 若指定，须含有限非负 `listenStartSec`、`listenEndSec`、`recStartSec`、`recEndSec`，且 `listenEndSec > listenStartSec`、`recEndSec > recStartSec`。
-- `partA.videoSource` 若指定，须含非空 `provider`（支持 `pexels` / `pixabay` / `coverr` / `vimeo` / `europeana` / `wikimedia` / `stock_playlist` / `direct_url` / `bilibili` / `youtube`）与 `mode`（`clip_playlist` / `single_stream` / `youtube_embed`）；`clips` 若存在须为数组且每条 `url` 以 `http://` 或 `https://` 开头。
+- `partA.videoSource` 若指定，须含非空 `provider`（支持 `pexels` / `pixabay` / `coverr` / `vimeo` / `europeana` / `wikimedia` / `stock_playlist` / `direct_url` / `bilibili` / `youtube`）与 `mode`（`clip_playlist` / `single_stream` / `youtube_embed` / `vimeo_embed`）；`clips` 若存在须为数组且每条 `url` 以 `http://` 或 `https://` 开头。
 - `flow`、`videoTimeline`、`subtitles` 内数值必须为有限非负数（拒绝 `NaN` / `Infinity` / 布尔值）。
 - 校验命令：`python3 tools/validate_pack.py my-paper.zip`（与 `rust/crates/opencelst-core/src/pack.rs` 及客户端导入器契约一致）。
 
@@ -220,7 +220,7 @@ my-paper.zip
 完整流式架构与缓存矩阵详见 [`VIDEO_STREAMING_ARCHITECTURE.md`](VIDEO_STREAMING_ARCHITECTURE.md)：
 
 - **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 与 `server/app.py` 从内置 20 组纪录片主题（`DOCUMENTARY_SEED_THEMES`）随机抽取 2 组作为检索种子，执行五层自动降级（Vimeo / Europeana 首选，完整视频优先，Wikimedia 优先于 Coverr 末位兜底）：
-  - **Tier 1**：默认按 `PARTA_VIDEO_PROVIDER_ORDER`（`vimeo,europeana,pexels,pixabay,coverr`）检索横屏高清（`>= 1280×720`，优先 1080p）直链。当配置了 `Vimeo` 或 `Europeana`（且未显式覆盖顺序）时，AI 生卷**优先仅检索二者**并严格执行**完整视频优先**（`>= 60s` 已核实时长完整视频 > 估算完整 > `180～600s` 较长完整 > `>= 45s` 近完整单段 > 多段覆盖）；`Vimeo`（支持 Token 与 `VIMEO_CLIENT_ID`/`VIMEO_CLIENT_SECRET` OAuth 交换）、`Europeana`（`X-Api-Key` 请求头、`profile=rich`、多格式时长解析）、`Pexels` / `Pixabay` / `Coverr` 均支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After` 或默认 `300s` 冷却）。
+  - **Tier 1**：默认按 `PARTA_VIDEO_PROVIDER_ORDER`（`vimeo,europeana,pexels,pixabay,coverr`）检索横屏高清（`>= 1280×720`，优先 1080p）直链。当配置了 `Vimeo` 或 `Europeana`（且未显式覆盖顺序）时，AI 生卷**优先仅检索二者**并严格执行**完整视频优先**（`>= 60s` 已核实时长完整视频 > 估算完整 > `180～600s` 较长完整 > `>= 45s` 近完整单段 > 多段覆盖）；`Vimeo`（支持 Token 与 `VIMEO_CLIENT_ID`/`VIMEO_CLIENT_SECRET` OAuth 交换；遇 `filter=CC` 返回 `400` 或空结果时自动回退至 `filter=CC` 无 `filter_playable` 及 `filter=embeddable`；仅 `public` 只读权限无直链时输出合规 `kind: "vimeo_embed"` 播放器地址与封面图）、`Europeana`（`X-Api-Key` 请求头、`profile=rich`、多格式时长解析）、`Pexels` / `Pixabay` / `Coverr` 均支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After`、`X-RateLimit-Reset` 或默认 `300s` 冷却）。
   - **Tier 1b**：备选完整源未命中时尝试 Pexels Popular（`/v1/videos/popular`）。
   - **Tier 2（免 Key 完整视频源，优先于 Coverr）**：**Wikimedia Commons**（`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
   - **Tier 3**：总覆盖不足 `60s` 时继续以扩展主题与宽泛自然/城市关键词补齐完整源候选池，并按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`，单段下限 `4s`）无缝覆盖 `60s`。

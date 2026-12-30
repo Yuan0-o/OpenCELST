@@ -390,7 +390,32 @@ with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as resp:
     data = json.loads(resp.read().decode("utf-8"))
 resolvers = [str(p) for p in (data.get("video_resolvers") or [])]
 assert "vimeo" in resolvers and "europeana" in resolvers, f"missing vimeo/europeana in video_resolvers: {resolvers!r}"
-print(f"[video resolvers local OK] resolvers={resolvers} source={data.get('stock_video_source')!r}")
+
+from pathlib import Path
+has_vimeo_token = False
+vimeo_keys = {"VIMEO_ACCESS_TOKEN", "VIMEO_TOKEN", "VIMEO_API_KEY", "VIMEO_ACCESS_TOKENS", "VIMEO_CLIENT_ID"}
+for env_path in (Path("/etc/opencelst/secrets.env"), Path("server/.env")):
+    if not env_path.is_file():
+        continue
+    try:
+        for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip().removeprefix("export ").strip()
+            if (key in vimeo_keys or key.startswith("VIMEO_ACCESS_TOKEN_")) and v.strip().strip('"').strip("'"):
+                has_vimeo_token = True
+                break
+    except OSError:
+        continue
+    if has_vimeo_token:
+        break
+
+stock_src = str(data.get("stock_video_source") or "")
+if has_vimeo_token:
+    assert "vimeo" in stock_src, f"VIMEO credentials present in env but vimeo missing from stock_video_source: {stock_src!r}"
+print(f"[video resolvers local OK] resolvers={resolvers} vimeo_creds_present={has_vimeo_token} source={stock_src!r}")
 PY
 
   echo "Verifying local /health mail priority routing ..."

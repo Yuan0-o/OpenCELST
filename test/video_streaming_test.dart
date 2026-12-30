@@ -44,6 +44,27 @@ void main() {
       expect(ytBack.mode, VideoPlaybackMode.youtubeEmbed);
       expect(ytBack.embedUrl, contains('youtube-nocookie.com/embed/dQw4w9WgXcQ'));
 
+      final vm = PartAVideoSource.vimeo(
+        vimeoId: '123456789',
+        embedUrl: 'https://player.vimeo.com/video/123456789?h=ab12cd34&dnt=1',
+        durationMs: 62000,
+      );
+      final vmBack = PartAVideoSource.fromJson(vm.toJson());
+      expect(vmBack.provider, VideoProvider.vimeo);
+      expect(vmBack.mode, VideoPlaybackMode.vimeoEmbed);
+      expect(vmBack.vimeoId, '123456789');
+      expect(vmBack.embedUrl, contains('player.vimeo.com/video/123456789'));
+
+      const vmClip = VideoClipSegment(
+        url: 'https://player.vimeo.com/video/987654?dnt=1',
+        kind: 'vimeo_embed',
+        startMs: 0,
+        endMs: 60000,
+        provider: 'vimeo',
+      );
+      expect(vmClip.isVimeoEmbed, isTrue);
+      expect(vmClip.isImage, isFalse);
+
       final playlist = PartAVideoSource.stockPlaylist(
         clips: const [
           VideoClipSegment(
@@ -210,6 +231,38 @@ void main() {
       expect(yt.mode, VideoPlaybackMode.youtubeEmbed);
       expect(yt.isLocalCache, isFalse);
       expect(yt.embedUrl, contains('enablejsapi=1'));
+
+      final vm = await resolver.resolve(
+        PartAVideoSource.vimeo(
+          vimeoId: '123456789',
+          embedUrl: 'https://player.vimeo.com/video/123456789?h=ab12cd34',
+        ),
+      );
+      expect(vm.mode, VideoPlaybackMode.vimeoEmbed);
+      expect(vm.provider, VideoProvider.vimeo);
+      expect(vm.isLocalCache, isFalse);
+      expect(vm.embedUrl, contains('h=ab12cd34'));
+      expect(vm.embedUrl, contains('api=1'));
+
+      final vmPl = await resolver.resolve(
+        PartAVideoSource.stockPlaylist(
+          provider: VideoProvider.vimeo,
+          clips: const [
+            VideoClipSegment(
+              url: 'https://player.vimeo.com/video/4242?dnt=1',
+              posterUrl: 'https://i.vimeocdn.com/video/4242_1280.jpg',
+              kind: 'vimeo_embed',
+              startMs: 0,
+              endMs: 60000,
+              provider: 'vimeo',
+            ),
+          ],
+          durationMs: 60000,
+        ),
+      );
+      expect(vmPl.mode, VideoPlaybackMode.clipPlaylist);
+      expect(vmPl.clips.single.isVimeoEmbed, isTrue);
+      expect(vmPl.clips.single.isLocalCache, isFalse);
 
       final pl = await resolver.resolve(
         PartAVideoSource.stockPlaylist(

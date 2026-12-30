@@ -61,7 +61,7 @@ flowchart LR
 
 - **完整视频优先（零静态图片拼接）**：
   - `server/part_a_video.py` 不执行任何视频/图片字节下载，也不做 `ffmpeg` 视频拼接；仅调用各平台视频搜索 API 提取**横屏高清（>= 1280×720，优先 1080p）完整视频（目标 >= 60s，上限 600s）**直链元数据（`url`、`fallbackUrl`、`posterUrl`、`durationSec`、`width`、`height`、`kind: "video"`）。
-  - AI 生卷默认优先 **`Vimeo -> Europeana`**（当未显式指定 `PARTA_VIDEO_PROVIDER_ORDER` 且二者之一已配置时，仅检索二者并严格优先完整单段视频，绝不提前切到备选源）；二者均无可用视频时降级至 `Pexels -> Pixabay -> Wikimedia Commons -> Coverr（末位兜底）`（全部 5 家 API 均支持多 Key/Token 轮换与限流/失败自动冷却切换）。若仅检索到较短片段，则挑选最少数量的高清视频无缝覆盖约 60s 时长（严格连续无 1ms 缝隙）。
+  - AI 生卷默认优先 **`Vimeo -> Europeana`**（当未显式指定 `PARTA_VIDEO_PROVIDER_ORDER` 且二者之一已配置时，仅检索二者并严格优先完整单段视频，绝不提前切到备选源）；二者均无可用视频时降级至 `Pexels -> Pixabay -> Wikimedia Commons -> Coverr（末位兜底）`（全部 5 家 API 均支持多 Key/Token 轮换与限流/失败自动冷却切换，Vimeo 同时支持 `Retry-After` 与 `X-RateLimit-Reset`）。对于仅含 `public` 只读权限的 Vimeo Token，若 API 未返回 `files` / `play.progressive` 直链，自动回退为合规 `kind: "vimeo_embed"`（`https://player.vimeo.com/video/{id}?...` + `posterUrl`），由客户端 `VimeoEmbedView` 嵌入播放且绝不写入本地视频缓存。若仅检索到较短片段，则挑选最少数量的高清视频无缝覆盖约 60s 时长（严格连续无 1ms 缝隙）。
   - Coverr 下载统计（`PATCH /videos/{id}/stats/downloads`）仅对最终选中的素材轻量上报。
   - `server/app.py` 仅合成纯音频 `media/partA/audio.mp3`（`edge-tts` + `loudnorm` + 可选钢琴 BGM），并将 `partA.videoSource`（`mode: "clip_playlist"`）写入 `manifest.json`。
   - 服务端不提供视频文件代理下载，`GET /videos/{filename}` 返回 `HTTP 410 Gone`。

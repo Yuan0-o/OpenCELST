@@ -1,0 +1,318 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../core/audio/volume_curve.dart';
+
+/// Native IO Vimeo embed view: uses `webview_flutter` on Android/iOS/MacOS when
+/// initialized, and falls back to the HD poster + synchronized clock on Windows/Linux/tests.
+class VimeoEmbedView extends StatefulWidget {
+  final String embedUrl;
+  final String? posterUrl;
+  final bool backgroundMode;
+  final int startMs;
+  final int? endMs;
+  final bool playing;
+  final ValueListenable<bool>? pauseListenable;
+  final bool muted;
+  final double volume;
+  final double playbackRate;
+  final int playToken;
+  final ValueChanged<int>? onPositionMs;
+  final ValueChanged<int>? onDurationMs;
+  final VoidCallback? onReady;
+  final VoidCallback? onCompleted;
+
+  const VimeoEmbedView({
+    super.key,
+    required this.embedUrl,
+    this.posterUrl,
+    this.backgroundMode = false,
+    this.startMs = 0,
+    this.endMs,
+    this.playing = true,
+    this.pauseListenable,
+    this.muted = false,
+    this.volume = 1.0,
+    this.playbackRate = 1.0,
+    this.playToken = 0,
+    this.onPositionMs,
+    this.onDurationMs,
+    this.onReady,
+    this.onCompleted,
+  });
+
+  @override
+  State<VimeoEmbedView> createState() => _VimeoEmbedViewState();
+}
+
+class _VimeoEmbedViewState extends State<VimeoEmbedView> {
+  WebViewController? _controller;
+  bool _useWebView = false;
+  bool _webReady = false;
+  double _accumulatedMs = 0;
+  DateTime? _lastTickAt;
+  Timer? _ticker;
+  bool _completed = false;
+  bool _lastEffectivePlaying = true;
+  bool _zoomed = false;
+
+  bool get _effectivePlaying =>
+      widget.playing && !(widget.pauseListenable?.value ?? false);
+
+  bool get _canUseNativeWebView =>
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
+      !WidgetsBinding.instance.runtimeType
+          .toString()
+          .contains('TestWidgetsFlutterBinding');
+
+  String _buildPlayerUrl(String rawUrl) {
+    final parsed = Uri.tryParse(rawUrl.trim());
+    if (parsed == null || parsed.host.toLowerCase() != 'player.vimeo.com') {
+      return rawUrl.trim();
+    }
+    final params = <String, String>{};
+    final h = parsed.queryParameters['h']?.trim();
+    if (h != null && h.isNotEmpty) params['h'] = h;
+    params['api'] = '1';
+    params['dnt'] = '1';
+    params['autopause'] = '0';
+    params['badge'] = '0';
+    params['controls'] = '0';
+    if (widget.backgroundMode) {
+      params['background'] = '1';
+      params['muted'] = '1';
+      params['autoplay'] = '1';
+      params['loop'] = '1';
+    } else if (widget.muted) {
+      params['muted'] = '1';
+    }
+    return Uri.https('player.vimeo.com', parsed.path, params).toString();
+  }
+
+  String _buildHtml(String playerUrl) {
+    final escapedUrl = const HtmlEscape(HtmlEscapeMode.attribute).convert(playerUrl);
+    final pointerEvents = widget.backgroundMode ? 'none' : 'auto';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">'
+        '<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;outline:none;}'
+        'html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;}'
+        'iframe{border:0;width:100%;height:100%;display:block;pointer-events:$pointerEvents;}</style>'
+        '</head><body>'
+        '<iframe id="vm" src="$escapedUrl" allow="autoplay; fullscreen; picture-in-picture" '
+        'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>'
+        '<script>'
+        'window.__ocVimeoCmd=function(method,value){'
+        'var f=document.getElementById("vm");if(!f||!f.contentWindow)return;'
+        'var p={method:method};if(value!==undefined&&value!==null)p.value=value;'
+        'try{f.contentWindow.postMessage(JSON.stringify(p),"https://player.vimeo.com");}catch(e){}'
+        '};'
+        '</script></body></html>';
+  }
+
+  void _sendWebCommand(String method, [Object? value]) {
+    final ctrl = _controller;
+    if (ctrl == null || !_webReady) return;
+    final arg = value == null ? 'null' : jsonEncode(value);
+    unawaited(
+      ctrl.runJavaScript(
+        'window.__ocVimeoCmd && window.__ocVimeoCmd(${jsonEncode(method)}, $arg);',
+      ),
+    );
+  }
+
+  void _handleExternalPauseChanged() {
+    final shouldPlay = _effectivePlaying;
+    if (shouldPlay == _lastEffectivePlaying) return;
+    _lastEffectivePlaying = shouldPlay;
+    if (_useWebView) {
+      _sendWebCommand(shouldPlay ? 'play' : 'pause');
+    }
+    _syncClock();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastEffectivePlaying = _effectivePlaying;
+    widget.pauseListenable?.addListener(_handleExternalPauseChanged);
+    _accumulatedMs = widget.startMs.toDouble();
+    if (widget.endMs != null && widget.endMs! > widget.startMs) {
+      widget.onDurationMs?.call(widget.endMs! - widget.startMs);
+    }
+
+    if (_canUseNativeWebView) {
+      try {
+        final ctrl = WebViewController()
+          ..setJavaScriptMode(JavaScriptMode.unrestricted)
+          ..setNavigationDelegate(
+            NavigationDelegate(
+              onPageFinished: (_) {
+                if (!mounted) return;
+                setState(() => _webReady = true);
+                if (widget.muted || widget.backgroundMode) {
+                  _sendWebCommand('setMuted', true);
+                  _sendWebCommand('setVolume', 0);
+                } else {
+                  _sendWebCommand('setMuted', false);
+                  _sendWebCommand(
+                    'setVolume',
+                    perceptualPlaybackGain(widget.volume).clamp(0.0, 1.0),
+                  );
+                }
+                _sendWebCommand('setPlaybackRate', widget.playbackRate);
+                if (widget.startMs > 0) {
+                  _sendWebCommand('setCurrentTime', widget.startMs / 1000.0);
+                }
+                _sendWebCommand(_effectivePlaying ? 'play' : 'pause');
+                widget.onReady?.call();
+              },
+            ),
+          )
+          ..loadHtmlString(
+            _buildHtml(_buildPlayerUrl(widget.embedUrl)),
+            baseUrl: 'https://opencelst.cv',
+          );
+        unawaited(ctrl.setBackgroundColor(Colors.transparent).catchError((_) {}));
+        _controller = ctrl;
+        _useWebView = true;
+      } catch (_) {
+        _controller = null;
+        _useWebView = false;
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_useWebView) {
+        widget.onReady?.call();
+      }
+      setState(() => _zoomed = true);
+    });
+    _syncClock();
+  }
+
+  void _syncClock() {
+    if (_effectivePlaying && !_completed) {
+      _lastTickAt = DateTime.now();
+      _ticker ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
+        if (!mounted || !_effectivePlaying) {
+          _lastTickAt = null;
+          return;
+        }
+        final now = DateTime.now();
+        final prev = _lastTickAt;
+        _lastTickAt = now;
+        if (prev == null) return;
+        _accumulatedMs +=
+            now.difference(prev).inMilliseconds * widget.playbackRate;
+        final pos = _accumulatedMs.round();
+        widget.onPositionMs?.call(pos);
+        final end = widget.endMs;
+        if (!widget.backgroundMode &&
+            end != null &&
+            end > widget.startMs &&
+            pos >= end &&
+            !_completed) {
+          _completed = true;
+          _ticker?.cancel();
+          _ticker = null;
+          if (_useWebView) _sendWebCommand('pause');
+          widget.onCompleted?.call();
+        }
+      });
+    } else {
+      _lastTickAt = null;
+      _ticker?.cancel();
+      _ticker = null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant VimeoEmbedView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pauseListenable != widget.pauseListenable) {
+      oldWidget.pauseListenable?.removeListener(_handleExternalPauseChanged);
+      widget.pauseListenable?.addListener(_handleExternalPauseChanged);
+    }
+    if (_useWebView) {
+      if (oldWidget.muted != widget.muted || oldWidget.volume != widget.volume) {
+        if (widget.muted || widget.backgroundMode) {
+          _sendWebCommand('setMuted', true);
+          _sendWebCommand('setVolume', 0);
+        } else {
+          _sendWebCommand('setMuted', false);
+          _sendWebCommand(
+            'setVolume',
+            perceptualPlaybackGain(widget.volume).clamp(0.0, 1.0),
+          );
+        }
+      }
+      if (oldWidget.playbackRate != widget.playbackRate) {
+        _sendWebCommand('setPlaybackRate', widget.playbackRate);
+      }
+    }
+    if (oldWidget.playToken != widget.playToken ||
+        oldWidget.startMs != widget.startMs) {
+      _accumulatedMs = widget.startMs.toDouble();
+      _lastEffectivePlaying = _effectivePlaying;
+      _lastTickAt = _effectivePlaying ? DateTime.now() : null;
+      _completed = false;
+      if (_useWebView) {
+        _sendWebCommand('setCurrentTime', widget.startMs / 1000.0);
+        _sendWebCommand(_effectivePlaying ? 'play' : 'pause');
+      }
+      widget.onPositionMs?.call(widget.startMs);
+      _syncClock();
+      return;
+    }
+    final shouldPlay = _effectivePlaying;
+    if (shouldPlay != _lastEffectivePlaying) {
+      _lastEffectivePlaying = shouldPlay;
+      if (_useWebView) _sendWebCommand(shouldPlay ? 'play' : 'pause');
+      _syncClock();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.pauseListenable?.removeListener(_handleExternalPauseChanged);
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final poster = (widget.posterUrl ?? '').trim();
+    final backdrop = poster.isNotEmpty
+        ? AnimatedScale(
+            scale: _zoomed ? 1.06 : 1.0,
+            duration: const Duration(seconds: 12),
+            curve: Curves.easeOut,
+            child: Image.network(
+              poster,
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+              errorBuilder: (_, __, ___) =>
+                  const ColoredBox(color: Colors.black),
+            ),
+          )
+        : const ColoredBox(color: Colors.black);
+
+    if (_useWebView && _controller != null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          backdrop,
+          WebViewWidget(controller: _controller!),
+        ],
+      );
+    }
+    return backdrop;
+  }
+}

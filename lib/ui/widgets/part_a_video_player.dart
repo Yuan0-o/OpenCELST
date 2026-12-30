@@ -13,6 +13,7 @@ import '../../core/video/video_cache.dart';
 import '../../core/video/video_source_resolver.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
+import 'vimeo_embed_view.dart';
 import 'youtube_embed_view.dart';
 
 /// Unified cross-platform Part A video player supporting:
@@ -272,6 +273,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   bool get _isYouTubeEmbed =>
       _resolved?.mode == VideoPlaybackMode.youtubeEmbed;
 
+  bool get _isVimeoEmbed =>
+      _resolved?.mode == VideoPlaybackMode.vimeoEmbed;
+
+  bool get _isEmbeddedPlayer => _isYouTubeEmbed || _isVimeoEmbed;
+
   bool get _effectivePlaying =>
       widget.playing && !(widget.pauseListenable?.value ?? false);
 
@@ -297,7 +303,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           _clipPlayers[s]?.pause();
         }
         unawaited(_extAudio?.pause());
-      } else if (!_isYouTubeEmbed) {
+      } else if (!_isEmbeddedPlayer) {
         unawaited(_player?.pause());
       }
       return;
@@ -323,7 +329,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         }
       } else if (_resolved != null) {
         final clips = _resolved!.clips;
-        if (clips.isEmpty || clips[0].isImage || _slotHasFrame[_activeSlot]) {
+        if (clips.isEmpty ||
+            clips[0].isImage ||
+            clips[0].isVimeoEmbed ||
+            _slotHasFrame[_activeSlot]) {
           _activateClipPlaylistClock(_playlistRunToken);
         } else {
           final token = _playlistRunToken;
@@ -362,7 +371,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       return;
     }
 
-    if (!_isYouTubeEmbed) {
+    if (!_isEmbeddedPlayer) {
       final player = _player;
       if (player == null) return;
       if (_loading && !_hasProgressed && !_completedReported) {
@@ -455,6 +464,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
       switch (resolved.mode) {
         case VideoPlaybackMode.youtubeEmbed:
+        case VideoPlaybackMode.vimeoEmbed:
           if ((resolved.embedUrl ?? '').isEmpty) {
             _reportFailure();
             return;
@@ -463,6 +473,13 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
             _loading = false;
             _hasProgressed = true;
           });
+          if (resolved.mode == VideoPlaybackMode.vimeoEmbed &&
+              !resolved.hasAudioTrack &&
+              !widget.muted &&
+              widget.externalAudioBytes != null &&
+              widget.externalAudioBytes!.isNotEmpty) {
+            unawaited(_startExternalAudioForClipPlaylist(_playlistRunToken));
+          }
         case VideoPlaybackMode.clipPlaylist:
           await _initClipPlaylist(resolved);
         case VideoPlaybackMode.singleStream:
@@ -752,9 +769,13 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       return;
     }
 
-    _ensureClipSlot(0);
-    if (resolved.clips.length > 1) {
-      _ensureClipSlot(1);
+    final directClips =
+        resolved.clips.where((c) => !c.isImage && !c.isVimeoEmbed).length;
+    if (directClips > 0) {
+      _ensureClipSlot(0);
+      if (directClips > 1) {
+        _ensureClipSlot(1);
+      }
     }
     await _restartClipPlaylistClock();
   }
@@ -780,7 +801,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     final clips = _resolved?.clips ?? const [];
     if (clipIdx < 0 || clipIdx >= clips.length) return;
     final clip = clips[clipIdx];
-    if (clip.isImage || _failedClipIndices.contains(clipIdx)) {
+    if (clip.isImage || clip.isVimeoEmbed || _failedClipIndices.contains(clipIdx)) {
       _slotClipIdx[slot] = clipIdx;
       _slotUri[slot] = null;
       _slotHasFrame[slot] = false;
@@ -894,7 +915,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     final standby = 1 - _activeSlot;
     if (_slotClipIdx[standby] == nextIdx && _slotUri[standby] != null) return;
     final nextClip = clips[nextIdx];
-    if (nextClip.isImage) return;
+    if (nextClip.isImage || nextClip.isVimeoEmbed) return;
 
     if (!kIsWeb && !nextClip.isLocalCache && nextClip.uri.startsWith('http')) {
       final sourceClips = _effectiveSource?.clips ?? const [];
@@ -1098,7 +1119,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     }
     _openClipInSlot(_activeSlot, 0, play: _effectivePlaying);
 
-    if (clips[0].isImage || _slotHasFrame[_activeSlot]) {
+    if (clips[0].isImage || clips[0].isVimeoEmbed || _slotHasFrame[_activeSlot]) {
       _activateClipPlaylistClock(token);
       return;
     }
@@ -1146,7 +1167,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (idx == _activeClipIdx) return;
 
     final clip = clips[idx];
-    if (clip.isImage || _failedClipIndices.contains(idx)) {
+    if (clip.isImage || clip.isVimeoEmbed || _failedClipIndices.contains(idx)) {
       _activeClipIdx = idx;
       _pendingTargetClipIdx = -1;
       _clipPlayers[_activeSlot]?.pause();
@@ -1189,7 +1210,34 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       widget.pauseListenable?.addListener(_handleExternalPauseChanged);
     }
 
-    if (_isYouTubeEmbed) {
+    if (_isEmbeddedPlayer) {
+      if (_isVimeoEmbed && !(_resolved?.hasAudioTrack ?? true)) {
+        if (oldWidget.volume != widget.volume && !widget.muted) {
+          _extAudio?.setVolume(widget.volume);
+        }
+        if (oldWidget.playbackRate != widget.playbackRate) {
+          _extAudio?.setPlaybackRate(widget.playbackRate);
+        }
+        if (oldWidget.playToken != widget.playToken ||
+            oldWidget.muted != widget.muted) {
+          _extAudioStarted = false;
+          if (!widget.muted && _effectivePlaying) {
+            unawaited(_startExternalAudioForClipPlaylist(_playlistRunToken));
+          } else {
+            unawaited(_extAudio?.pause());
+          }
+        } else if (_effectivePlaying != _lastEffectivePlaying) {
+          if (_effectivePlaying && !widget.muted) {
+            if (_extAudioStarted) {
+              unawaited(_extAudio?.resume());
+            } else {
+              unawaited(_startExternalAudioForClipPlaylist(_playlistRunToken));
+            }
+          } else {
+            unawaited(_extAudio?.pause());
+          }
+        }
+      }
       _lastEffectivePlaying = _effectivePlaying;
       return;
     }
@@ -1365,6 +1413,47 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       );
     }
 
+    if (_isVimeoEmbed && _resolved?.embedUrl != null) {
+      final useExtAudio = !(_resolved?.hasAudioTrack ?? true) &&
+          widget.externalAudioBytes != null &&
+          widget.externalAudioBytes!.isNotEmpty;
+      return VimeoEmbedView(
+        embedUrl: _resolved!.embedUrl!,
+        backgroundMode: useExtAudio,
+        startMs: _startMs,
+        endMs: _endMs,
+        playing: _effectivePlaying,
+        pauseListenable: widget.pauseListenable,
+        muted: useExtAudio ? true : widget.muted,
+        volume: widget.volume,
+        playbackRate: widget.playbackRate,
+        playToken: widget.playToken,
+        onReady: () {
+          if (!mounted || _readyReported) return;
+          _readyReported = true;
+          widget.onPlaybackReady?.call();
+        },
+        onPositionMs: (ms) {
+          if (!mounted) return;
+          if ((ms - _positionMs).abs() >= 80) {
+            setState(() => _positionMs = ms);
+            widget.onPositionMs?.call((ms - _startMs).clamp(0, 3600000));
+          }
+        },
+        onDurationMs: (ms) {
+          if (!mounted || _durationReported || ms < 1000) return;
+          _durationReported = true;
+          widget.onDurationMs?.call(ms);
+          widget.onDurationSeconds?.call((ms / 1000.0).ceil());
+        },
+        onCompleted: () {
+          if (!mounted || _completedReported || useExtAudio) return;
+          _completedReported = true;
+          widget.onCompleted?.call();
+        },
+      );
+    }
+
     if (_isClipPlaylist) {
       final clips = _resolved?.clips ?? const [];
       final palette = CelstColors.of(context);
@@ -1383,6 +1472,19 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       final safeIdx = _activeClipIdx.clamp(0, clips.length - 1);
       final clip = clips[safeIdx];
       final posterUrl = (clip.posterUrl ?? '').trim();
+      if (clip.isVimeoEmbed) {
+        return VimeoEmbedView(
+          key: ValueKey('vimeo_clip_$safeIdx'),
+          embedUrl: clip.uri,
+          posterUrl: posterUrl,
+          backgroundMode: true,
+          playing: _effectivePlaying,
+          pauseListenable: widget.pauseListenable,
+          muted: true,
+          playbackRate: widget.playbackRate,
+          playToken: widget.playToken,
+        );
+      }
       if (clip.isImage || (_failedClipIndices.contains(safeIdx) && posterUrl.isNotEmpty)) {
         final imgUrl = clip.isImage ? clip.uri : posterUrl;
         return AnimatedScale(

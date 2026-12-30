@@ -783,6 +783,9 @@ def _make_manifest(spec: dict[str, Any], *, section: str = "full") -> dict[str, 
 
 def _normalize_picked_clip(clip: dict[str, Any]) -> dict[str, Any]:
     url = str(clip.get("url") or clip.get("stream_url") or "").strip()
+    embed_url = str(clip.get("embedUrl") or clip.get("embed_url") or "").strip()
+    raw_kind = str(clip.get("kind") or "video").strip().lower()
+    kind = "vimeo_embed" if raw_kind == "vimeo_embed" else "video"
     poster = str(clip.get("posterUrl") or clip.get("poster_url") or clip.get("thumbnail") or "").strip()
     fallback = str(clip.get("fallbackUrl") or clip.get("fallback_url") or "").strip()
     provider = str(clip.get("provider") or clip.get("source") or "pexels").strip().lower()
@@ -791,9 +794,9 @@ def _normalize_picked_clip(clip: dict[str, Any]) -> dict[str, Any]:
     duration_sec = float(clip.get("durationSec") or clip.get("duration_sec") or 0.0)
     width = int(clip.get("width") or 0)
     height = int(clip.get("height") or 0)
-    return {
+    out = {
         **clip,
-        "kind": "video",
+        "kind": kind,
         "url": url,
         "poster_url": poster,
         "fallback_url": fallback,
@@ -805,6 +808,9 @@ def _normalize_picked_clip(clip: dict[str, Any]) -> dict[str, Any]:
         "width": width,
         "height": height,
     }
+    if embed_url:
+        out["embed_url"] = embed_url
+    return out
 
 
 def _is_preferred_hd_landscape(clip: dict[str, Any]) -> bool:

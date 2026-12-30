@@ -283,7 +283,7 @@ OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（�
 
 | 优先级 | 来源 | 抓取 API 端点 | 筛选规则与备注 | 环境变量 |
 | --- | --- | --- | --- | --- |
-| 1 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，提取 `play.progressive` / `files` / `download` 横屏 MP4/WebM，支持 OAuth `client_credentials` 与冷却轮换；完整视频优先 | `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_API_KEY` / `VIMEO_ACCESS_TOKEN_<N>` / `VIMEO_ACCESS_TOKENS` / `VIMEO_CLIENT_ID` + `VIMEO_CLIENT_SECRET` |
+| 1 | **Vimeo** | `https://api.vimeo.com/videos` | API 3.4（`Authorization: Bearer`，`public` 只读），优先 `filter=CC` 并自动回退 `filter=embeddable`；有 `play.progressive` / `files` / `download` 时输出横屏 MP4/WebM，仅 `public` 权限时输出合规 `vimeo_embed` 嵌入地址与封面图；支持 OAuth `client_credentials` 与冷却轮换 | `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_API_KEY` / `VIMEO_ACCESS_TOKEN_<N>` / `VIMEO_ACCESS_TOKENS` / `VIMEO_CLIENT_ID` + `VIMEO_CLIENT_SECRET` |
 | 2 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `X-Api-Key` 请求头鉴权，`qf=TYPE:VIDEO`、`reusability=open`、`media=true`、`profile=rich`，解析数字/ISO-8601/时钟/文本时长，优先 HTTPS MP4/M4V 并支持 WebM（排除 `.ogv` 与缩略图）；支持冷却轮换 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
 | 3 | **Pexels** | `https://api.pexels.com/v1/videos/search`（兜底 `/v1/videos/popular`） | 备选完整源；横屏高清 MP4，优先 1080p 长视频，带降级流与封面图；支持冷却轮换 | `PEXELS_API_KEY` / `_2...` / `PEXELS_API_KEYS` |
 | 4 | **Pixabay** | `https://pixabay.com/api/videos/` | 备选完整源；`video_type=film`、`safesearch=true`、`min_width=1280`、`min_height=720`；支持冷却轮换 | `PIXABAY_API_KEY` / `_2...` / `PIXABAY_API_KEYS` |
