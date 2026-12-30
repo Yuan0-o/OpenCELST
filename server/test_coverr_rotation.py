@@ -112,15 +112,19 @@ class ResolveCoverrKeysTests(unittest.TestCase):
     def test_active_video_source_reflects_key_count(self) -> None:
         cases = [
             ({}, "wikimedia_video_free"),
-            ({"COVERR_API_KEY_2": "k2"}, "coverr -> wikimedia_video_free"),
-            ({"COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2"}, "coverr x2 -> wikimedia_video_free"),
+            ({"COVERR_API_KEY_2": "k2"}, "wikimedia_video_free -> coverr"),
+            ({"COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2"}, "wikimedia_video_free -> coverr x2"),
             (
                 {"PEXELS_API_KEY": "px1", "COVERR_API_KEY": "k1", "COVERR_API_KEY_2": "k2", "PIXABAY_API_KEY": "pb"},
-                "pexels -> pixabay -> coverr x2 -> wikimedia_video_free",
+                "pexels -> pixabay -> wikimedia_video_free -> coverr x2",
             ),
             (
                 {"PEXELS_API_KEY": "px1", "PEXELS_API_KEY_2": "px2", "PIXABAY_API_KEY": "pb"},
                 "pexels x2 -> pixabay -> wikimedia_video_free",
+            ),
+            (
+                {"VIMEO_ACCESS_TOKEN": "vm1", "EUROPEANA_API_KEY": "eu1", "COVERR_API_KEY": "c1"},
+                "vimeo -> europeana -> wikimedia_video_free -> coverr",
             ),
         ]
         for env, expected in cases:

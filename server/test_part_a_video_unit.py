@@ -84,7 +84,12 @@ class PartAVideoUnitTests(unittest.TestCase):
             clear=True,
         ):
             src = pav.active_video_source()
-        self.assertEqual(src, "pexels x2 -> coverr -> wikimedia_video_free")
+        self.assertEqual(src, "pexels x2 -> wikimedia_video_free -> coverr")
+        self.assertEqual(pav.DEFAULT_STOCK_PROVIDER_ORDER[-1], "coverr")
+        self.assertEqual(
+            pav.DEFAULT_STOCK_PROVIDER_ORDER,
+            ("pexels", "pixabay", "vimeo", "europeana", "coverr"),
+        )
 
     def test_numeric_url_rate_limit_and_stream_helpers(self) -> None:
         self.assertEqual(pav._safe_float("12.5"), 12.5)
@@ -284,6 +289,114 @@ class PartAVideoUnitTests(unittest.TestCase):
         self.assertGreaterEqual(len(res["clips"]), 3)
         total_dur = sum(float(c.get("duration_sec") or 0.0) for c in res["clips"])
         self.assertGreaterEqual(total_dur, 60.0)
+
+    def test_expand_search_queries_handles_multiword_and_two_word_queries(self) -> None:
+        self.assertEqual(pav._expand_search_queries(""), [])
+        self.assertEqual(pav._expand_search_queries("ocean"), ["ocean"])
+        self.assertEqual(pav._expand_search_queries("morning park"), ["morning park", "morning", "park"])
+        expanded = pav._expand_search_queries("cozy library books reading evening light", max_queries=5)
+        self.assertEqual(expanded[0], "cozy library books reading evening light")
+        self.assertIn("library books", expanded)
+        self.assertIn("library", expanded)
+        self.assertLessEqual(len(expanded), 5)
+
+    def test_prefetch_prefers_complete_source_and_wikimedia_over_coverr(self) -> None:
+        coverr_called = {"n": 0}
+
+        async def _fake_collect(provider, query, used, coverr_headers_by_asset, *, min_duration=0.0, max_duration=300.0):
+            if provider == "coverr":
+                coverr_called["n"] += 1
+                return [{
+                    "url": "https://cdn.coverr.co/videos/demo/1080p.mp4",
+                    "kind": "video",
+                    "source": "coverr",
+                    "asset_id": "cov-1",
+                    "title": "Still shot",
+                    "duration_sec": 60.0,
+                    "width": 1920,
+                    "height": 1080,
+                }]
+            return []
+
+        wiki_long = [{
+            "url": "https://upload.wikimedia.org/long.webm",
+            "kind": "video",
+            "source": "wikimedia",
+            "asset_id": "w-1",
+            "title": "Full Documentary",
+            "duration_sec": 65.0,
+            "width": 1920,
+            "height": 1080,
+        }]
+        with (
+            mock.patch.dict(os.environ, {"EUROPEANA_API_KEY": "eu-1", "COVERR_API_KEY": "c-1"}, clear=True),
+            mock.patch.object(pav, "_collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch.object(pav, "_fetch_wikimedia_video_candidates", new=mock.AsyncMock(return_value=wiki_long)),
+            mock.patch.object(pav, "_report_coverr_stats_for_clips", new=mock.AsyncMock()),
+        ):
+            res = asyncio.run(pav.prefetch_random_part_a_clips(target_duration_sec=60.0))
+
+        self.assertEqual(res["video_source"], "wikimedia")
+        self.assertEqual(coverr_called["n"], 0)
+
+    def test_fetch_coverr_candidates_filters_images_and_deprioritizes_still_shots(self) -> None:
+        hits = [
+            {
+                "id": "img-only",
+                "is_vertical": False,
+                "duration": 30.0,
+                "title": "Thumbnail only",
+                "urls": {"mp4": "https://cdn.coverr.co/videos/demo/thumbnail?width=640"},
+            },
+            {
+                "id": "still-1",
+                "is_vertical": False,
+                "duration": 30.0,
+                "title": "Sumatra at night",
+                "description": "Still shot of Sumatra at night.",
+                "urls": {"mp4": "https://cdn.coverr.co/videos/still/1080p.mp4"},
+            },
+            {
+                "id": "motion-1",
+                "is_vertical": False,
+                "duration": 25.0,
+                "title": "Waves rolling",
+                "description": "Aerial tracking shot of ocean waves.",
+                "urls": {"mp4": "https://cdn.coverr.co/videos/motion/1080p.mp4"},
+            },
+        ]
+
+        class _Resp:
+            status_code = 200
+            text = ""
+            headers: dict = {}
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self):
+                return {"hits": hits}
+
+        class _Client:
+            def __init__(self, **_kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def get(self, *_args, **_kwargs):
+                return _Resp()
+
+        with (
+            mock.patch.dict(os.environ, {"COVERR_API_KEY": "c-1"}, clear=True),
+            mock.patch.object(pav, "httpx", types.SimpleNamespace(AsyncClient=_Client)),
+        ):
+            cands, _hdrs = asyncio.run(pav._fetch_coverr_candidates("ocean", set()))
+
+        self.assertEqual([c["asset_id"] for c in cands], ["motion-1"])
 
     def test_synth_edge_tts_stream_collects_word_boundaries(self) -> None:
         class _StreamCommunicate:

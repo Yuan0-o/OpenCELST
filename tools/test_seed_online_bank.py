@@ -168,7 +168,7 @@ class SeedOnlineBankTests(unittest.TestCase):
             r1 = asyncio.run(sob._pick_unique_video("trees", used))
             r2 = asyncio.run(sob._pick_unique_video("trees", used))
         self.assertEqual(len(r1["clips"]), 2)
-        self.assertEqual(r1["video_url"], "https://v.example/2.mp4")
+        self.assertEqual(r1["video_url"], "https://v.example/1.mp4")
         self.assertEqual(r1["video_source"], "stock_playlist")
         self.assertEqual(r2["video_source"], "gradient_fallback")
 
@@ -202,6 +202,33 @@ class SeedOnlineBankTests(unittest.TestCase):
             self.assertEqual(validate_pack.validate(str(full_zip)), [])
             self.assertTrue(sob._is_pack_up_to_date(full_zip, "full"))
             self.assertFalse(sob._is_pack_up_to_date(legacy_zip, "full"))
+
+            # Coverr-only and empty-video packs must be treated as stale so they rebuild
+            coverr_only_zip = Path(td) / "coverr_only.zip"
+            _write_valid_full_zip(coverr_only_zip, spec)
+            with zipfile.ZipFile(coverr_only_zip, "r") as zin:
+                cm = json.loads(zin.read("manifest.json").decode("utf-8"))
+                cm["partA"]["videoSource"]["provider"] = "coverr"
+                cm["partA"]["videoSource"]["clips"][0]["provider"] = "coverr"
+                cm["partA"]["videoSource"]["clips"][0]["url"] = "https://cdn.coverr.co/videos/demo/1080p.mp4"
+                data_map = {n: zin.read(n) for n in zin.namelist()}
+                data_map["manifest.json"] = json.dumps(cm, ensure_ascii=False).encode("utf-8")
+            with zipfile.ZipFile(coverr_only_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for k, v in data_map.items():
+                    zout.writestr(k, v)
+            self.assertFalse(sob._is_pack_up_to_date(coverr_only_zip, "full"))
+
+            empty_vid_zip = Path(td) / "empty_vid.zip"
+            _write_valid_full_zip(empty_vid_zip, spec)
+            with zipfile.ZipFile(empty_vid_zip, "r") as zin:
+                em = json.loads(zin.read("manifest.json").decode("utf-8"))
+                em["partA"]["videoSource"]["clips"] = []
+                data_map = {n: zin.read(n) for n in zin.namelist()}
+                data_map["manifest.json"] = json.dumps(em, ensure_ascii=False).encode("utf-8")
+            with zipfile.ZipFile(empty_vid_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for k, v in data_map.items():
+                    zout.writestr(k, v)
+            self.assertFalse(sob._is_pack_up_to_date(empty_vid_zip, "full"))
 
             for sec, prefix in (
                 ("part_a", "media/partA/"),

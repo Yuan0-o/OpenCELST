@@ -270,12 +270,13 @@ OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（�
 每次生成包含 Part A 的模拟卷或专项卷时，后端（`server/part_a_video.py` 与 `server/app.py`）执行以下端到端流程：
 
 1. **主题抽样**：从内置 20 组纪录片视觉主题（`DOCUMENTARY_SEED_THEMES`）中随机抽取 2 组作为检索种子。
-2. **四层自动降级抓取策略（Tier 1 → Tier 4）**：
-   - **Tier 1（单段高清长视频优先）**：按 `PARTA_VIDEO_PROVIDER_ORDER`（默认 `pexels,pixabay,coverr,vimeo,europeana`）搜索横屏高清（`>= 1280×720`，优先 1080p）直链，优先选取单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，可配范围 `15～120s`，上限 `300s`）的长视频。
-   - **Tier 1b / 1c（热门兜底与时长补齐）**：主题检索未命中长视频时，先尝试 Pexels Popular（`/v1/videos/popular`）；若已收集素材总覆盖不足 `60s`，继续使用扩展主题与宽泛自然/城市关键词补齐候选池。
-   - **Tier 2（多段无缝拼接）**：按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`，单段下限 `4s`）严格连续无 1ms 缝隙覆盖 `60s`；若覆盖不足 `90%` 且未满 `6` 段，自动调用 Wikimedia Commons 补齐。
-   - **Tier 3（免 Key 兜底）**：**Wikimedia Commons**（`https://commons.wikimedia.org/w/api.php`，`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
-   - **Tier 4（离线终极回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕，**绝不使用静态图片拼接视频**。
+2. **五层自动降级抓取策略（Tier 1 → Tier 5）**：
+   - **Tier 1（完整视频源优先）**：按 `PARTA_VIDEO_PROVIDER_ORDER`（默认 `pexels,pixabay,vimeo,europeana,coverr`）优先搜索完整视频供应商（`Pexels`、`Pixabay`、`Vimeo`、`Europeana`）横屏高清（`>= 1280×720`，优先 1080p）直链，优先选取单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，可配范围 `15～120s`，上限 `300s`）的长视频。
+   - **Tier 1b（Pexels Popular 热门长视频）**：主题检索未命中长视频时，先尝试 Pexels Popular（`/v1/videos/popular`）。
+   - **Tier 2（免 Key Wikimedia 完整高清视频，优先于 Coverr）**：**Wikimedia Commons**（`https://commons.wikimedia.org/w/api.php`，`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
+   - **Tier 3（完整源多段无缝补齐）**：总覆盖不足 `60s` 时继续使用扩展主题与宽泛自然/城市关键词补齐完整源候选池，并按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`）严格连续无 1ms 缝隙覆盖 `60s`。
+   - **Tier 4（Coverr 末位兜底）**：仅当全部完整视频源与 Wikimedia 均无可用视频时才启用 Coverr（自动过滤图片/缩略图 URL 并优先排除 `still shot` 静帧镜头）。
+   - **Tier 5（离线终极回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕，**绝不使用静态图片拼接视频**。
 3. **看画面写稿与零存储打包**：将抓取片段的 `title`、`description`、`tags`、`duration_sec` 注入 Prompt，由模型据此编写 95～115 词 `partA.text`；再由 `edge-tts` + `ffmpeg` 合成 58～62 秒纯音频 `media/partA/audio.mp3` 与词级对齐毫秒字幕 `partA.subtitles`，将视频直链组装为 `partA.videoSource`（`mode: "clip_playlist"`）写入 `manifest.json`（显式移除 `videoAsset` 与 `videoUrl`，不向 `.zip` 内嵌 `.mp4`），并通过 `validate_pack` 校验。
 
 多 Key/Token 轮换与故障切换策略：`Pexels`、`Pixabay`、`Coverr`、`Europeana` 均支持带冷却的轮换（遇限流 / `401` / `403` 按响应头 `Retry-After` 或默认 `300s` 冷却并切换下一可用 Key）；`Vimeo` 为多 Token 顺序故障切换：
@@ -284,10 +285,10 @@ OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（�
 | --- | --- | --- | --- | --- |
 | 1 | **Pexels** | `https://api.pexels.com/v1/videos/search`（兜底 `/v1/videos/popular`） | 横屏高清 MP4，优先 1080p 长视频，带降级流与封面图；支持冷却轮换 | `PEXELS_API_KEY` / `_2...` / `PEXELS_API_KEYS` |
 | 2 | **Pixabay** | `https://pixabay.com/api/videos/` | `video_type=film`、`safesearch=true`、`min_width=1280`、`min_height=720`；支持冷却轮换 | `PIXABAY_API_KEY` / `_2...` / `PIXABAY_API_KEYS` |
-| 3 | **Coverr** | `https://api.coverr.co/videos` | 仅横屏；仅对最终选中的素材轻量上报 `PATCH /videos/{id}/stats/downloads`；支持冷却轮换 | `COVERR_API_KEY` / `_2...` / `COVERR_API_KEYS` |
-| 4 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，仅选取 CC 授权可播横屏 MP4；顺序故障切换 | `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS` |
-| 5 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `X-Api-Key` 请求头鉴权，`qf=TYPE:VIDEO`、`reusability=open`、`media=true`、`profile=rich`，优先 HTTPS MP4/M4V 并支持 WebM（排除 `.ogv`）；支持冷却轮换 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
-| 6 (Tier 3) | **Wikimedia Commons** | `https://commons.wikimedia.org/w/api.php` | **免 Key 兜底**；`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4（原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime） | 无需 Key |
+| 3 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，仅选取 CC 授权可播横屏 MP4；顺序故障切换 | `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS` |
+| 4 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `X-Api-Key` 请求头鉴权，`qf=TYPE:VIDEO`、`reusability=open`、`media=true`、`profile=rich`，优先 HTTPS MP4/M4V 并支持 WebM（排除 `.ogv` 与缩略图）；支持冷却轮换 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
+| 5 (Tier 2) | **Wikimedia Commons** | `https://commons.wikimedia.org/w/api.php` | **免 Key 完整视频源（优先于 Coverr）**；`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4（原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime） | 无需 Key |
+| 6 (Tier 4 兜底) | **Coverr** | `https://api.coverr.co/videos` | 仅作全部完整视频源与 Wikimedia 均无结果时的兜底；过滤缩略图并优先排除静帧描述；仅对最终选中素材上报 `PATCH /videos/{id}/stats/downloads` | `COVERR_API_KEY` / `_2...` / `COVERR_API_KEYS` |
 
 - **客户端直连播放与链接刷新**：客户端直接从原平台 CDN 拉流（Native 端 250MB LRU 文件缓存 + 双槽预加载；Web 端浏览器 HTTP Range 缓存）。若带令牌直链（如 Coverr `?token=`）过期，可通过无状态接口 `GET /api/video/resolve` 重新获取（内存 LRU + TTL 缓存最多 500 条、零落盘、零视频字节代理：B站直链 15 分钟 / `900s`，素材直链 30 分钟 / `1800s`，YouTube oEmbed 60 分钟 / `3600s`）。旧端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`。
 

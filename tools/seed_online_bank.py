@@ -815,6 +815,14 @@ def _is_preferred_hd_landscape(clip: dict[str, Any]) -> bool:
     return w >= 1280 and h >= 720 and w > h
 
 
+_COMPLETE_VIDEO_SOURCES = ("pexels", "pixabay", "vimeo", "europeana", "wikimedia")
+_FALLBACK_WIKI_KEYWORDS = ("garden", "forest", "books", "ocean", "mountain", "river")
+
+
+def _provider_rank(source: str) -> int:
+    return 0 if (source or "").strip().lower() in _COMPLETE_VIDEO_SOURCES else 1
+
+
 async def _pick_unique_video(
     query: str,
     used_urls: set[str],
@@ -826,6 +834,13 @@ async def _pick_unique_video(
     max_clips = part_a_video.PARTA_MAX_PLAYLIST_CLIPS
     primary_source = ""
 
+    def _has_complete_single_clip() -> bool:
+        return bool(
+            picked
+            and _provider_rank(str(picked[0].get("source") or "")) == 0
+            and float(picked[0].get("duration_sec") or 0.0) >= 45.0
+        )
+
     def _consume_candidates(raw_clips: list[dict[str, Any]], source_hint: str = "") -> None:
         nonlocal acc_dur, primary_source
         normalized = []
@@ -836,12 +851,17 @@ async def _pick_unique_video(
             if not nc["url"] or nc["url"] in used_urls:
                 continue
             normalized.append(nc)
-        # Prefer HD landscape clips first, then longer duration for minimal clip count.
+        # Prefer complete non-Coverr providers, HD landscape, >=45s complete clips, then longest duration.
         normalized.sort(
-            key=lambda c: (0 if _is_preferred_hd_landscape(c) else 1, -float(c.get("duration_sec") or 0.0))
+            key=lambda c: (
+                _provider_rank(str(c.get("source") or source_hint)),
+                0 if _is_preferred_hd_landscape(c) else 1,
+                0 if float(c.get("duration_sec") or 0.0) >= 45.0 else 1,
+                -float(c.get("duration_sec") or 0.0),
+            )
         )
         for nc in normalized:
-            if len(picked) >= max_clips or acc_dur >= target_sec:
+            if _has_complete_single_clip() or len(picked) >= max_clips or acc_dur >= target_sec:
                 break
             url = nc["url"]
             if url in used_urls:
@@ -852,24 +872,50 @@ async def _pick_unique_video(
             if not primary_source:
                 primary_source = str(source_hint or nc.get("source") or "stock")
 
+    # Pass 1: Resolve complete long HD videos (>= 45s) first.
     try:
-        res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=20.0)
+        res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=45.0)
         raw_list = list((res or {}).get("clips") or [])
         _consume_candidates(raw_list, str((res or {}).get("source") or ""))
     except Exception as exc:
         print(f"[seed_online_bank] video resolve warning ({query}): {exc}", flush=True)
 
-    if acc_dur < target_sec * 0.90 and len(picked) < max_clips:
+    # Pass 2: Try Wikimedia complete videos (including broad thematic keywords) before shorter fallbacks.
+    if (not picked or (not _has_complete_single_clip() and acc_dur < target_sec * 0.90)) and len(picked) < max_clips:
+        for wiki_q, min_d in ((query, 45.0), (query, 20.0)):
+            if _has_complete_single_clip() or (acc_dur >= target_sec * 0.90 and picked) or len(picked) >= max_clips:
+                break
+            try:
+                wiki_clips = await part_a_video._fetch_wikimedia_video_candidates(
+                    wiki_q,
+                    set(used_urls),
+                    min_duration=min_d,
+                )
+                _consume_candidates(list(wiki_clips or []), "wikimedia")
+            except Exception as exc:
+                print(f"[seed_online_bank] wikimedia fallback warning ({wiki_q}): {exc}", flush=True)
+        if not picked or (not _has_complete_single_clip() and acc_dur < target_sec * 0.90):
+            for kw in _FALLBACK_WIKI_KEYWORDS:
+                if _has_complete_single_clip() or (acc_dur >= target_sec * 0.90 and picked) or len(picked) >= max_clips:
+                    break
+                try:
+                    wiki_clips = await part_a_video._fetch_wikimedia_video_candidates(
+                        kw,
+                        set(used_urls),
+                        min_duration=45.0,
+                    )
+                    _consume_candidates(list(wiki_clips or []), "wikimedia")
+                except Exception as exc:
+                    print(f"[seed_online_bank] wikimedia broad fallback warning ({kw}): {exc}", flush=True)
+
+    # Pass 3: Relaxed 20s resolve fallback only if still empty or short of coverage.
+    if not picked or (not _has_complete_single_clip() and acc_dur < target_sec * 0.90 and len(picked) < max_clips):
         try:
-            wiki_used = set(used_urls)
-            wiki_clips = await part_a_video._fetch_wikimedia_video_candidates(
-                query,
-                wiki_used,
-                min_duration=20.0,
-            )
-            _consume_candidates(list(wiki_clips or []), "wikimedia")
+            res = await video_resolver.resolve_stock_clips(query=query, count=8, min_duration=20.0)
+            raw_list = list((res or {}).get("clips") or [])
+            _consume_candidates(raw_list, str((res or {}).get("source") or ""))
         except Exception as exc:
-            print(f"[seed_online_bank] wikimedia fallback warning ({query}): {exc}", flush=True)
+            print(f"[seed_online_bank] relaxed video resolve warning ({query}): {exc}", flush=True)
 
     if not picked:
         return {
@@ -913,6 +959,25 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
     sec = str(manifest.get("section") or "full").strip().lower()
     if sec != expected_section:
         return False
+    if expected_section in ("full", "part_a"):
+        pa = manifest.get("partA") or {}
+        vs = pa.get("videoSource")
+        if not isinstance(vs, dict):
+            return False
+        vs_clips = vs.get("clips")
+        if not isinstance(vs_clips, list) or not vs_clips:
+            return False
+        video_clips = [
+            c for c in vs_clips
+            if isinstance(c, dict)
+            and str(c.get("kind") or "video").strip().lower() == "video"
+            and str(c.get("url") or "").strip().startswith(("http://", "https://"))
+        ]
+        if not video_clips:
+            return False
+        clip_providers = {str(c.get("provider") or "").strip().lower() for c in video_clips}
+        if clip_providers == {"coverr"}:
+            return False
     if expected_section in ("full", "part_b"):
         pb = manifest.get("partB") or {}
         if pb.get("dialoguePlayCount") != 1:

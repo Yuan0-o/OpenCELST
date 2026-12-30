@@ -146,6 +146,59 @@ class VideoResolverEdgeTests(unittest.TestCase):
         self.assertEqual(res["clips"][0]["url"], "https://v/p1.mp4")
         self.assertEqual(res["clips"][0]["provider"], "pexels")
 
+    def test_resolve_stock_clips_prefers_wikimedia_over_coverr_and_falls_back(self) -> None:
+        calls: list[str] = []
+
+        async def _fake_collect(provider, _q, _used, _hdrs, *, min_duration=0.0, max_duration=300.0):
+            calls.append(provider)
+            if provider == "coverr":
+                return [{
+                    "source": "coverr",
+                    "asset_id": "cov-fb",
+                    "url": "https://cdn.coverr.co/fb/1080p.mp4",
+                    "duration_sec": 30.0,
+                    "width": 1920,
+                    "height": 1080,
+                }]
+            return []
+
+        wiki_meta = [{
+            "source": "wikimedia",
+            "asset_id": "wm-1",
+            "url": "https://upload.wikimedia.org/wm1.webm",
+            "duration_sec": 62.0,
+            "width": 1920,
+            "height": 1080,
+        }]
+        with (
+            mock.patch("server.part_a_video.resolve_pexels_keys", return_value=[]),
+            mock.patch("server.part_a_video.resolve_pixabay_keys", return_value=[]),
+            mock.patch("server.part_a_video.resolve_vimeo_tokens", return_value=[]),
+            mock.patch("server.part_a_video.resolve_europeana_keys", return_value=["eu1"]),
+            mock.patch("server.part_a_video.resolve_coverr_keys", return_value=["c1"]),
+            mock.patch("server.part_a_video._collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch("server.part_a_video._fetch_wikimedia_video_candidates", return_value=wiki_meta),
+            mock.patch("server.part_a_video._report_coverr_stats_for_clips", return_value=None),
+        ):
+            res_wiki = asyncio.run(vr.resolve_stock_clips("ocean waves", count=1, min_duration=45.0))
+        self.assertEqual(res_wiki["provider"], "wikimedia")
+        self.assertNotIn("coverr", calls)
+
+        calls.clear()
+        with (
+            mock.patch("server.part_a_video.resolve_pexels_keys", return_value=[]),
+            mock.patch("server.part_a_video.resolve_pixabay_keys", return_value=[]),
+            mock.patch("server.part_a_video.resolve_vimeo_tokens", return_value=[]),
+            mock.patch("server.part_a_video.resolve_europeana_keys", return_value=["eu1"]),
+            mock.patch("server.part_a_video.resolve_coverr_keys", return_value=["c1"]),
+            mock.patch("server.part_a_video._collect_provider_candidates", side_effect=_fake_collect),
+            mock.patch("server.part_a_video._fetch_wikimedia_video_candidates", return_value=[]),
+            mock.patch("server.part_a_video._report_coverr_stats_for_clips", return_value=None),
+        ):
+            res_fb = asyncio.run(vr.resolve_stock_clips("desert wind", count=1, min_duration=20.0))
+        self.assertEqual(res_fb["provider"], "coverr")
+        self.assertIn("coverr", calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

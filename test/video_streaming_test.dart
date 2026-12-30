@@ -341,6 +341,21 @@ void main() {
         ),
         isFalse,
       );
+
+      const identicalFallback = ResolvedVideoClip(
+        uri: 'https://www.filmportal.de/sample.mp4',
+        fallbackUri: 'https://www.filmportal.de/sample.mp4',
+        startMs: 0,
+        endMs: 60000,
+      );
+      expect(
+        PartAVideoPlayer.shouldPreferLightweightStream(
+          identicalFallback,
+          isWeb: true,
+          networkDegraded: true,
+        ),
+        isFalse,
+      );
     });
 
     testWidgets('fitSubtitleFontSize stays within 2 lines on compact and desktop widths', (tester) async {

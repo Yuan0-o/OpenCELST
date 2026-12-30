@@ -124,7 +124,18 @@ class ClientVideoCache {
 
       client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
       final req = await client.getUrl(uri);
-      headers.forEach((k, v) => req.headers.set(k, v));
+      var hasUa = false;
+      headers.forEach((k, v) {
+        if (k.toLowerCase() == 'user-agent') hasUa = true;
+        req.headers.set(k, v);
+      });
+      if (!hasUa) {
+        req.headers.set(
+          HttpHeaders.userAgentHeader,
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        );
+      }
       final resp = await req.close().timeout(const Duration(seconds: 45));
       if (resp.statusCode != 200 && resp.statusCode != 206) {
         return null;

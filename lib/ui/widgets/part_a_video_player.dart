@@ -127,7 +127,7 @@ class PartAVideoPlayer extends StatefulWidget {
     required bool networkDegraded,
   }) {
     final fallback = (clip.fallbackUri ?? '').trim();
-    if (fallback.isEmpty) return false;
+    if (fallback.isEmpty || fallback == clip.uri.trim()) return false;
     if (networkDegraded) return true;
     final lower = clip.uri.trim().toLowerCase();
     return isWeb &&
@@ -827,7 +827,15 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     player.setVolume(0.0);
     player.setPlaylistMode(PlaylistMode.single);
     player
-        .open(Media(uri), play: play)
+        .open(
+          Media(
+            uri,
+            httpHeaders: (!kIsWeb && uri.startsWith('http'))
+                ? const {'User-Agent': VideoSourceResolver.defaultUserAgent}
+                : null,
+          ),
+          play: play,
+        )
         .then((_) async {
           if (!mounted || !_isClipPlaylist) return;
           if (_slotClipIdx[slot] != clipIdx || _slotUri[slot] != uri) return;
