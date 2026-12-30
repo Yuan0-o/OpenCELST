@@ -584,6 +584,153 @@ class SeedOnlineBankTests(unittest.TestCase):
                     zout.writestr(name, data)
             self.assertFalse(sob._is_pack_up_to_date(zp, "full"))
 
+    def test_seed_bank_upgrades_manifest_in_place_without_tts_rebuild(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "bank"
+            bank = sob.online_bank.OnlineBankManager(out_dir)
+            stale_items = []
+            for spec in sob.SEED_SPECS:
+                sid = spec["id"]
+                full_zip = out_dir / "full" / f"{sid}.zip"
+                _write_valid_full_zip(full_zip, spec, legacy=True)
+                with zipfile.ZipFile(full_zip, "r") as zin:
+                    m = json.loads(zin.read("manifest.json").decode("utf-8"))
+                    files = {
+                        info.filename: zin.read(info.filename)
+                        for info in zin.infolist()
+                        if info.filename != "manifest.json"
+                    }
+                m["flow"].pop("partBAnsGapMs", None)
+                m["flow"]["partBAnsPlayCount"] = 1
+                m["partB"]["fiveAnswers"][0]["questionPlayCount"] = 1
+                with zipfile.ZipFile(full_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                    zout.writestr("manifest.json", json.dumps(m, ensure_ascii=False).encode("utf-8"))
+                    for name, data in files.items():
+                        zout.writestr(name, data)
+                stale_items.append(
+                    {
+                        "id": sid,
+                        "title": spec["title"],
+                        "kind": "full",
+                        "section": "all",
+                        "filename": f"{sid}.zip",
+                        "topic": spec["topic"],
+                        "difficulty": spec["difficulty"],
+                        "difficulty_label": spec["difficulty_label"],
+                        "source_label": "Pexels",
+                        "poster_url": f"https://img.example/{sid}.jpg",
+                        "video_url": f"https://videos.pexels.com/video-files/1/{sid}-hd.mp4",
+                        "created_at": "2026-12-30",
+                    }
+                )
+            bank.save_manifest({"version": 1, "items": stale_items})
+
+            calls = {"video": 0, "part_a": 0, "tts": 0}
+
+            async def _fail_pick(*_args, **_kwargs):
+                calls["video"] += 1
+                raise AssertionError("_pick_unique_video should not be called on in-place upgrade")
+
+            async def _fail_part_a(*_args, **_kwargs):
+                calls["part_a"] += 1
+                raise AssertionError("build_part_a_audio_and_playlist should not be called on in-place upgrade")
+
+            async def _fail_tts(*_args, **_kwargs):
+                calls["tts"] += 1
+                raise AssertionError("_run_tts_pack should not be called on in-place upgrade")
+
+            with (
+                mock.patch.object(sob, "_pick_unique_video", side_effect=_fail_pick),
+                mock.patch.object(sob.part_a_video, "build_part_a_audio_and_playlist", side_effect=_fail_part_a),
+                mock.patch.object(sob, "_run_tts_pack", side_effect=_fail_tts),
+            ):
+                upgraded_m = asyncio.run(sob.seed_bank(out_dir, force=False))
+
+            self.assertEqual(calls, {"video": 0, "part_a": 0, "tts": 0})
+            self.assertEqual(len(upgraded_m["items"]), 80)
+            for spec in sob.SEED_SPECS:
+                sid = spec["id"]
+                fzip = out_dir / "full" / f"{sid}.zip"
+                self.assertEqual(validate_pack.validate(str(fzip)), [], msg=sid)
+                self.assertTrue(sob._is_pack_up_to_date(fzip, "full"), msg=sid)
+                for sec in ("part_a", "part_b", "part_c"):
+                    pzip = out_dir / sec / f"{sid}-{sec}.zip"
+                    self.assertEqual(validate_pack.validate(str(pzip)), [], msg=f"{sid}-{sec}")
+                    self.assertTrue(sob._is_pack_up_to_date(pzip, sec), msg=f"{sid}-{sec}")
+
+            # Mutating audio-driving text must force a real TTS+video rebuild for that exam only.
+            b1_zip = out_dir / "full" / "bank-001.zip"
+            with zipfile.ZipFile(b1_zip, "r") as zin:
+                b1_m = json.loads(zin.read("manifest.json").decode("utf-8"))
+                b1_files = {
+                    info.filename: zin.read(info.filename)
+                    for info in zin.infolist()
+                    if info.filename != "manifest.json"
+                }
+            b1_m["schemaVersion"] = 2
+            b1_m["partA"]["text"] = "Completely different passage text requiring fresh TTS audio."
+            with zipfile.ZipFile(b1_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                zout.writestr("manifest.json", json.dumps(b1_m, ensure_ascii=False).encode("utf-8"))
+                for name, data in b1_files.items():
+                    zout.writestr(name, data)
+
+            rebuild_calls = {"video": 0, "tts": 0}
+
+            async def _fake_pick(query, used_urls, preferred_provider=None):
+                rebuild_calls["video"] += 1
+                u = f"https://videos.example/rebuilt-{rebuild_calls['video']}.mp4"
+                used_urls.add(u)
+                return {
+                    "clips": [],
+                    "video_source": "pexels",
+                    "video_url": u,
+                    "poster_url": "",
+                    "source_label": "Pexels",
+                }
+
+            async def _fake_part_a(part_a_text, out_dir, prefetched=None):
+                Path(out_dir).mkdir(parents=True, exist_ok=True)
+                audio = Path(out_dir) / "audio.mp3"
+                audio.write_bytes(b"\x42" * 2048)
+                return {
+                    "audio_path": str(audio),
+                    "video_source": {
+                        "provider": "pexels",
+                        "mode": "clip_playlist",
+                        "hasAudioTrack": False,
+                        "durationMs": 58000,
+                        "clips": [
+                            {
+                                "url": "https://videos.example/rebuilt-1.mp4",
+                                "kind": "video",
+                                "startMs": 0,
+                                "endMs": 58000,
+                                "provider": "pexels",
+                            }
+                        ],
+                    },
+                    "subtitles": [{"startMs": 0, "endMs": 3000, "text": "Sample cue."}],
+                    "duration_sec": 58.0,
+                }
+
+            async def _fake_tts_pack(work_dir, staged_dir, topic):
+                rebuild_calls["tts"] += 1
+                m = json.loads((Path(work_dir) / "manifest.json").read_text(encoding="utf-8"))
+                zp = Path(staged_dir) / f"{m['id']}.zip"
+                spec = next(s for s in sob.SEED_SPECS if s["id"] == m["id"])
+                _write_valid_full_zip(zp, spec)
+                return zp
+
+            with (
+                mock.patch.object(sob, "_pick_unique_video", side_effect=_fake_pick),
+                mock.patch.object(sob.part_a_video, "build_part_a_audio_and_playlist", side_effect=_fake_part_a),
+                mock.patch.object(sob, "_run_tts_pack", side_effect=_fake_tts_pack),
+            ):
+                rebuilt_m = asyncio.run(sob.seed_bank(out_dir, force=False))
+
+            self.assertEqual(rebuild_calls, {"video": 1, "tts": 1})
+            self.assertEqual(len(rebuilt_m["items"]), 80)
+
 
 if __name__ == "__main__":
     unittest.main()

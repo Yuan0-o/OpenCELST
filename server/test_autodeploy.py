@@ -1352,6 +1352,21 @@ server {{
         d0_block = deploy_sh[d0_start:d_start]
         self.assertLess(d0_block.index("chown -R"), d0_block.index("purge_r2_exercises.py"))
         self.assertIn("online-2026-12-29-", d0_block)
+        # Ensure non-reset path runs rearrange_r2_papers before seed_online_bank.py
+        else_start = d0_block.index("  else\n")
+        else_end = d0_block.index("\n  fi\n", else_start)
+        else_block = d0_block[else_start:else_end]
+        self.assertIn("run_r2_rearrange_if_needed", else_block)
+        self.assertLess(
+            else_block.index("run_r2_rearrange_if_needed"),
+            else_block.index("seed_online_bank.py"),
+        )
+        # Ensure VPS deploy job has extended timeout and SSH keepalive
+        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        deploy_job_block = wf[wf.index("name: 8. Auto-Deploy to VPS"):]
+        self.assertIn("timeout-minutes: 45", deploy_job_block)
+        self.assertIn("ServerAliveInterval=30", deploy_job_block)
+        self.assertIn("ServerAliveCountMax=10", deploy_job_block)
 
 
 if __name__ == "__main__":

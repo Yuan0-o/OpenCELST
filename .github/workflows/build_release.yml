@@ -1486,7 +1486,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.skip_apple && needs.build-apple.result == 'skipped' && needs.publish-release.result == 'skipped')
       )
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     concurrency:
       group: deploy-vps
       cancel-in-progress: false
@@ -1661,7 +1661,7 @@ jobs:
 
           REMOTE_ARCHIVE="/tmp/opencelst-deploy-${BUILD_NUMBER}.tar.gz"
           REMOTE_DIR="/tmp/opencelst-deploy-${BUILD_NUMBER}"
-          SSH_OPTS=(-i ~/.ssh/id_deploy -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o UserKnownHostsFile=~/.ssh/known_hosts)
+          SSH_OPTS=(-i ~/.ssh/id_deploy -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o UserKnownHostsFile=~/.ssh/known_hosts)
           SCP_OPTS=(-i ~/.ssh/id_deploy -P "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o UserKnownHostsFile=~/.ssh/known_hosts)
 
           scp "${SCP_OPTS[@]}" dist/deploy-bundle.tar.gz "${SSH_USER}@${VPS_HOST}:${REMOTE_ARCHIVE}"

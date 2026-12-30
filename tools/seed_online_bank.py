@@ -23,7 +23,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -547,6 +547,216 @@ def _extract_part_zip(full_zip: Path, section: str, spec: dict[str, Any], out_zi
         raise RuntimeError(f"validate_pack failed for module {out_zip}: {errs}")
 
 
+_REQUIRED_FULL_AUDIO_FILES: tuple[str, ...] = (
+    "media/partA/audio.mp3",
+    "media/partB/dialogue.mp3",
+    "media/partB/reply1.mp3",
+    "media/partB/reply2.mp3",
+    "media/partB/reply3.mp3",
+    "media/partB/question1.mp3",
+    "media/partB/question2.mp3",
+    "media/partB/question3.mp3",
+    "media/partB/question4.mp3",
+    "media/partB/question5.mp3",
+    "media/partC/story.mp3",
+)
+
+
+def _try_upgrade_pack_in_place(
+    spec: dict[str, Any],
+    full_zip: Path,
+    part_files: dict[str, Path],
+    existing_by_id: dict[str, dict[str, Any]],
+) -> Optional[list[dict[str, Any]]]:
+    """Upgrade a stale full ZIP manifest in-place when audio/video and text match `spec`.
+
+    Avoids triggering a ~20-minute Edge-TTS + stock-video rebuild for schema-only bumps
+    (e.g. adding `partBAnsGapMs` or updating `playCount`/`gapMs` metadata). Returns the
+    4 bank manifest entries on success, or `None` if a full rebuild is required.
+    """
+    if not full_zip.is_file():
+        return None
+    try:
+        zin = zipfile.ZipFile(full_zip, "r")
+    except (zipfile.BadZipFile, OSError):
+        return None
+
+    with zin:
+        info_by_name = {info.filename: info for info in zin.infolist()}
+        if "manifest.json" not in info_by_name:
+            return None
+        try:
+            existing_m = json.loads(zin.read("manifest.json").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+            return None
+        if not isinstance(existing_m, dict):
+            return None
+
+        for rel_audio in _REQUIRED_FULL_AUDIO_FILES:
+            ainfo = info_by_name.get(rel_audio)
+            if ainfo is None or ainfo.file_size < 1024:
+                return None
+
+        existing_pa = existing_m.get("partA") if isinstance(existing_m.get("partA"), dict) else {}
+        existing_pb = existing_m.get("partB") if isinstance(existing_m.get("partB"), dict) else {}
+        existing_pc = existing_m.get("partC") if isinstance(existing_m.get("partC"), dict) else {}
+
+        # Verify audio-driving text matches current spec exactly so real content edits rebuild TTS.
+        if str(existing_pa.get("text") or "").strip() != str(spec["partA"]["text"]).strip():
+            return None
+        expected_dialogue_txt = _build_dialogue_transcript(_build_dialogue_lines(spec)).strip()
+        if str(existing_pb.get("dialogueTranscript") or "").strip() != expected_dialogue_txt:
+            return None
+
+        existing_3q = existing_pb.get("threeQuestions")
+        spec_3q = spec["partB"]["threeQuestions"]
+        if not isinstance(existing_3q, list) or len(existing_3q) != len(spec_3q):
+            return None
+        for eq, sq in zip(existing_3q, spec_3q):
+            if not isinstance(eq, dict):
+                return None
+            if str(eq.get("computerReplyTranscript") or "").strip() != str(sq["computerReplyTranscript"]).strip():
+                return None
+
+        existing_5a = existing_pb.get("fiveAnswers")
+        spec_5a = spec["partB"]["fiveAnswers"]
+        if not isinstance(existing_5a, list) or len(existing_5a) != len(spec_5a):
+            return None
+        for ea, sq in zip(existing_5a, spec_5a):
+            if not isinstance(ea, dict):
+                return None
+            if str(ea.get("questionEn") or "").strip() != str(sq["questionEn"]).strip():
+                return None
+
+        if str(existing_pc.get("storyTranscript") or "").strip() != str(spec["partC"]["storyTranscript"]).strip():
+            return None
+
+        # Verify reusable videoSource + subtitles exist.
+        vs = existing_pa.get("videoSource")
+        if not isinstance(vs, dict):
+            return None
+        vs_clips = vs.get("clips")
+        if not isinstance(vs_clips, list) or not vs_clips:
+            return None
+        video_clips = [
+            c for c in vs_clips
+            if isinstance(c, dict)
+            and str(c.get("kind") or "video").strip().lower() == "video"
+            and str(c.get("url") or "").strip().startswith(("http://", "https://"))
+        ]
+        if not video_clips:
+            return None
+        existing_subs = existing_pa.get("subtitles")
+        if not isinstance(existing_subs, list) or not existing_subs:
+            return None
+
+        new_m = _make_manifest(spec, section="full")
+        new_m["partA"]["videoSource"] = vs
+        new_m["partA"]["subtitles"] = existing_subs
+        if existing_pa.get("recordSec") is not None:
+            new_m["partA"]["recordSec"] = existing_pa["recordSec"]
+        if existing_pa.get("durationSec") is not None:
+            new_m["partA"]["durationSec"] = existing_pa["durationSec"]
+        speaker_hint = str(existing_pa.get("speakerHint") or "").strip()
+        if speaker_hint:
+            new_m["partA"]["speakerHint"] = speaker_hint
+        new_m["partA"].pop("videoAsset", None)
+        new_m["partA"].pop("videoUrl", None)
+
+        new_manifest_bytes = json.dumps(new_m, ensure_ascii=False, indent=2).encode("utf-8")
+        tmp_full = full_zip.with_suffix(".zip.tmp")
+        try:
+            with zipfile.ZipFile(tmp_full, "w") as zout:
+                for info in zin.infolist():
+                    if info.filename == "manifest.json":
+                        new_info = zipfile.ZipInfo("manifest.json", date_time=info.date_time)
+                        new_info.compress_type = zipfile.ZIP_DEFLATED
+                        zout.writestr(new_info, new_manifest_bytes)
+                    else:
+                        clone_info = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+                        clone_info.compress_type = info.compress_type
+                        clone_info.external_attr = info.external_attr
+                        zout.writestr(clone_info, zin.read(info.filename))
+        except Exception:
+            tmp_full.unlink(missing_ok=True)
+            return None
+
+    try:
+        errs = validate_pack.validate(str(tmp_full))
+        if errs or not _is_pack_up_to_date(tmp_full, "full"):
+            tmp_full.unlink(missing_ok=True)
+            return None
+        os.replace(tmp_full, full_zip)
+    except Exception:
+        tmp_full.unlink(missing_ok=True)
+        return None
+
+    try:
+        for sec, ppath in part_files.items():
+            _extract_part_zip(full_zip, sec, spec, ppath)
+            if not _is_pack_up_to_date(ppath, sec):
+                return None
+    except Exception:
+        return None
+
+    sid = spec["id"]
+    full_fn = full_zip.name
+    prev = existing_by_id.get(sid) if isinstance(existing_by_id.get(sid), dict) else {}
+    first_clip = video_clips[0]
+    first_provider = str(first_clip.get("provider") or first_clip.get("source") or "").strip().lower()
+    fallback_source_label = first_provider.capitalize() if first_provider else "AI 模拟卷"
+    today_str = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime("%Y-%m-%d")
+
+    video_url = str(prev.get("video_url") or prev.get("videoUrl") or first_clip.get("url") or "").strip()
+    poster_url = str(
+        prev.get("poster_url")
+        or prev.get("posterUrl")
+        or first_clip.get("posterUrl")
+        or first_clip.get("poster_url")
+        or ""
+    ).strip()
+    source_label = str(prev.get("source_label") or prev.get("sourceLabel") or fallback_source_label).strip()
+    created_at = str(prev.get("created_at") or prev.get("createdAt") or today_str).strip()
+
+    base_meta = {
+        "topic": spec["topic"],
+        "difficulty": spec["difficulty"],
+        "difficulty_label": spec["difficulty_label"],
+        "source_label": source_label,
+        "created_at": created_at,
+    }
+    video_meta_fields = {
+        "poster_url": poster_url,
+        "video_url": video_url,
+        "hasPartAVideo": bool(video_url),
+    }
+    spec_entries = [{
+        "id": sid,
+        "title": spec["title"],
+        "kind": "full",
+        "section": "all",
+        "filename": full_fn,
+        **base_meta,
+        **video_meta_fields,
+    }]
+    for sec, label in (("part_a", "Part A"), ("part_b", "Part B"), ("part_c", "Part C")):
+        extra = (
+            video_meta_fields
+            if sec == "part_a"
+            else {"poster_url": "", "video_url": "", "hasPartAVideo": False}
+        )
+        spec_entries.append({
+            "id": f"{sid}-{sec}",
+            "title": f"{spec['topic']} · {label}",
+            "kind": sec,
+            "section": sec,
+            "filename": f"{sid}-{sec}.zip",
+            **base_meta,
+            **extra,
+        })
+    return spec_entries
+
+
 async def seed_bank(
     out_dir: Path,
     *,
@@ -604,6 +814,20 @@ async def seed_bank(
                 *(existing_by_index.get(idx, []) if False else [existing_by_id[f"{sid}-{sec}"] for sec in ("part_a", "part_b", "part_c")]),
             ]
             continue
+
+        if not force:
+            upgraded = _try_upgrade_pack_in_place(spec, full_zip, part_files, existing_by_id)
+            if upgraded is not None:
+                vid_u = str(upgraded[0].get("video_url") or "").strip()
+                if vid_u:
+                    used_video_urls.add(vid_u)
+                entries_by_index[idx] = upgraded
+                _flush_manifest()
+                print(
+                    f"[seed_online_bank] upgraded manifest in-place for {sid} (skipped TTS rebuild)",
+                    flush=True,
+                )
+                continue
 
         print(f"[seed_online_bank] building {sid} ({spec['topic']}) ...", flush=True)
         pref = configured_providers[idx % len(configured_providers)] if configured_providers else None

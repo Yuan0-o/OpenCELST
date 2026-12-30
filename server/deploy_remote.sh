@@ -1001,67 +1001,11 @@ echo "=== [D0] Seed & Verify Online Question Bank (20 full + 60 module ZIPs) ===
     run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data" "${REPO_DIR}/server/generated_papers" 2>/dev/null || true
   fi
 
-  RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v3.json"
-  if [ ! -f "${RESET_STAMP}" ]; then
-    echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 80 latest-format ZIPs ..."
-    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
-      --apply \
-      --allow-unconfigured \
-      --also-purge-local-online-data \
-      --data-dir "${REPO_DIR}/server/data" \
-      --generated-dir "${REPO_DIR}/server/generated_papers"
-    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
-      --out-dir "${REPO_DIR}/server/data/online_bank" \
-      --force \
-      --concurrency 2 \
-      --sync-catalog \
-      --catalog-dir "${REPO_DIR}/server/data"
-    run_as_api_user "${PY_AIGEN_BIN}" - "${RESET_STAMP}" "${REPO_DIR}/server/data" <<'PY_STAMP'
-import datetime as _dt, json, os, sys
-from pathlib import Path
-
-stamp_path = Path(sys.argv[1])
-data_dir = Path(sys.argv[2])
-cat_path = data_dir / "exercise_catalog.json"
-r2_count = 0
-local_count = 0
-total = 0
-if cat_path.is_file():
-    raw = json.loads(cat_path.read_text(encoding="utf-8"))
-    items = raw.get("items") or []
-    total = len(items)
-    r2_count = sum(1 for x in items if isinstance(x, dict) and str(x.get("r2Key") or "").strip())
-    local_count = total - r2_count
-payload = {
-    "version": 3,
-    "completed_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "total_catalog_items": total,
-    "r2_count": r2_count,
-    "local_count": local_count,
-}
-stamp_path.parent.mkdir(parents=True, exist_ok=True)
-tmp = stamp_path.with_suffix(".json.tmp")
-tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-os.chmod(tmp, 0o644)
-os.replace(tmp, stamp_path)
-print(f"[online-bank reset OK] {json.dumps(payload, ensure_ascii=False)}", flush=True)
-PY_STAMP
-  else
-    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
-      --out-dir "${REPO_DIR}/server/data/online_bank" \
-      --concurrency 2 \
-      --sync-catalog \
-      --catalog-dir "${REPO_DIR}/server/data" || echo "[warn] seed_online_bank returned non-zero (continuing)"
-  fi
-
-  if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
-    run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
-  fi
-
-  REARRANGE_STAMP="${REPO_DIR}/server/data/.r2_partb_rearrange_v1.json"
-  if [ ! -f "${REARRANGE_STAMP}" ] && [ -f "${REPO_DIR}/tools/rearrange_r2_papers.py" ]; then
-    echo "[r2-rearrange] Running one-shot rearrangement of local + R2 exercise ZIPs to canonical Part B spec ..."
-    run_priv env REPO_DIR="$REPO_DIR" PY_AIGEN_BIN="$PY_AIGEN_BIN" REARRANGE_STAMP="$REARRANGE_STAMP" python3 - <<'PY_RR'
+  run_r2_rearrange_if_needed() {
+    local REARRANGE_STAMP="${REPO_DIR}/server/data/.r2_partb_rearrange_v1.json"
+    if [ ! -f "${REARRANGE_STAMP}" ] && [ -f "${REPO_DIR}/tools/rearrange_r2_papers.py" ]; then
+      echo "[r2-rearrange] Running one-shot rearrangement of local + R2 exercise ZIPs to canonical Part B spec ..."
+      run_priv env REPO_DIR="$REPO_DIR" PY_AIGEN_BIN="$PY_AIGEN_BIN" REARRANGE_STAMP="$REARRANGE_STAMP" python3 - <<'PY_RR'
 import datetime as _dt, json, os, subprocess, sys
 from pathlib import Path
 
@@ -1116,10 +1060,71 @@ os.chmod(tmp, 0o644)
 os.replace(tmp, stamp_path)
 print(f"[r2-rearrange OK] {json.dumps(payload, ensure_ascii=False)}", flush=True)
 PY_RR
-    if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
-      run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data" "${REPO_DIR}/server/generated_papers" 2>/dev/null || true
+      if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
+        run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data" "${REPO_DIR}/server/generated_papers" 2>/dev/null || true
+      fi
     fi
+  }
+
+  RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v3.json"
+  if [ ! -f "${RESET_STAMP}" ]; then
+    echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 80 latest-format ZIPs ..."
+    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
+      --apply \
+      --allow-unconfigured \
+      --also-purge-local-online-data \
+      --data-dir "${REPO_DIR}/server/data" \
+      --generated-dir "${REPO_DIR}/server/generated_papers"
+    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
+      --out-dir "${REPO_DIR}/server/data/online_bank" \
+      --force \
+      --concurrency 2 \
+      --sync-catalog \
+      --catalog-dir "${REPO_DIR}/server/data"
+    run_as_api_user "${PY_AIGEN_BIN}" - "${RESET_STAMP}" "${REPO_DIR}/server/data" <<'PY_STAMP'
+import datetime as _dt, json, os, sys
+from pathlib import Path
+
+stamp_path = Path(sys.argv[1])
+data_dir = Path(sys.argv[2])
+cat_path = data_dir / "exercise_catalog.json"
+r2_count = 0
+local_count = 0
+total = 0
+if cat_path.is_file():
+    raw = json.loads(cat_path.read_text(encoding="utf-8"))
+    items = raw.get("items") or []
+    total = len(items)
+    r2_count = sum(1 for x in items if isinstance(x, dict) and str(x.get("r2Key") or "").strip())
+    local_count = total - r2_count
+payload = {
+    "version": 3,
+    "completed_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "total_catalog_items": total,
+    "r2_count": r2_count,
+    "local_count": local_count,
+}
+stamp_path.parent.mkdir(parents=True, exist_ok=True)
+tmp = stamp_path.with_suffix(".json.tmp")
+tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+os.chmod(tmp, 0o644)
+os.replace(tmp, stamp_path)
+print(f"[online-bank reset OK] {json.dumps(payload, ensure_ascii=False)}", flush=True)
+PY_STAMP
+  else
+    run_r2_rearrange_if_needed
+    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
+      --out-dir "${REPO_DIR}/server/data/online_bank" \
+      --concurrency 2 \
+      --sync-catalog \
+      --catalog-dir "${REPO_DIR}/server/data" || echo "[warn] seed_online_bank returned non-zero (continuing)"
   fi
+
+  if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
+    run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
+  fi
+
+  run_r2_rearrange_if_needed
 
   python3 - <<'PY'
 import io, json, urllib.request, zipfile
