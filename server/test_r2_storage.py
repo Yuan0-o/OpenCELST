@@ -423,6 +423,78 @@ class R2StorageTests(unittest.TestCase):
         self.assertIn("X-Amz-Signature=", url_ct)
         self.assertNotIn("sk_test", url_ct)
 
+    def test_list_objects_single_paginated_and_errors(self) -> None:
+        empty = r2.R2StorageClient()
+        with mock.patch.dict(sys.modules, {"httpx": None}):
+            self.assertEqual(empty.list_objects("exercises/"), [])
+
+        c = r2.R2StorageClient(
+            account_id="acct123",
+            access_key_id="ak_test",
+            secret_access_key="sk_test",
+            bucket="opencelst-exercises",
+        )
+
+        # Single page response
+        xml_single = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+            "<IsTruncated>false</IsTruncated>"
+            "<Contents><Key>exercises/2026-12-29/a.zip</Key></Contents>"
+            "<Contents><Key>exercises/2026-12-30/b.zip</Key></Contents>"
+            "</ListBucketResult>"
+        )
+        mod_single, cap_single = _make_fake_httpx(lambda m, u, b, h: _FakeResp(200, text=xml_single))
+        with mock.patch.dict(sys.modules, {"httpx": mod_single}):
+            keys = c.list_objects("exercises/")
+        self.assertEqual(keys, ["exercises/2026-12-29/a.zip", "exercises/2026-12-30/b.zip"])
+        self.assertIn("list-type=2", cap_single[0]["url"])
+        self.assertIn("prefix=exercises%2F", cap_single[0]["url"])
+        self.assertIn("/opencelst-exercises/?", cap_single[0]["url"])
+
+        # Paginated response
+        def _paginated(_m, u, _b, _h):
+            if "continuation-token=tok1" in u:
+                return _FakeResp(
+                    200,
+                    text=(
+                        "<ListBucketResult>"
+                        "<IsTruncated>false</IsTruncated>"
+                        "<Contents><Key>exercises/p2.zip</Key></Contents>"
+                        "</ListBucketResult>"
+                    ),
+                )
+            return _FakeResp(
+                200,
+                text=(
+                    "<ListBucketResult>"
+                    "<IsTruncated>true</IsTruncated>"
+                    "<NextContinuationToken>tok1</NextContinuationToken>"
+                    "<Contents><Key>exercises/p1.zip</Key></Contents>"
+                    "</ListBucketResult>"
+                ),
+            )
+
+        mod_pag, cap_pag = _make_fake_httpx(_paginated)
+        with mock.patch.dict(sys.modules, {"httpx": mod_pag}):
+            self.assertEqual(c.list_objects("exercises/"), ["exercises/p1.zip", "exercises/p2.zip"])
+        self.assertEqual(len(cap_pag), 2)
+
+        # HTTP error
+        mod_500, _ = _make_fake_httpx(lambda m, u, b, h: _FakeResp(500, text="err"))
+        with mock.patch.dict(sys.modules, {"httpx": mod_500}):
+            with self.assertRaises(RuntimeError):
+                c.list_objects("exercises/")
+
+        # Transport error
+        def _boom(*_args):
+            raise OSError("timeout")
+
+        mod_err, _ = _make_fake_httpx(_boom)
+        with mock.patch.dict(sys.modules, {"httpx": mod_err}):
+            with self.assertRaises(RuntimeError):
+                c.list_objects("exercises/")
+
 
 if __name__ == "__main__":
     unittest.main()

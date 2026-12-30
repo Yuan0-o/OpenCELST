@@ -328,6 +328,62 @@ class ExerciseCatalogTests(unittest.TestCase):
                     self.assertEqual(resp.headers.get("content-type"), "application/zip", path)
                     self.assertEqual(resp.content, payload, path)
 
+    def test_video_metadata_r2_auto_upgrade_and_old_key_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bank = ob.OnlineBankManager(Path(td) / "bank")
+            bank.add_item(
+                item_meta={
+                    "id": "b-vid-1",
+                    "kind": "full",
+                    "title": "Video Paper",
+                    "poster_url": "https://img.example.com/p1.jpg",
+                    "video_url": "https://vid.example.com/v1.mp4",
+                    "created_at": "2026-12-29",
+                },
+                zip_bytes=b"zip-v1",
+            )
+            feed = _FakeFeed(items=[], files={})
+            cat = ec.ExerciseCatalog(Path(td) / "cat")
+
+            # Initial sync without R2 persists local + video metadata
+            r2_off = _FakeR2(configured=False)
+            added_local = cat.sync_from_online_bank_and_feed(bank, feed, r2_client=r2_off)
+            self.assertEqual(added_local, 1)
+            self.assertEqual(cat.sync_from_online_bank_and_feed(bank, feed, r2_client=r2_off), 0)
+            listed_local = cat.list_items_for_online_bank(kind="full")
+            self.assertEqual(listed_local[0]["posterUrl"], "https://img.example.com/p1.jpg")
+            self.assertEqual(listed_local[0]["videoUrl"], "https://vid.example.com/v1.mp4")
+            self.assertEqual(cat.get_item("b-vid-1")["storage"], "local")  # type: ignore[index]
+
+            # Once R2 becomes configured, sync automatically upgrades local entries to R2
+            r2_on = _FakeR2(configured=True, upload_ok=True)
+            upgraded = cat.sync_from_online_bank_and_feed(bank, feed, r2_client=r2_on)
+            self.assertEqual(upgraded, 1)
+            self.assertEqual(cat.get_item("b-vid-1")["storage"], "r2")  # type: ignore[index]
+            self.assertEqual(len(r2_on.uploaded), 1)
+            # Subsequent sync is idempotent (already on R2)
+            self.assertEqual(cat.sync_from_online_bank_and_feed(bank, feed, r2_client=r2_on), 0)
+
+            # Re-registering under a new date/r2Key deletes the replaced old R2 object
+            old_key = r2_on.uploaded[0][0]
+            cat.register_paper(
+                paper_id="b-vid-1",
+                title="Video Paper v2",
+                section="all",
+                created_at="2026-12-30T10:00:00+08:00",
+                poster_url="https://img.example.com/p2.jpg",
+                video_url="https://vid.example.com/v2.mp4",
+                zip_bytes=b"zip-v2",
+                r2_client=r2_on,
+            )
+            self.assertEqual(r2_on.deleted, [old_key])
+            raw_after = cat.get_item_raw("b-vid-1")
+            self.assertIsNotNone(raw_after)
+            assert raw_after is not None
+            self.assertEqual(raw_after["r2Key"], "exercises/2026-12-30/b-vid-1.zip")
+            self.assertEqual(raw_after["posterUrl"], "https://img.example.com/p2.jpg")
+            self.assertEqual(raw_after["videoUrl"], "https://vid.example.com/v2.mp4")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -501,6 +501,60 @@ class R2StorageClient:
             log.warning("R2 download error: %s", exc)
             return None
 
+    def list_objects(
+        self,
+        prefix: str = "",
+        *,
+        timeout: float = 30.0,
+        max_pages: int = 100,
+    ) -> list[str]:
+        """List object keys in the bucket via S3 ListObjectsV2."""
+        if not self.is_configured():
+            return []
+        import httpx  # type: ignore
+
+        keys: list[str] = []
+        token = ""
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                for _ in range(max(1, int(max_pages))):
+                    query: dict[str, str] = {"list-type": "2", "max-keys": "1000"}
+                    if prefix:
+                        query["prefix"] = prefix
+                    if token:
+                        query["continuation-token"] = token
+                    url, headers = self._signed_headers(
+                        "GET",
+                        "",
+                        b"",
+                        query_params=query,
+                    )
+                    resp = client.get(url, headers=headers)
+                    if not (200 <= resp.status_code < 300):
+                        raise RuntimeError(
+                            f"R2 ListObjectsV2 failed for prefix '{prefix}': HTTP {resp.status_code}"
+                        )
+                    root = ET.fromstring(resp.text)
+                    is_truncated = False
+                    next_token = ""
+                    for elem in root.iter():
+                        local = elem.tag.rsplit("}", 1)[-1]
+                        if local == "Key" and elem.text:
+                            keys.append(elem.text)
+                        elif local == "IsTruncated" and elem.text:
+                            is_truncated = elem.text.strip().lower() == "true"
+                        elif local == "NextContinuationToken" and elem.text:
+                            next_token = elem.text.strip()
+                    if not is_truncated or not next_token:
+                        break
+                    token = next_token
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("R2 list_objects error: %s", exc)
+            raise RuntimeError(f"R2 ListObjectsV2 error: {exc}") from exc
+        return keys
+
     def delete_object(self, key: str, *, timeout: float = 15.0) -> bool:
         if not self.is_configured():
             return False

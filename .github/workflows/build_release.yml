@@ -1878,20 +1878,40 @@ jobs:
                   _cf_direct_errs.append(f"{_cand_ip}:{type(_cf_exc).__name__}")
           assert _cf_direct_ok is not None, f"Direct CF preferred IP TLS+SNI probe failed: {_cf_direct_errs}"
           print(f"[cf-ips API OK] count={len(cf_ips)} direct_probe_ok={_cf_direct_ok}")
-          st_bank, _hdr_bank, body_bank = fetch("https://api.opencelst.cv/api/papers/online-bank?kind=full&shuffle=0")
-          assert st_bank == 200, f"online bank status={st_bank}"
-          bank_data = json.loads(body_bank)
-          assert bank_data.get("ok") is True, f"online bank ok!=True: {bank_data!r}"
-          bank_items = bank_data.get("items") or []
-          for _bi in bank_items:
-              _bu = str(_bi.get("url") or "")
-              assert _bu.lower().endswith(".zip"), f"online bank item missing .zip suffix: {_bi!r}"
-          _ex_items = [str(_bi.get("url") or "") for _bi in bank_items if "/api/exercises/" in str(_bi.get("url") or "")]
-          if _ex_items:
-              _ex_url = _ex_items[0] if _ex_items[0].startswith("http") else ("https://api.opencelst.cv" + _ex_items[0])
+          bank_counts = {}
+          sample_dl_urls = []
+          for _kind in ("full", "part_a", "part_b", "part_c"):
+              st_bank, _hdr_bank, body_bank = fetch(f"https://api.opencelst.cv/api/papers/online-bank?kind={_kind}&shuffle=0&limit=50")
+              assert st_bank == 200, f"online bank {_kind} status={st_bank}"
+              bank_data = json.loads(body_bank)
+              assert bank_data.get("ok") is True, f"online bank {_kind} ok!=True: {bank_data!r}"
+              bank_items = bank_data.get("items") or []
+              assert len(bank_items) >= 4, f"online bank {_kind} expected >=4 items, got {len(bank_items)}"
+              for _bi in bank_items:
+                  _bu = str(_bi.get("url") or "")
+                  assert _bu.lower().endswith(".zip"), f"online bank {_kind} item missing .zip suffix: {_bi!r}"
+              bank_counts[_kind] = len(bank_items)
+              if _kind in ("full", "part_a") and bank_items:
+                  sample_dl_urls.append(str(bank_items[0].get("url") or ""))
+          st_exlist, _hdr_exlist, body_exlist = fetch("https://api.opencelst.cv/api/exercises?page=1&page_size=60")
+          assert st_exlist == 200, f"exercises list status={st_exlist}"
+          exlist_data = json.loads(body_exlist)
+          assert exlist_data.get("ok") is True, f"exercises list ok!=True: {exlist_data!r}"
+          ex_all_items = [it for grp in (exlist_data.get("groups") or []) for it in (grp.get("items") or [])]
+          ex_sec_counts = {s: sum(1 for it in ex_all_items if str(it.get("section") or "") == s) for s in ("all", "part_a", "part_b", "part_c")}
+          for _sec, _cnt in ex_sec_counts.items():
+              assert _cnt >= 4, f"exercises section={_sec} expected >=4 items, got {_cnt}"
+          stale_ci = [str(it.get("id") or "") for it in ex_all_items if str(it.get("id") or "").startswith("ci-verify-")]
+          stale_old = [str(it.get("id") or "") for it in ex_all_items if str(it.get("id") or "").startswith("online-2026-12-29-")]
+          assert not stale_ci, f"stale ci-verify-* items in /api/exercises: {stale_ci[:10]}"
+          assert not stale_old, f"stale online-2026-12-29-* items in /api/exercises: {stale_old[:10]}"
+          ex_r2_cnt = sum(1 for it in ex_all_items if str(it.get("storage") or "") == "r2")
+          ex_local_cnt = sum(1 for it in ex_all_items if str(it.get("storage") or "") == "local")
+          for _raw_u in sample_dl_urls:
+              _ex_url = _raw_u if _raw_u.startswith("http") else ("https://api.opencelst.cv" + _raw_u)
               _st_ex, _hdr_ex, _body_ex = fetch(_ex_url)
               assert _st_ex == 200 and _body_ex[:2] == b"PK", f"exercise download invalid: url={_ex_url} st={_st_ex} head={_body_ex[:8]!r}"
-          print(f"[online bank API OK] full_count={len(bank_items)}")
+          print(f"[online bank API OK] counts={bank_counts} exercises_sections={ex_sec_counts} r2={ex_r2_cnt} local={ex_local_cnt}")
           auth_status = health_data.get("auth") or {}
           print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
           assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"

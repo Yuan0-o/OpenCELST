@@ -1338,6 +1338,21 @@ server {{
             self.assertIn(cwch.STATIC_NOCACHE_SNIPPET_NAME, repaired_text)
             self.assertIn(cwch.EXERCISE_DOMAIN, res["injected_domains"])
 
+    def test_deploy_remote_online_bank_reset_and_r2_sync_contract(self) -> None:
+        deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
+        self.assertIn("purge_r2_exercises.py", deploy_sh)
+        self.assertIn("--also-purge-local-online-data", deploy_sh)
+        self.assertIn("--allow-unconfigured", deploy_sh)
+        self.assertIn("--sync-catalog", deploy_sh)
+        self.assertIn(".online_bank_reset_v2.json", deploy_sh)
+        self.assertIn('cid.startswith("ci-verify-")', deploy_sh)
+        # Ensure chown happens before run_as_api_user purge inside [D0]
+        d0_start = deploy_sh.index("=== [D0]")
+        d_start = deploy_sh.index("=== [D]")
+        d0_block = deploy_sh[d0_start:d_start]
+        self.assertLess(d0_block.index("chown -R"), d0_block.index("purge_r2_exercises.py"))
+        self.assertIn("online-2026-12-29-", d0_block)
+
 
 if __name__ == "__main__":
     unittest.main()

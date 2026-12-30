@@ -108,6 +108,8 @@ class ExerciseCatalog:
         topic: str = "",
         summary: str = "",
         created_at: str = "",
+        poster_url: str = "",
+        video_url: str = "",
         zip_path: Optional[Path] = None,
         zip_bytes: Optional[bytes] = None,
         r2_client: Optional[r2_storage.R2StorageClient] = None,
@@ -173,15 +175,27 @@ class ExerciseCatalog:
             "sizeBytes": int(size_bytes),
             "r2Key": r2_key,
             "r2Url": r2_url,
+            "posterUrl": str(poster_url or "").strip(),
+            "videoUrl": str(video_url or "").strip(),
             "localPath": local_copy_path,
             "downloadUrl": f"/api/exercises/{pid}/download",
         }
+        old_r2_key = ""
         with self._lock:
             items = list(self._load_items_locked())
+            for x in items:
+                if str(x.get("id")) == pid:
+                    old_r2_key = str(x.get("r2Key") or "").strip()
+                    break
             items = [x for x in items if str(x.get("id")) != pid]
             items.append(entry)
             items.sort(key=lambda x: (str(x.get("date") or ""), str(x.get("createdAt") or ""), str(x.get("id") or "")), reverse=True)
             self._save_items_locked(items)
+        if old_r2_key and r2_key and old_r2_key != r2_key:
+            try:
+                r2.delete_object(old_r2_key)
+            except Exception:
+                pass
         return self._public_entry(entry)
 
     def unregister_paper(
@@ -359,10 +373,27 @@ class ExerciseCatalog:
                 break
         return out
 
-    def sync_from_online_bank_and_feed(self, bank_manager: Any, feed_manager: Any) -> int:
+    def sync_from_online_bank_and_feed(
+        self,
+        bank_manager: Any,
+        feed_manager: Any,
+        *,
+        r2_client: Optional[r2_storage.R2StorageClient] = None,
+    ) -> int:
         added = 0
         with self._lock:
-            existing_ids = {str(x.get("id")) for x in self._load_items_locked()}
+            existing_by_id = {str(x.get("id")): x for x in self._load_items_locked()}
+        r2 = r2_client if r2_client is not None else r2_storage.get_r2_client()
+        r2_ready = r2.is_configured()
+
+        def _needs_sync(pid: str) -> bool:
+            prev = existing_by_id.get(pid)
+            if prev is None:
+                return True
+            if r2_ready and not str(prev.get("r2Key") or "").strip():
+                return True
+            return False
+
         for kind in ("full", "part_a", "part_b", "part_c"):
             try:
                 items = bank_manager.list_items(kind=kind, shuffle=False, limit=50)
@@ -370,7 +401,7 @@ class ExerciseCatalog:
                 items = []
             for it in items:
                 pid = str(it.get("id") or "").strip()
-                if not pid or pid in existing_ids:
+                if not pid or not _needs_sync(pid):
                     continue
                 fn = str(it.get("filename") or "").strip()
                 zp = bank_manager.zip_path_for(kind, fn)
@@ -384,9 +415,12 @@ class ExerciseCatalog:
                     topic=str(it.get("topic") or ""),
                     summary=str(it.get("summary") or ""),
                     created_at=str(it.get("createdAt") or ""),
+                    poster_url=str(it.get("posterUrl") or ""),
+                    video_url=str(it.get("videoUrl") or ""),
                     zip_path=zp,
+                    r2_client=r2,
                 )
-                existing_ids.add(pid)
+                existing_by_id[pid] = self.get_item_raw(pid) or {"id": pid}
                 added += 1
         try:
             feed_items = (feed_manager.get_public_feed().get("items") or [])
@@ -394,7 +428,7 @@ class ExerciseCatalog:
             feed_items = []
         for fi in feed_items:
             pid = str(fi.get("id") or "").strip()
-            if not pid or pid in existing_ids:
+            if not pid or not _needs_sync(pid):
                 continue
             fn = str(fi.get("filename") or f"{pid}.zip").strip()
             zp = feed_manager.zip_path_for(fn) if hasattr(feed_manager, "zip_path_for") else None
@@ -408,8 +442,11 @@ class ExerciseCatalog:
                 topic=str(fi.get("topic") or ""),
                 summary=str(fi.get("summary") or ""),
                 created_at=str(fi.get("createdAt") or ""),
+                poster_url=str(fi.get("posterUrl") or ""),
+                video_url=str(fi.get("videoUrl") or ""),
                 zip_path=Path(zp),
+                r2_client=r2,
             )
-            existing_ids.add(pid)
+            existing_by_id[pid] = self.get_item_raw(pid) or {"id": pid}
             added += 1
         return added

@@ -18,12 +18,37 @@ if str(REPO_ROOT) not in sys.path:
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import ai_paper_generator as apg  # noqa: E402
 import seed_online_bank as sob  # noqa: E402
 import validate_pack  # noqa: E402
 
 
-def _write_valid_full_zip(zip_path: Path, spec: dict) -> None:
+def _write_valid_full_zip(zip_path: Path, spec: dict, *, legacy: bool = False) -> None:
     manifest = sob._make_manifest(spec, section="full")
+    manifest["partA"]["videoSource"] = {
+        "provider": "pexels",
+        "mode": "clip_playlist",
+        "hasAudioTrack": False,
+        "durationMs": 58000,
+        "clips": [
+            {
+                "url": "https://videos.pexels.com/video-files/1/1-hd.mp4",
+                "kind": "video",
+                "startMs": 0,
+                "endMs": 58000,
+                "provider": "pexels",
+                "durationSec": 60.0,
+                "width": 1920,
+                "height": 1080,
+            }
+        ],
+    }
+    manifest["partA"]["subtitles"] = [
+        {"startMs": 0, "endMs": 4000, "text": "First sentence."}
+    ]
+    if legacy:
+        manifest["schemaVersion"] = 2
+        manifest["partB"]["dialoguePlayCount"] = 2
     audio_files = [
         "media/partA/audio.mp3",
         "media/partB/dialogue.mp3",
@@ -40,6 +65,7 @@ def _write_valid_full_zip(zip_path: Path, spec: dict) -> None:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
+        z.writestr("media/partA/subtitles.srt", "1\n00:00:00,000 --> 00:00:04,000\nFirst sentence.\n")
         for rel in audio_files:
             z.writestr(rel, b"\x42" * 2048)
 
@@ -54,63 +80,128 @@ class SeedOnlineBankTests(unittest.TestCase):
             {"basic", "standard", "advanced", "challenge"},
         )
         for s in sob.SEED_SPECS:
-            self.assertTrue(s["partA"]["text"].strip())
-            self.assertEqual(len(s["partB"]["threeQuestions"]), 3)
-            self.assertEqual(len(s["partB"]["fiveAnswers"]), 5)
-            self.assertTrue(all(t["speaker"] in ("M", "F") for t in s["partB"]["dialogue"]))
-            self.assertTrue(s["partC"]["storyTranscript"].strip())
-            self.assertTrue(len(s["partC"]["referencePoints"]) > 0)
+            manifest = sob._make_manifest(s, section="full")
+            dlg = sob._build_dialogue_lines(s)
+            self.assertEqual(apg.check(manifest, dlg), [], msg=s["id"])
+            self.assertNotIn("schemaVersion", manifest)
+            self.assertNotIn("isModule", manifest)
+            self.assertEqual(manifest["flow"], sob.DEFAULT_FLOW)
+            self.assertEqual(len(manifest["flow"]), 18)
+
+            pa = manifest["partA"]
+            wc_a = sob._count_english_words(pa["text"])
+            self.assertTrue(95 <= wc_a <= 110, msg=f"{s['id']} partA words={wc_a}")
+            self.assertIn(pa["highlightSentence"], pa["text"])
+            self.assertNotIn("videoAsset", pa)
+            self.assertNotIn("videoUrl", pa)
+
+            pb = manifest["partB"]
+            self.assertEqual(pb["dialoguePlayCount"], 1)
+            self.assertEqual(pb["vocabLabel"], "参考词汇")
+            self.assertTrue(len(pb["vocabHints"]) >= 3)
+            self.assertTrue(pb["dialogueTranscript"].strip())
+            self.assertEqual(len(pb["threeQuestions"]), 3)
+            self.assertEqual(len(pb["fiveAnswers"]), 5)
+            for q in pb["threeQuestions"]:
+                self.assertEqual(q["replyPlayCount"], 2)
+                self.assertEqual(q["replyGapMs"], 2700)
+                self.assertNotIn("referenceQuestions", q)
+            for q in pb["fiveAnswers"]:
+                self.assertEqual(q["questionPlayCount"], 1)
+                self.assertFalse(q["includesLeadIn"])
+                self.assertNotIn("referenceAnswers", q)
+
+            pc = manifest["partC"]
+            wc_c = sob._count_english_words(pc["storyTranscript"])
+            self.assertTrue(185 <= wc_c <= 210, msg=f"{s['id']} partC words={wc_c}")
+            self.assertEqual(len(pc["keywords"]), 5)
+            self.assertTrue(
+                all(isinstance(k, dict) and k.get("en") and k.get("zh") for k in pc["keywords"])
+            )
+            self.assertTrue(pc["sampleAnswer"].strip())
+            self.assertNotIn("summaryZh", pc)
+            self.assertNotIn("referencePoints", pc)
 
     def test_make_manifest_derive_keywords_and_dialogue_lines(self) -> None:
         spec = sob.SEED_SPECS[0]
         for sec in ("full", "part_a", "part_b", "part_c"):
             m = sob._make_manifest(spec, section=sec)
-            self.assertEqual(m["schemaVersion"], 2)
-            self.assertEqual(m["isModule"], sec != "full")
+            self.assertNotIn("schemaVersion", m)
+            self.assertNotIn("isModule", m)
             self.assertEqual(m["section"], sec)
+            self.assertEqual(m["flow"], sob.DEFAULT_FLOW)
             self.assertEqual("partA" in m, sec in ("full", "part_a"))
             self.assertEqual("partB" in m, sec in ("full", "part_b"))
             self.assertEqual("partC" in m, sec in ("full", "part_c"))
 
-        kws = sob._derive_keywords("that this solar Solar greenhouse panels electricity water science", "fallback")
+        kws = sob._derive_keywords(
+            "that this solar Solar greenhouse panels electricity water science",
+            "fallback",
+        )
         self.assertEqual(len(kws), 5)
-        self.assertEqual(len({k.lower() for k in kws}), 5)
-        self.assertNotIn("that", [k.lower() for k in kws])
-        self.assertEqual(sob._derive_keywords("to be or", "my-topic"), ["my-topic"])
-        self.assertEqual(sob._derive_keywords("", ""), ["story"])
+        self.assertTrue(all(isinstance(k, dict) and "en" in k and "zh" in k for k in kws))
+        self.assertEqual(len({k["en"].lower() for k in kws}), 5)
+        self.assertNotIn("that", [k["en"].lower() for k in kws])
+        self.assertEqual(sob._derive_keywords("to be or", "my-topic"), [{"en": "my-topic", "zh": ""}])
+        self.assertEqual(sob._derive_keywords("", ""), [{"en": "story", "zh": ""}])
 
         dlg = sob._build_dialogue_lines(spec)
         self.assertEqual(len(dlg), len(spec["partB"]["dialogue"]))
         self.assertEqual(set(dlg[0].keys()), {"speaker", "text"})
+        transcript = sob._build_dialogue_transcript(dlg)
+        self.assertIn("M: ", transcript)
+        self.assertIn("W: ", transcript)
 
-    def test_pick_unique_video_dedup_and_fallback(self) -> None:
+    def test_pick_unique_video_dedup_greedily_and_wikimedia_fallback(self) -> None:
         used: set[str] = set()
         fake_res = {
             "source": "pexels",
             "clips": [
-                {"url": "https://v.example/1.mp4", "provider": "pexels", "posterUrl": "https://p/1.jpg", "durationSec": 40},
-                {"url": "https://v.example/2.mp4", "provider": "coverr", "posterUrl": "https://p/2.jpg", "durationSec": 45},
+                {"url": "https://v.example/1.mp4", "provider": "pexels", "posterUrl": "https://p/1.jpg", "durationSec": 40, "width": 1920, "height": 1080},
+                {"url": "https://v.example/2.mp4", "provider": "coverr", "posterUrl": "https://p/2.jpg", "durationSec": 45, "width": 1920, "height": 1080},
             ],
         }
-        with mock.patch.object(sob.video_resolver, "resolve_stock_clips", return_value=fake_res):
+        with (
+            mock.patch.object(sob.video_resolver, "resolve_stock_clips", return_value=fake_res),
+            mock.patch.object(sob.part_a_video, "_fetch_wikimedia_video_candidates", return_value=[]),
+        ):
             r1 = asyncio.run(sob._pick_unique_video("trees", used))
             r2 = asyncio.run(sob._pick_unique_video("trees", used))
-            r3 = asyncio.run(sob._pick_unique_video("trees", used))
-        self.assertEqual(r1["video_url"], "https://v.example/1.mp4")
-        self.assertEqual(r2["video_url"], "https://v.example/2.mp4")
-        self.assertEqual(r3["video_source"], "gradient_fallback")
+        self.assertEqual(len(r1["clips"]), 2)
+        self.assertEqual(r1["video_url"], "https://v.example/2.mp4")
+        self.assertEqual(r1["video_source"], "stock_playlist")
+        self.assertEqual(r2["video_source"], "gradient_fallback")
 
-        with mock.patch.object(sob.video_resolver, "resolve_stock_clips", side_effect=RuntimeError("boom")):
-            r_err = asyncio.run(sob._pick_unique_video("trees", used))
-        self.assertEqual(r_err["video_source"], "gradient_fallback")
-        self.assertEqual(r_err["video_url"], "")
+        # Wikimedia Tier 3 fallback triggers when stock resolver fails
+        wiki_clips = [
+            {
+                "url": "https://upload.wikimedia.org/clip.webm",
+                "source": "wikimedia",
+                "duration_sec": 62.0,
+                "width": 1280,
+                "height": 720,
+                "poster_url": "https://upload.wikimedia.org/thumb.jpg",
+            }
+        ]
+        with (
+            mock.patch.object(sob.video_resolver, "resolve_stock_clips", side_effect=RuntimeError("boom")),
+            mock.patch.object(sob.part_a_video, "_fetch_wikimedia_video_candidates", return_value=wiki_clips),
+        ):
+            r_wiki = asyncio.run(sob._pick_unique_video("trees", used))
+        self.assertEqual(r_wiki["video_source"], "wikimedia")
+        self.assertEqual(r_wiki["video_url"], "https://upload.wikimedia.org/clip.webm")
 
-    def test_extract_part_zip_produces_valid_isolated_modules(self) -> None:
+    def test_extract_part_zip_and_staleness_detection(self) -> None:
         spec = sob.SEED_SPECS[0]
         with tempfile.TemporaryDirectory() as td:
             full_zip = Path(td) / "full.zip"
+            legacy_zip = Path(td) / "legacy.zip"
             _write_valid_full_zip(full_zip, spec)
+            _write_valid_full_zip(legacy_zip, spec, legacy=True)
+
             self.assertEqual(validate_pack.validate(str(full_zip)), [])
+            self.assertTrue(sob._is_pack_up_to_date(full_zip, "full"))
+            self.assertFalse(sob._is_pack_up_to_date(legacy_zip, "full"))
 
             for sec, prefix in (
                 ("part_a", "media/partA/"),
@@ -120,10 +211,13 @@ class SeedOnlineBankTests(unittest.TestCase):
                 out_zip = Path(td) / f"{sec}.zip"
                 sob._extract_part_zip(full_zip, sec, spec, out_zip)
                 self.assertEqual(validate_pack.validate(str(out_zip)), [], msg=sec)
+                self.assertTrue(sob._is_pack_up_to_date(out_zip, sec), msg=sec)
                 with zipfile.ZipFile(out_zip, "r") as z:
                     media = [n for n in z.namelist() if n.startswith("media/")]
                     self.assertTrue(len(media) > 0)
                     self.assertTrue(all(n.startswith(prefix) for n in media), msg=media)
+                    if sec == "part_a":
+                        self.assertIn("media/partA/subtitles.srt", z.namelist())
 
     def test_seed_bank_builds_16_entries_and_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -148,12 +242,22 @@ class SeedOnlineBankTests(unittest.TestCase):
                 return {
                     "audio_path": str(audio),
                     "video_source": {
-                        "provider": "gradient_fallback",
-                        "mode": "gradient_fallback",
-                        "clips": [],
+                        "provider": "pexels",
+                        "mode": "clip_playlist",
+                        "hasAudioTrack": False,
+                        "durationMs": 58000,
+                        "clips": [
+                            {
+                                "url": "https://videos.example/1.mp4",
+                                "kind": "video",
+                                "startMs": 0,
+                                "endMs": 58000,
+                                "provider": "pexels",
+                            }
+                        ],
                     },
-                    "subtitles": [],
-                    "duration_sec": 60.0,
+                    "subtitles": [{"startMs": 0, "endMs": 3000, "text": "Sample cue."}],
+                    "duration_sec": 58.0,
                 }
 
             async def _fake_tts_pack(work_dir, staged_dir, topic):
@@ -173,10 +277,89 @@ class SeedOnlineBankTests(unittest.TestCase):
                 self.assertEqual(len(manifest1["items"]), 16)
                 self.assertEqual(calls["tts"], 4)
 
-                # Second run without force skips all existing valid entries
+                # Verify SRT was written into full & part_a ZIPs
+                with zipfile.ZipFile(out_dir / "full" / "bank-001.zip", "r") as z:
+                    self.assertIn("media/partA/subtitles.srt", z.namelist())
+                with zipfile.ZipFile(out_dir / "part_a" / "bank-001-part_a.zip", "r") as z:
+                    self.assertIn("media/partA/subtitles.srt", z.namelist())
+
+                # Second run without force skips all existing up-to-date entries
                 manifest2 = asyncio.run(sob.seed_bank(out_dir, force=False))
                 self.assertEqual(len(manifest2["items"]), 16)
                 self.assertEqual(calls["tts"], 4)
+
+    def test_sync_bank_to_catalog_upgrades_local_to_r2_and_is_idempotent(self) -> None:
+        class _FakeR2:
+            def __init__(self, configured: bool) -> None:
+                self._configured = configured
+                self.uploaded: list[str] = []
+
+            def is_configured(self) -> bool:
+                return self._configured
+
+            def upload_bytes(self, key: str, _data: bytes, **_kwargs):
+                self.uploaded.append(key)
+                return {"ok": True, "key": key, "publicUrl": f"https://dl.example.com/{key}"}
+
+            def delete_object(self, _key: str, **_kwargs) -> bool:
+                return True
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td) / "data"
+            out_dir = data_dir / "online_bank"
+            bank = sob.online_bank.OnlineBankManager(out_dir)
+            items = []
+            for spec in sob.SEED_SPECS:
+                sid = spec["id"]
+                full_zip = out_dir / "full" / f"{sid}.zip"
+                _write_valid_full_zip(full_zip, spec)
+                items.append(
+                    {
+                        "id": sid,
+                        "title": spec["title"],
+                        "kind": "full",
+                        "section": "all",
+                        "filename": f"{sid}.zip",
+                        "topic": spec["topic"],
+                        "poster_url": f"https://img.example/{sid}.jpg",
+                        "video_url": f"https://vid.example/{sid}.mp4",
+                        "created_at": "2026-12-30",
+                    }
+                )
+                for sec in ("part_a", "part_b", "part_c"):
+                    pzip = out_dir / sec / f"{sid}-{sec}.zip"
+                    sob._extract_part_zip(full_zip, sec, spec, pzip)
+                    items.append(
+                        {
+                            "id": f"{sid}-{sec}",
+                            "title": f"{spec['title']} · {sec}",
+                            "kind": sec,
+                            "section": sec,
+                            "filename": f"{sid}-{sec}.zip",
+                            "topic": spec["topic"],
+                            "poster_url": f"https://img.example/{sid}.jpg" if sec == "part_a" else "",
+                            "video_url": f"https://vid.example/{sid}.mp4" if sec == "part_a" else "",
+                            "created_at": "2026-12-30",
+                        }
+                    )
+            bank.save_manifest({"version": 1, "items": items})
+
+            r2_off = _FakeR2(configured=False)
+            s1 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_off)
+            self.assertEqual(s1, {"total": 16, "synced": 16, "r2_count": 0, "local_count": 16, "r2_configured": False})
+
+            r2_on = _FakeR2(configured=True)
+            s2 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_on)
+            self.assertEqual(s2, {"total": 16, "synced": 16, "r2_count": 16, "local_count": 0, "r2_configured": True})
+            self.assertEqual(len(r2_on.uploaded), 16)
+            self.assertTrue(any(k.endswith("bank-001.zip") for k in r2_on.uploaded))
+            for sec in ("part_a", "part_b", "part_c"):
+                self.assertTrue(any(k.endswith(f"bank-001-{sec}.zip") for k in r2_on.uploaded))
+
+            # Repeat call without force is idempotent (0 re-uploads)
+            s3 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_on)
+            self.assertEqual(s3, {"total": 16, "synced": 0, "r2_count": 16, "local_count": 0, "r2_configured": True})
+            self.assertEqual(len(r2_on.uploaded), 16)
 
 
 if __name__ == "__main__":

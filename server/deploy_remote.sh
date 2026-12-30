@@ -930,33 +930,6 @@ if [ -n "${LANDING_ROOT:-}" ]; then
   grep -nE "^\s*(server_name|root|location|include|deny|allow|try_files|autoindex)" /etc/nginx/sites-enabled/*landing* /etc/nginx/sites-available/*landing* /etc/nginx/snippets/opencelst-nocache-static.conf 2>/dev/null || true
 fi
 
-echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
-(
-  cd "${REPO_DIR}"
-  mkdir -p "${REPO_DIR}/server/data/online_bank"
-  if [ -x "${REPO_DIR}/server/.venv/bin/python" ]; then
-    "${REPO_DIR}/server/.venv/bin/python" "${REPO_DIR}/tools/seed_online_bank.py" --out-dir "${REPO_DIR}/server/data/online_bank" || echo "[warn] seed_online_bank returned non-zero (continuing)"
-  fi
-  if [ -n "${SVC_USER:-}" ] && id "${SVC_USER}" >/dev/null 2>&1; then
-    chown -R "${SVC_USER}:${SVC_USER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
-  fi
-  python3 - <<'PY'
-import json, urllib.request
-base = "http://127.0.0.1:8000"
-for kind in ("full", "part_a", "part_b", "part_c"):
-    try:
-        with urllib.request.urlopen(f"{base}/api/papers/online-bank?kind={kind}&shuffle=0", timeout=10) as r:
-            d = json.loads(r.read())
-            items = d.get("items") or []
-            print(f"[online-bank] kind={kind} count={len(items)}", flush=True)
-            if len(items) < 4:
-                print(f"[warn] online-bank kind={kind} expected >=4 items, got {len(items)}", flush=True)
-    except Exception as exc:
-        print(f"[warn] online-bank check {kind} failed: {exc}", flush=True)
-PY
-)
-
-echo "=== [D] Live AI paper generation verification (part_a/part_b/part_c/full) ==="
 PY_AIGEN_BIN="$REPO_DIR/server/.venv/bin/python3"
 if [ ! -x "$PY_AIGEN_BIN" ]; then
   PY_AIGEN_BIN="python3"
@@ -969,6 +942,105 @@ run_as_api_user() {
     run_priv "$@"
   fi
 }
+
+echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
+(
+  cd "${REPO_DIR}"
+  mkdir -p "${REPO_DIR}/server/data/online_bank" "${REPO_DIR}/server/generated_papers"
+  TARGET_OWNER="${AIGEN_SVC_USER:-${SVC_USER:-}}"
+  if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
+    run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data" "${REPO_DIR}/server/generated_papers" 2>/dev/null || true
+  fi
+
+  RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v2.json"
+  if [ ! -f "${RESET_STAMP}" ]; then
+    echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 16 latest-format ZIPs ..."
+    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
+      --apply \
+      --allow-unconfigured \
+      --also-purge-local-online-data \
+      --data-dir "${REPO_DIR}/server/data" \
+      --generated-dir "${REPO_DIR}/server/generated_papers"
+    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
+      --out-dir "${REPO_DIR}/server/data/online_bank" \
+      --force \
+      --sync-catalog \
+      --catalog-dir "${REPO_DIR}/server/data"
+    run_as_api_user "${PY_AIGEN_BIN}" - "${RESET_STAMP}" "${REPO_DIR}/server/data" <<'PY_STAMP'
+import datetime as _dt, json, os, sys
+from pathlib import Path
+
+stamp_path = Path(sys.argv[1])
+data_dir = Path(sys.argv[2])
+cat_path = data_dir / "exercise_catalog.json"
+r2_count = 0
+local_count = 0
+total = 0
+if cat_path.is_file():
+    raw = json.loads(cat_path.read_text(encoding="utf-8"))
+    items = raw.get("items") or []
+    total = len(items)
+    r2_count = sum(1 for x in items if isinstance(x, dict) and str(x.get("r2Key") or "").strip())
+    local_count = total - r2_count
+payload = {
+    "version": 2,
+    "completed_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "total_catalog_items": total,
+    "r2_count": r2_count,
+    "local_count": local_count,
+}
+stamp_path.parent.mkdir(parents=True, exist_ok=True)
+tmp = stamp_path.with_suffix(".json.tmp")
+tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+os.chmod(tmp, 0o644)
+os.replace(tmp, stamp_path)
+print(f"[online-bank reset OK] {json.dumps(payload, ensure_ascii=False)}", flush=True)
+PY_STAMP
+  else
+    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
+      --out-dir "${REPO_DIR}/server/data/online_bank" \
+      --sync-catalog \
+      --catalog-dir "${REPO_DIR}/server/data" || echo "[warn] seed_online_bank returned non-zero (continuing)"
+  fi
+
+  if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
+    run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
+  fi
+
+  python3 - <<'PY'
+import json, urllib.request
+base = "http://127.0.0.1:8000"
+expected_prefixes = {
+    "full": {f"bank-00{i}" for i in range(1, 5)},
+    "part_a": {f"bank-00{i}-part_a" for i in range(1, 5)},
+    "part_b": {f"bank-00{i}-part_b" for i in range(1, 5)},
+    "part_c": {f"bank-00{i}-part_c" for i in range(1, 5)},
+}
+for kind in ("full", "part_a", "part_b", "part_c"):
+    with urllib.request.urlopen(f"{base}/api/papers/online-bank?kind={kind}&shuffle=0&limit=50", timeout=10) as r:
+        d = json.loads(r.read())
+    items = d.get("items") or []
+    ids = {str(x.get("id") or "") for x in items}
+    missing = sorted(expected_prefixes[kind] - ids)
+    print(f"[online-bank] kind={kind} count={len(items)} missing={missing}", flush=True)
+    assert len(items) >= 4, f"online-bank kind={kind} expected >=4 items, got {len(items)}"
+    assert not missing, f"online-bank kind={kind} missing expected bank IDs: {missing}"
+
+with urllib.request.urlopen(f"{base}/api/exercises?page=1&page_size=60", timeout=10) as r:
+    ex = json.loads(r.read())
+all_items = [it for grp in (ex.get("groups") or []) for it in (grp.get("items") or [])]
+sec_counts = {s: sum(1 for it in all_items if str(it.get("section") or "") == s) for s in ("all", "part_a", "part_b", "part_c")}
+r2_count = sum(1 for it in all_items if str(it.get("storage") or "") == "r2")
+local_count = sum(1 for it in all_items if str(it.get("storage") or "") == "local")
+stale_old = [str(it.get("id") or "") for it in all_items if str(it.get("id") or "").startswith("online-2026-12-29-")]
+print(f"[exercises verify] total={len(all_items)} sections={sec_counts} r2={r2_count} local={local_count} stale_old={len(stale_old)}", flush=True)
+for sec, cnt in sec_counts.items():
+    assert cnt >= 4, f"/api/exercises section={sec} expected >=4 items, got {cnt}"
+assert not stale_old, f"stale online-2026-12-29-* items still present: {stale_old[:10]}"
+PY
+)
+
+echo "=== [D] Live AI paper generation verification (part_a/part_b/part_c/full) ==="
 
 echo "Running non-destructive in-memory mail failover self-check ..."
 (cd "$REPO_DIR" && run_as_api_user "$PY_AIGEN_BIN" - "$REPO_DIR" <<'PY'
@@ -1282,9 +1354,26 @@ def _req_json(method: str, url: str, token: str, payload=None, timeout: float = 
         raise RuntimeError(f"{method} {url} HTTP {he.code}: {body[:500]}")
 
 def _cleanup_generated(paper_ids):
-    if not paper_ids:
+    id_set = set(paper_ids or [])
+    try:
+        from server import exercise_catalog as _ex_cat
+        cat = _ex_cat.ExerciseCatalog(repo_dir / "server" / "data")
+        cat_path = repo_dir / "server" / "data" / "exercise_catalog.json"
+        if cat_path.is_file():
+            try:
+                raw_cat = json.loads(cat_path.read_text(encoding="utf-8"))
+                for x in (raw_cat.get("items") or []):
+                    cid = str(x.get("id") or "") if isinstance(x, dict) else ""
+                    if cid.startswith("ci-verify-"):
+                        id_set.add(cid)
+            except Exception:
+                pass
+        for pid in id_set:
+            cat.unregister_paper(pid)
+    except Exception as exc:
+        print(f"[warn] cleanup exercise_catalog failed: {exc}", flush=True)
+    if not id_set:
         return
-    id_set = set(paper_ids)
     for pid in id_set:
         zp = gen_dir / f"{pid}.zip"
         try:
@@ -1303,13 +1392,6 @@ def _cleanup_generated(paper_ids):
                     os.replace(tmp_idx, idx_path)
         except Exception as exc:
             print(f"[warn] cleanup index.json failed: {exc}", flush=True)
-    try:
-        from server import exercise_catalog as _ex_cat
-        cat = _ex_cat.ExerciseCatalog(repo_dir / "server" / "data")
-        for pid in id_set:
-            cat.unregister_paper(pid)
-    except Exception as exc:
-        print(f"[warn] cleanup exercise_catalog failed: {exc}", flush=True)
 
 try:
     store.set_user_pro(identifier=uid, add_days=1)
