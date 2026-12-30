@@ -91,6 +91,13 @@ MEDIA_SNIPPET_NAME = "opencelst-media.conf"
 MEDIA_ROOT_DEFAULT = "/var/www/opencelst-media"
 RELEASES_SNIPPET_NAME = "opencelst-releases.conf"
 RELEASES_ROOT_DEFAULT = "/var/www/opencelst-releases"
+API_UPLOADS_SNIPPET_NAME = "opencelst-api-uploads.conf"
+
+API_UPLOADS_NGINX_SNIPPET = """\
+# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
+# Allow Aure attachments (up to 20 MiB) and speech evaluation PCM payloads without Nginx 413.
+client_max_body_size 25m;
+"""
 
 
 def render_legacy_redirect_nginx_snippet(target_url: str) -> str:
@@ -749,12 +756,14 @@ def apply_nginx_cache_headers(
     static_snippet_path = snippet_dir / STATIC_NOCACHE_SNIPPET_NAME
     media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME
     releases_snippet_path = snippet_dir / RELEASES_SNIPPET_NAME
+    api_uploads_snippet_path = snippet_dir / API_UPLOADS_SNIPPET_NAME
 
     snippet_specs: list[tuple[Path, str]] = [
         (app_snippet_path, APP_NOCACHE_NGINX_SNIPPET),
         (static_snippet_path, STATIC_NOCACHE_NGINX_SNIPPET),
         (media_snippet_path, MEDIA_NGINX_SNIPPET),
         (releases_snippet_path, RELEASES_NGINX_SNIPPET),
+        (api_uploads_snippet_path, API_UPLOADS_NGINX_SNIPPET),
     ]
     domain_to_snippet: dict[str, str] = {
         APP_DOMAIN: str(app_snippet_path),
@@ -768,7 +777,7 @@ def apply_nginx_cache_headers(
 
     domain_to_extra_snippets: dict[str, list[str]] = {
         APP_DOMAIN: [str(media_snippet_path)],
-        API_DOMAIN: [str(media_snippet_path), str(releases_snippet_path)],
+        API_DOMAIN: [str(media_snippet_path), str(releases_snippet_path), str(api_uploads_snippet_path)],
         LANDING_DOMAIN: [str(releases_snippet_path)],
     }
 

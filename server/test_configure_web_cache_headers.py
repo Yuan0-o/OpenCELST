@@ -272,6 +272,10 @@ server {
             self.assertTrue((nroot / "snippets" / cwc.RELEASES_SNIPPET_NAME).is_file())
             self.assertIn(cwc.RELEASES_SNIPPET_NAME, (sites / "api.conf").read_text(encoding="utf-8"))
             self.assertIn(cwc.RELEASES_SNIPPET_NAME, (sites / "landing.conf").read_text(encoding="utf-8"))
+            api_uploads_path = nroot / "snippets" / cwc.API_UPLOADS_SNIPPET_NAME
+            self.assertTrue(api_uploads_path.is_file())
+            self.assertIn("client_max_body_size 25m;", api_uploads_path.read_text(encoding="utf-8"))
+            self.assertIn(cwc.API_UPLOADS_SNIPPET_NAME, (sites / "api.conf").read_text(encoding="utf-8"))
 
     def test_cli_discover_roots_and_missing_flag(self) -> None:
         self.assertEqual(cwc.main([]), 2)

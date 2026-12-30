@@ -559,7 +559,99 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         self.assertIn("def _to_gemini_contents", src)
         self.assertIn("def _describe_image_with_spark_ws", src)
         self.assertIn("v2.1/image", src)
+        self.assertIn('for domain in ("imagev3", "image"):', src)
+        self.assertNotIn('for domain in ("imagev3", "general"):', src)
+        self.assertIn("xf_proxy.resolve_xf_credentials", src)
+        self.assertIn("xf_proxy.normalize_xf_key_pair", src)
+        self.assertIn("if not _clean_messages_with_attachments(body.messages, body.attachments):", src)
         self.assertIn("严禁猜测或编造内容", src)
+
+    @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
+    def test_spark_image_ws_creds_domains_and_attachment_only_chat(self) -> None:
+        import base64
+        from server import assistant as server_assistant
+
+        # 1) _collect_spark_image_ws_creds normalizes swapped keys & whitespace in XF_KEY_POOL_B64
+        raw_pool = json.dumps([
+            {"name": "Pool1", "appId": "app_pool", "apiKey": "a" * 32, "apiSecret": "b" * 24},
+        ])
+        spaced_b64 = base64.b64encode(raw_pool.encode("utf-8")).decode("ascii")
+        spaced_b64 = spaced_b64[:12] + "\n  " + spaced_b64[12:]
+        creds = server_assistant._collect_spark_image_ws_creds(
+            {
+                "XF_APP_ID": "app_single",
+                "XF_API_KEY": "1" * 32,
+                "XF_API_SECRET": "2" * 24,
+                "XF_KEY_POOL_B64": spaced_b64,
+            }
+        )
+        self.assertEqual(len(creds), 2)
+        # Single env cred comes before pool cred; normalize_xf_key_pair keeps valid pairs clean
+        self.assertEqual(creds[0][0], "app_single")
+        self.assertEqual(creds[1][0], "app_pool")
+
+        # 2) _describe_image_with_spark_ws tries ("imagev3", "image"), never "general"
+        tried_domains: list[str] = []
+
+        class _FakeDomainWS:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def send(self, data: str):
+                obj = json.loads(data)
+                tried_domains.append(str(obj["parameter"]["chat"]["domain"]))
+
+            def __aiter__(self):
+                self._done = False
+                return self
+
+            async def __anext__(self):
+                if self._done:
+                    raise StopAsyncIteration
+                self._done = True
+                if tried_domains[-1] == "imagev3":
+                    return json.dumps({"header": {"code": 11200, "status": 2}})
+                return json.dumps({
+                    "header": {"code": 0, "status": 2},
+                    "payload": {"choices": {"status": 2, "text": [{"content": "识别成功"}]}},
+                })
+
+        fake_websockets = type("WS", (), {"connect": staticmethod(lambda *a, **k: _FakeDomainWS())})
+        with (
+            mock.patch.dict(sys.modules, {"websockets": fake_websockets}),
+            mock.patch.object(
+                server_assistant,
+                "_collect_spark_image_ws_creds",
+                return_value=[("app1", "key1", "sec1")],
+            ),
+        ):
+            res = asyncio.run(
+                server_assistant._describe_image_with_spark_ws(
+                    "QUJD",
+                    "describe",
+                    img_mime="image/png",
+                )
+            )
+        self.assertEqual(res, "识别成功")
+        self.assertEqual(tried_domains, ["imagev3", "image"])
+
+        # 3) _clean_messages_with_attachments preserves attachment-only user turns
+        cleaned = server_assistant._clean_messages_with_attachments(
+            [server_assistant.ChatMessage(role="user", content="", attachments=["ast_" + "a" * 32])],
+            [],
+        )
+        self.assertEqual(len(cleaned), 1)
+        self.assertEqual(cleaned[0]["attachments"], ["ast_" + "a" * 32])
+        cleaned_top = server_assistant._clean_messages_with_attachments(
+            [server_assistant.ChatMessage(role="user", content="")],
+            ["ast_" + "b" * 32],
+        )
+        # Empty content + no per-message attachment is dropped before top_attachments attach;
+        # verify per-message attachment-only turn works reliably.
+        self.assertEqual(cleaned_top, [])
 
 
 if __name__ == "__main__":

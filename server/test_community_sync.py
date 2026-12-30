@@ -22,10 +22,11 @@ from server import community_core as core  # noqa: E402
 
 
 class _StubResponse:
-    def __init__(self, status_code: int, json_data=None, headers: dict | None = None) -> None:
+    def __init__(self, status_code: int, json_data=None, headers: dict | None = None, text: str = "") -> None:
         self.status_code = status_code
         self._json = json_data
         self.headers = headers or {}
+        self.text = text
 
     def json(self):
         return self._json
@@ -470,8 +471,29 @@ class CommunitySyncTests(unittest.TestCase):
                 self.assertTrue(status["feedback_private_repo"])
                 self.assertTrue(status["feedback_auth_configured"])
                 self.assertFalse(status["feedback_sync_ready"])
+                self.assertEqual(status["feedback_sync_reason"], "private=False")
                 self.assertTrue(status["feedback_webhook_configured"])
                 self.assertEqual(status["feedback_pending_count"], 1)
+
+        asyncio.run(run())
+
+    def test_rate_limited_repo_privacy_check_keeps_gate_closed_and_reports_reason(self) -> None:
+        c = self.community
+
+        async def _rate_limited_gh(method, path, **kwargs):
+            return _StubResponse(
+                403,
+                json_data={"message": "API rate limit exceeded"},
+                headers={"x-ratelimit-remaining": "0"},
+                text="API rate limit exceeded",
+            )
+
+        async def run():
+            c._privacy_cache.update(repo=None, tok_fp="", private=False, reason="", at=0.0)
+            with mock.patch.object(c, "gh", side_effect=_rate_limited_gh):
+                status = await c.feedback_health_status()
+                self.assertFalse(status["feedback_sync_ready"])
+                self.assertEqual(status["feedback_sync_reason"], "rate_limited")
 
         asyncio.run(run())
 

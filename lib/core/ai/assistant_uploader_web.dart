@@ -72,6 +72,12 @@ AssistantUploadHandle uploadAssistantAttachment({
             code: (code != null && code.isNotEmpty) ? code : null,
           );
         }
+        if (xhr.status == 413) {
+          completer.completeError(
+            StateError(err ?? '单个附件超出服务器上传限制（HTTP 413）'),
+          );
+          return;
+        }
         completer.completeError(StateError(err ?? '上传失败（HTTP ${xhr.status}）'));
       } catch (_) {
         if (xhr.status == 401) {

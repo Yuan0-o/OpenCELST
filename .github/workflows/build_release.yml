@@ -1905,10 +1905,37 @@ jobs:
               assert "get_current_user" not in body_gen, f"Stale get_current_user error: {body_gen!r}"
               assert he.code == 401, f"Expected 401 from unauthenticated /api/generate-paper/jobs, got {he.code}: {body_gen!r}"
           print("[ai-gen auth gate OK] POST /api/generate-paper/jobs returns 401 unauthenticated")
+          req_aure_up_unauth = urllib.request.Request(
+              "https://api.opencelst.cv/api/assistant/attachments/upload",
+              data=b"x",
+              headers={"Content-Type": "application/octet-stream", "User-Agent": "OpenCELST-CI-Verify/1.0"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(req_aure_up_unauth, timeout=10)
+              raise AssertionError("Expected 401 from unauthenticated /api/assistant/attachments/upload, got 200")
+          except urllib.error.HTTPError as he:
+              assert he.code == 401, f"Expected 401 from unauthenticated /api/assistant/attachments/upload, got {he.code}"
+          req_aure_get_unauth = urllib.request.Request(
+              "https://api.opencelst.cv/api/assistant/attachments/ast_00000000000000000000000000000000",
+              headers={"User-Agent": "OpenCELST-CI-Verify/1.0"},
+              method="GET",
+          )
+          try:
+              urllib.request.urlopen(req_aure_get_unauth, timeout=10)
+              raise AssertionError("Expected 401 from unauthenticated /api/assistant/attachments/<id>, got 200")
+          except urllib.error.HTTPError as he:
+              assert he.code == 401, f"Expected 401 from unauthenticated /api/assistant/attachments/<id>, got {he.code}"
+          print("[aure-att auth gate OK] upload & get return 401 unauthenticated")
           comm = health_data.get("community") or {}
           print(f"[community status] {json.dumps(comm, ensure_ascii=False)}")
           if comm.get("feedback_auth_configured"):
-              assert comm.get("feedback_sync_ready") is True, f"feedback_sync_ready not True: {comm!r}"
+              fb_reason = str(comm.get("feedback_sync_reason") or "")
+              transient_fb_reasons = ("rate_limited", "status=429", "status=502", "status=503", "status=504")
+              if not comm.get("feedback_sync_ready") and fb_reason in transient_fb_reasons:
+                  print(f"[community warn] feedback_sync_ready=False due to transient GitHub status: {fb_reason}")
+              else:
+                  assert comm.get("feedback_sync_ready") is True, f"feedback_sync_ready not True: {comm!r}"
               assert comm.get("feedback_pending_count") == 0, f"feedback_pending_count != 0: {comm!r}"
               assert comm.get("feedback_webhook_configured") is True, f"feedback_webhook_configured not True: {comm!r}"
 

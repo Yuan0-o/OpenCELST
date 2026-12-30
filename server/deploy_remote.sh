@@ -418,9 +418,10 @@ try:
     comm = data.get("community") or {}
     ready = bool(comm.get("feedback_sync_ready"))
     pending = int(comm.get("feedback_pending_count", -1))
-    print(json.dumps({"ready": ready, "pending": pending, "webhook": bool(comm.get("feedback_webhook_configured")), "auth": bool(comm.get("feedback_auth_configured"))}))
+    reason = str(comm.get("feedback_sync_reason") or "")
+    print(json.dumps({"ready": ready, "pending": pending, "reason": reason, "webhook": bool(comm.get("feedback_webhook_configured")), "auth": bool(comm.get("feedback_auth_configured"))}))
 except Exception as e:
-    print(json.dumps({"ready": False, "pending": -1, "err": type(e).__name__}))
+    print(json.dumps({"ready": False, "pending": -1, "reason": type(e).__name__}))
 PY
 )"
       if echo "$FB_STATUS" | grep -q '"ready": true' && echo "$FB_STATUS" | grep -q '"pending": 0'; then
@@ -433,10 +434,19 @@ PY
     if [ "$FB_READY" -ne 1 ]; then
       echo "Last community feedback status: $FB_STATUS"
       if ! echo "$FB_STATUS" | grep -q '"ready": true'; then
-        echo "ERROR: community.feedback_sync_ready did not become true within 20s" >&2
-        exit 1
+        FB_REASON="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("reason",""))' "$FB_STATUS" 2>/dev/null || true)"
+        case "$FB_REASON" in
+          rate_limited|status=429|status=502|status=503|status=504|TimeoutException|ConnectError)
+            echo "WARN: community.feedback_sync_ready=false due to transient GitHub status (${FB_REASON}); continuing deploy (privacy gate remains enforced)."
+            ;;
+          *)
+            echo "ERROR: community.feedback_sync_ready did not become true within 20s (reason=${FB_REASON:-unknown})" >&2
+            exit 1
+            ;;
+        esac
+      else
+        echo "WARN: feedback_sync_ready=true but pending count not yet 0; continuing to live verification."
       fi
-      echo "WARN: feedback_sync_ready=true but pending count not yet 0; continuing to live verification."
     fi
   fi
 else
@@ -1496,6 +1506,126 @@ try:
     assert grade_score > 0.0, f"grade-open score={grade_score} (expected > 0): {grade_res}"
     assert grade_provider, f"grade-open missing provider: {grade_res}"
     print(f"[grade-open verify OK] score={grade_score}/2.0 provider={grade_provider}", flush=True)
+
+    # Live Aure attachment end-to-end verification (upload -> GET 200 -> chat SSE -> DELETE -> GET 404)
+    aure_uploaded_ids = []
+    try:
+        def _aure_upload(fname: str, mime: str, raw_bytes: bytes) -> dict:
+            up_req = urllib.request.Request(
+                f"{base_url}/api/assistant/attachments/upload",
+                data=raw_bytes,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/octet-stream",
+                    "X-File-Name": urllib.parse.quote(fname),
+                    "X-Mime-Type": mime,
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(up_req, timeout=30.0) as up_resp:
+                assert up_resp.status == 200, f"aure upload {fname} status={up_resp.status}"
+                payload = json.loads(up_resp.read().decode("utf-8"))
+            assert payload.get("ok") is True, f"aure upload {fname} ok!=True: {payload}"
+            att = payload.get("attachment") or {}
+            aid = str(att.get("id") or "")
+            assert aid.startswith("ast_"), f"aure upload {fname} bad id: {aid!r}"
+            assert att.get("url") == f"/api/assistant/attachments/{aid}", f"aure upload {fname} bad url: {att!r}"
+            aure_uploaded_ids.append(aid)
+            return att
+
+        def _aure_get(aid: str) -> bytes:
+            get_req = urllib.request.Request(
+                f"{base_url}/api/assistant/attachments/{aid}",
+                headers={"Authorization": f"Bearer {token}"},
+                method="GET",
+            )
+            with urllib.request.urlopen(get_req, timeout=20.0) as get_resp:
+                assert get_resp.status == 200, f"aure get {aid} status={get_resp.status}"
+                return get_resp.read()
+
+        def _aure_chat_sse(prompt_text: str, att_ids: list) -> str:
+            chat_req = urllib.request.Request(
+                f"{base_url}/api/assistant/chat",
+                data=json.dumps(
+                    {
+                        "messages": [
+                            {"role": "user", "content": prompt_text, "attachments": att_ids}
+                        ],
+                        "request_id": f"ci_aure_{secrets.token_hex(6)}",
+                    }
+                ).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                    "Accept": "text/event-stream",
+                },
+                method="POST",
+            )
+            parts = []
+            with urllib.request.urlopen(chat_req, timeout=90.0) as c_resp:
+                assert c_resp.status == 200, f"aure chat status={c_resp.status}"
+                for raw_line in c_resp:
+                    line = raw_line.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str:
+                        continue
+                    ev = json.loads(data_str)
+                    if ev.get("error"):
+                        raise AssertionError(f"aure chat SSE error: {ev['error']}")
+                    if ev.get("delta"):
+                        parts.append(str(ev["delta"]))
+                    if ev.get("done") is True:
+                        break
+            reply = "".join(parts).strip()
+            assert reply, "aure chat returned empty reply"
+            return reply
+
+        aure_code = f"AURE_CODE_{secrets.token_hex(4).upper()}"
+        txt_bytes = f"Verification token: {aure_code}\n".encode("utf-8")
+        txt_att = _aure_upload("aure_verify.txt", "text/plain", txt_bytes)
+        txt_id = str(txt_att["id"])
+        assert _aure_get(txt_id) == txt_bytes, "aure txt GET bytes mismatch"
+
+        png_1x1 = _base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        img_att = _aure_upload("aure_verify.png", "image/png", png_1x1)
+        img_id = str(img_att["id"])
+        assert img_att.get("isImage") is True, f"aure png isImage!=True: {img_att}"
+        assert _aure_get(img_id) == png_1x1, "aure png GET bytes mismatch"
+
+        txt_reply = _aure_chat_sse("请直接原样回复附件里的验证码，不要添加其他内容。", [txt_id])
+        assert aure_code in txt_reply, f"aure txt reply missing {aure_code}: {txt_reply[:240]!r}"
+        print(f"[aure-att txt verify OK] code={aure_code} reply_len={len(txt_reply)}", flush=True)
+
+        img_reply = _aure_chat_sse("请描述这张图片里的内容", [img_id])
+        print(f"[aure-att image reply] {img_reply[:180]!r}", flush=True)
+    finally:
+        for aid in aure_uploaded_ids:
+            try:
+                del_req = urllib.request.Request(
+                    f"{base_url}/api/assistant/attachments/{aid}",
+                    headers={"Authorization": f"Bearer {token}"},
+                    method="DELETE",
+                )
+                with urllib.request.urlopen(del_req, timeout=15.0) as del_resp:
+                    assert del_resp.status == 200, f"aure delete {aid} status={del_resp.status}"
+                try:
+                    urllib.request.urlopen(
+                        urllib.request.Request(
+                            f"{base_url}/api/assistant/attachments/{aid}",
+                            headers={"Authorization": f"Bearer {token}"},
+                            method="GET",
+                        ),
+                        timeout=15.0,
+                    )
+                    raise AssertionError(f"aure deleted attachment {aid} still accessible")
+                except urllib.error.HTTPError as he:
+                    assert he.code == 404, f"aure deleted attachment {aid} expected 404, got {he.code}"
+            except Exception as exc:
+                raise RuntimeError(f"aure attachment cleanup/verify failed for {aid}: {exc}")
 
     for section in ("part_a", "part_b", "part_c", "full"):
         t0 = time.monotonic()

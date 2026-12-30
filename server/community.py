@@ -234,7 +234,7 @@ async def _write_token() -> Optional[str]:
         return None
 
 
-_privacy_cache: dict[str, Any] = {"repo": None, "tok_fp": "", "private": False, "at": 0.0}
+_privacy_cache: dict[str, Any] = {"repo": None, "tok_fp": "", "private": False, "reason": "", "at": 0.0}
 
 
 def _token_fingerprint(token: str) -> str:
@@ -257,15 +257,19 @@ async def feedback_repo_is_private(token: str) -> bool:
         r = await gh("GET", f"/repos/{repo}", token=token)
         if r.status_code == 200:
             private = r.json().get("private") is True
-            if not private:
-                reason = "private=False"
+            reason = "ok" if private else "private=False"
+        elif r.status_code in (403, 429) and (
+            (r.headers.get("x-ratelimit-remaining") or "").strip() == "0"
+            or "rate limit" in (r.text or "").lower()
+        ):
+            reason = "rate_limited"
         else:
             reason = f"status={r.status_code}"
     except Exception as e:  # noqa: BLE001
         reason = type(e).__name__
     if not private:
         log.error("FEEDBACK_REPO %s is not confirmed private (%s); refusing to sync feedback", repo, reason or "unknown")
-    c.update(repo=repo, tok_fp=tok_fp, private=private, at=time.time())
+    c.update(repo=repo, tok_fp=tok_fp, private=private, reason=reason, at=time.time())
     return private
 
 
@@ -1345,6 +1349,7 @@ async def feedback_health_status() -> dict[str, Any]:
         "feedback_private_repo": repo_set,
         "feedback_auth_configured": auth_ok,
         "feedback_sync_ready": sync_ready,
+        "feedback_sync_reason": str(_privacy_cache.get("reason") or ""),
         "feedback_webhook_configured": webhook_configured(),
         "feedback_pending_count": count_pending_feedback(),
         "turnstile": bool(_env("TURNSTILE_SECRET")),

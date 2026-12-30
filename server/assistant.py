@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -29,7 +31,9 @@ from server import assistant_jobs
 from server import assistant_search
 from server import auth
 from server import llm_failover
+from server import xf_proxy
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 
 MAX_MESSAGES = 24
@@ -416,7 +420,8 @@ def _collect_spark_image_ws_creds(env: Optional[Mapping[str, str]] = None) -> li
     seen: set[tuple[str, str, str]] = set()
 
     def _add(app_id: str, api_key: str, api_secret: str) -> None:
-        a, k, s = app_id.strip(), api_key.strip(), api_secret.strip()
+        a = app_id.strip()
+        k, s, _ = xf_proxy.normalize_xf_key_pair(api_key, api_secret)
         if not (a and k and s):
             return
         tup = (a, k, s)
@@ -424,37 +429,48 @@ def _collect_spark_image_ws_creds(env: Optional[Mapping[str, str]] = None) -> li
             seen.add(tup)
             creds.append(tup)
 
-    for prefix in ("SPARK_VISION", "SPARK", "XF"):
+    for prefix in ("SPARK_VISION", "SPARK"):
         _add(
             str(source.get(f"{prefix}_APP_ID") or source.get(f"{prefix}_APPID") or ""),
             str(source.get(f"{prefix}_API_KEY") or source.get(f"{prefix}_APIKEY") or ""),
             str(source.get(f"{prefix}_API_SECRET") or source.get(f"{prefix}_APISECRET") or ""),
         )
-    pool_b64 = str(source.get("XF_KEY_POOL_B64") or "").strip()
-    if pool_b64:
-        try:
-            decoded = json.loads(base64.b64decode(pool_b64).decode("utf-8"))
-            if isinstance(decoded, list):
-                for item in decoded:
-                    if not isinstance(item, dict):
-                        continue
-                    _add(
-                        str(item.get("appId") or item.get("app_id") or ""),
-                        str(item.get("apiKey") or item.get("api_key") or ""),
-                        str(item.get("apiSecret") or item.get("api_secret") or ""),
-                    )
-        except Exception:
-            pass
+    for xf_cred in xf_proxy.resolve_xf_credentials(source):
+        _add(xf_cred.app_id, xf_cred.api_key, xf_cred.api_secret)
     return creds
 
 
 DEFAULT_SPARK_IMAGE_WS_URL = "wss://spark-api.cn-huabei-1.xf-yun.com/v2.1/image"
 
 
+def _normalize_image_b64_for_spark_ws(img_b64: str, img_mime: str) -> str:
+    """Convert non-JPEG/PNG raster images to JPEG via Pillow when available."""
+    mime = (img_mime or "").split(";")[0].strip().lower()
+    if not img_b64 or mime in ("image/jpeg", "image/jpg", "image/png"):
+        return img_b64
+    try:
+        from PIL import Image, ImageOps  # type: ignore
+
+        raw = base64.b64decode(img_b64)
+        with Image.open(io.BytesIO(raw)) as img:
+            img = ImageOps.exif_transpose(img)
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85, optimize=True)
+            encoded = buf.getvalue()
+            if encoded:
+                return base64.b64encode(encoded).decode("ascii")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("spark image ws jpeg convert skipped (%s): %s", mime, type(exc).__name__)
+    return img_b64
+
+
 async def _describe_image_with_spark_ws(
     img_b64: str,
     prompt: str,
     *,
+    img_mime: str = "image/jpeg",
     timeout: float = 25.0,
 ) -> Optional[str]:
     """Call iFlytek Spark Image Understanding WebSocket API (v2.1/image).
@@ -469,9 +485,10 @@ async def _describe_image_with_spark_ws(
     except Exception:
         return None
 
+    ws_b64 = _normalize_image_b64_for_spark_ws(img_b64, img_mime)
     ws_url = str(os.environ.get("SPARK_IMAGE_WS_URL") or DEFAULT_SPARK_IMAGE_WS_URL).strip() or DEFAULT_SPARK_IMAGE_WS_URL
-    for app_id, api_key, api_secret in creds:
-        for domain in ("imagev3", "general"):
+    for cred_idx, (app_id, api_key, api_secret) in enumerate(creds, 1):
+        for domain in ("imagev3", "image"):
             try:
                 signed_url = llm_failover._build_signed_ws_url_safe(ws_url, api_key, api_secret)
                 payload = {
@@ -486,7 +503,7 @@ async def _describe_image_with_spark_ws(
                     "payload": {
                         "message": {
                             "text": [
-                                {"role": "user", "content": img_b64, "content_type": "image"},
+                                {"role": "user", "content": ws_b64, "content_type": "image"},
                                 {"role": "user", "content": prompt, "content_type": "text"},
                             ]
                         }
@@ -523,11 +540,14 @@ async def _describe_image_with_spark_ws(
                 result_text, err_code = await asyncio.wait_for(_exchange(), timeout=timeout)
                 if result_text:
                     return result_text
+                if err_code:
+                    log.warning("spark image ws domain=%s cred#%d code=%s", domain, cred_idx, err_code)
                 if err_code in (10003, 10004, 11200) and domain == "imagev3":
                     continue
                 if err_code in (10005, 10105, 11200, 11201, 11202, 11203):
                     break
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                log.warning("spark image ws domain=%s cred#%d error=%s", domain, cred_idx, type(exc).__name__)
                 continue
     return None
 
@@ -1137,6 +1157,7 @@ async def _produce_reply_chunks(body: ChatBody, user_id: str) -> AsyncIterator[s
                             desc = await _describe_image_with_spark_ws(
                                 str(img.get("b64") or ""),
                                 vision_prompt,
+                                img_mime=str(img.get("mime") or "image/png"),
                             )
                             iname = str(img.get("name") or "image")
                             imime = str(img.get("mime") or "image/png")
@@ -1180,7 +1201,7 @@ async def assistant_chat(body: ChatBody, request: Request):
             media_type="text/event-stream",
             status_code=400,
         )
-    if not clean_messages(body.messages):
+    if not _clean_messages_with_attachments(body.messages, body.attachments):
         return StreamingResponse(
             iter([_sse({"error": "消息不能为空"})]),
             media_type="text/event-stream",
