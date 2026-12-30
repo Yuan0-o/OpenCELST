@@ -466,6 +466,7 @@ class _PremiumGoldButton extends StatelessWidget {
                           ],
                   ),
                   child: Stack(
+                    fit: StackFit.passthrough,
                     alignment: Alignment.center,
                     children: [
                       Positioned(

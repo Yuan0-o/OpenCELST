@@ -1270,5 +1270,199 @@ void main() {
       mgr.cancelDownload();
       expect(cancelledTags, contains('app_update'));
     });
+
+    test('resumable download recovers from repeated drops and disk offset resync',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('opencelst_multi_drop');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final fullBytes = List<int>.generate(200, (i) => (i * 7) % 251);
+      final fullSha = sha256.convert(fullBytes).toString();
+      var attempts = 0;
+      final seenRanges = <String?>[];
+      final partFile = File('${tmpDir.path}${Platform.pathSeparator}multi.exe.part');
+
+      final client = MockClient.streaming((req, body) async {
+        attempts++;
+        seenRanges.add(req.headers['range']);
+        if (attempts == 1) {
+          final ctrl = StreamController<List<int>>();
+          ctrl.add(fullBytes.sublist(0, 40));
+          ctrl.addError(const SocketException('drop 1'));
+          unawaited(ctrl.close());
+          return http.StreamedResponse(
+            ctrl.stream,
+            200,
+            contentLength: fullBytes.length,
+            headers: const {'etag': '"m1"'},
+          );
+        }
+        if (attempts == 2) {
+          // Simulate external/partial disk truncation before retry.
+          await partFile.writeAsBytes(fullBytes.sublist(0, 20), flush: true);
+          return http.StreamedResponse(
+            const Stream<List<int>>.empty(),
+            425,
+          );
+        }
+        if (attempts == 3) {
+          // After retry, offset must resync to 20 bytes on disk!
+          final ctrl = StreamController<List<int>>();
+          ctrl.add(fullBytes.sublist(20, 110));
+          ctrl.addError(const TlsException('transient tls reset'));
+          unawaited(ctrl.close());
+          return http.StreamedResponse(
+            ctrl.stream,
+            206,
+            contentLength: 90,
+            headers: {
+              'content-range': 'bytes 20-109/${fullBytes.length}',
+            },
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.value(fullBytes.sublist(110)),
+          206,
+          contentLength: fullBytes.length - 110,
+          headers: {
+            'content-range': 'bytes 110-${fullBytes.length - 1}/${fullBytes.length}',
+          },
+        );
+      });
+
+      final path = await downloadUpdatePackage(
+        url: 'https://example.com/multi.exe',
+        fileName: 'multi.exe',
+        expectedBytes: fullBytes.length,
+        expectedSha256: fullSha,
+        onProgress: (_, __, ___) {},
+        client: client,
+        directoryOverride: tmpDir.path,
+        retryDelay: Duration.zero,
+      );
+      expect(await File(path).readAsBytes(), fullBytes);
+      expect(seenRanges, [null, 'bytes=40-', 'bytes=20-', 'bytes=110-']);
+      expect(attempts, 4);
+    });
+
+    testWidgets(
+        'showAppUpdateDialog deduplicates open dialogs and auto-continues in background on barrier dismiss',
+        (tester) async {
+      final auth = _makeAuthController(releaseJson: _sampleRelease());
+      addTearDown(auth.dispose);
+
+      final progressEvents = <({bool showPopup, String? payload})>[];
+      final dlCompleter = Completer<String>();
+      final mgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: false,
+        platformKeyOverride: 'windows',
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          onProgress(300, 1000, 256 * 1024);
+          return dlCompleter.future;
+        },
+        installOverride: ({required filePath, required preferShizuku}) async =>
+            const UpdateInstallResult(ok: true),
+        progressNotificationOverride: ({
+          required tag,
+          required title,
+          required body,
+          progress,
+          max = 100,
+          indeterminate = false,
+          ongoing = true,
+          payload,
+          showPopup = false,
+        }) async {
+          progressEvents.add((showPopup: showPopup, payload: payload));
+        },
+        systemNotificationOverride: ({
+          required title,
+          required body,
+          payload,
+          tag,
+        }) async {},
+        cancelNotificationOverride: ({required tag}) async {},
+      );
+      addTearDown(mgr.dispose);
+
+      await mgr.checkForUpdates(authController: auth, force: true);
+      late BuildContext hostCtx;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) {
+                hostCtx = ctx;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+
+      unawaited(
+        showAppUpdateDialog(
+          hostCtx,
+          manager: mgr,
+          onOpenExternalUrl: (_) async {},
+          onCopyUrl: (_) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(mgr.isDialogOpen, isTrue);
+      expect(find.byKey(AppUpdateDialog.dialogKey), findsOneWidget);
+
+      // Calling showAppUpdateDialog again while open must be a no-op (no duplicate stack).
+      await showAppUpdateDialog(
+        hostCtx,
+        manager: mgr,
+        onOpenExternalUrl: (_) async {},
+        onCopyUrl: (_) async {},
+      );
+      await tester.pump();
+      expect(find.byKey(AppUpdateDialog.dialogKey), findsOneWidget);
+
+      // Start download, then dismiss dialog by tapping the barrier.
+      final dlFuture = mgr.startDownload(canAutoInstallNow: () => true);
+      await tester.pump();
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      expect(mgr.isDialogOpen, isFalse);
+      expect(mgr.runningInBackground, isTrue);
+      expect(progressEvents, isNotEmpty);
+      expect(progressEvents.last.showPopup, isTrue);
+      expect(progressEvents.last.payload, kAppUpdateProgressPayload);
+
+      // Re-opening dialog clears runningInBackground and shows current progress.
+      unawaited(
+        showAppUpdateDialog(
+          hostCtx,
+          manager: mgr,
+          onOpenExternalUrl: (_) async {},
+          onCopyUrl: (_) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(mgr.isDialogOpen, isTrue);
+      expect(mgr.runningInBackground, isFalse);
+      expect(find.byKey(AppUpdateDialog.dialogKey), findsOneWidget);
+
+      mgr.cancelDownload();
+      dlCompleter.complete('/tmp/unused.exe');
+      await dlFuture;
+    });
   });
 }

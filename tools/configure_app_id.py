@@ -1101,6 +1101,10 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "        releaseLocks()\n"
                         "        super.onDestroy()\n"
                         "    }\n\n"
+                        "    override fun onTimeout(startId: Int, fgsType: Int) {\n"
+                        "        releaseLocks()\n"
+                        "        stopSelf()\n"
+                        "    }\n\n"
                         "    private fun ensureChannel() {\n"
                         "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n"
                         "            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return\n"
@@ -1239,6 +1243,7 @@ def _configure_android(root: Path, app_id: str) -> None:
         perms_to_add = []
         for perm in (
             "android.permission.INTERNET",
+            "android.permission.ACCESS_WIFI_STATE",
             "android.permission.RECORD_AUDIO",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.REQUEST_INSTALL_PACKAGES",
@@ -1957,7 +1962,7 @@ def _configure_windows(root: Path, app_id: str) -> None:
     win_cpp = runner_dir / "flutter_window.cpp"
     if win_h.exists() and win_cpp.exists():
         cpp_existing = win_cpp.read_text(encoding="utf-8")
-        if "cv.opencelst.app/notifications" not in cpp_existing:
+        if "cv.opencelst.app/notifications" not in cpp_existing or "BringToForeground" not in cpp_existing:
             header_src = (
                 "#ifndef RUNNER_FLUTTER_WINDOW_H_\n"
                 "#define RUNNER_FLUTTER_WINDOW_H_\n\n"
@@ -1983,6 +1988,7 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "  LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,\n"
                 "                         LPARAM const lparam) noexcept override;\n\n"
                 " private:\n"
+                "  void BringToForeground();\n"
                 "  void ShowOrUpdateTrayNotification(const std::string& title,\n"
                 "                                    const std::string& body,\n"
                 "                                    const std::string& payload,\n"
@@ -2053,6 +2059,29 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "FlutterWindow::FlutterWindow(const flutter::DartProject& project)\n"
                 "    : project_(project) {}\n\n"
                 "FlutterWindow::~FlutterWindow() {}\n\n"
+                "void FlutterWindow::BringToForeground() {\n"
+                "  HWND hwnd = GetHandle();\n"
+                "  if (!hwnd) return;\n"
+                "  if (::IsIconic(hwnd)) {\n"
+                "    ::ShowWindow(hwnd, SW_RESTORE);\n"
+                "  } else {\n"
+                "    ::ShowWindow(hwnd, SW_SHOW);\n"
+                "  }\n"
+                "  HWND fg = ::GetForegroundWindow();\n"
+                "  const DWORD fg_tid = fg ? ::GetWindowThreadProcessId(fg, nullptr) : 0;\n"
+                "  const DWORD cur_tid = ::GetCurrentThreadId();\n"
+                "  const bool attached = (fg_tid != 0 && fg_tid != cur_tid &&\n"
+                "                         ::AttachThreadInput(fg_tid, cur_tid, TRUE) != 0);\n"
+                "  ::BringWindowToTop(hwnd);\n"
+                "  ::SetForegroundWindow(hwnd);\n"
+                "  ::SetActiveWindow(hwnd);\n"
+                "  if (attached) {\n"
+                "    ::AttachThreadInput(fg_tid, cur_tid, FALSE);\n"
+                "  }\n"
+                "  if (flutter_controller_ && flutter_controller_->view()) {\n"
+                "    ::SetFocus(flutter_controller_->view()->GetNativeWindow());\n"
+                "  }\n"
+                "}\n\n"
                 "void FlutterWindow::ShowOrUpdateTrayNotification(const std::string& title,\n"
                 "                                                 const std::string& body,\n"
                 "                                                 const std::string& payload,\n"
@@ -2241,20 +2270,18 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "      break;\n"
                 "    case kUpdateTrayCallbackMessage: {\n"
                 "      const UINT evt = static_cast<UINT>(LOWORD(lparam));\n"
-                "      if (evt == NIN_BALLOONUSERCLICK || evt == WM_LBUTTONUP ||\n"
+                "      if (evt == NIN_BALLOONUSERCLICK || evt == NIN_SELECT ||\n"
+                "          evt == NIN_KEYSELECT || evt == WM_LBUTTONUP ||\n"
                 "          evt == WM_LBUTTONDBLCLK) {\n"
-                "        if (::IsIconic(hwnd)) {\n"
-                "          ::ShowWindow(hwnd, SW_RESTORE);\n"
-                "        } else {\n"
-                "          ::ShowWindow(hwnd, SW_SHOW);\n"
-                "        }\n"
-                "        ::SetForegroundWindow(hwnd);\n"
-                "        ::BringWindowToTop(hwnd);\n"
-                "        if (notify_channel_ && !last_notify_payload_.empty()) {\n"
+                "        BringToForeground();\n"
+                "        if (notify_channel_ && tray_icon_added_) {\n"
+                "          const std::string payload =\n"
+                "              !last_notify_payload_.empty()\n"
+                "                  ? last_notify_payload_\n"
+                '                  : std::string("app_update_progress");\n'
                 "          notify_channel_->InvokeMethod(\n"
                 '              "onNotificationTap",\n'
-                "              std::make_unique<flutter::EncodableValue>(\n"
-                "                  last_notify_payload_));\n"
+                "              std::make_unique<flutter::EncodableValue>(payload));\n"
                 "        }\n"
                 "      }\n"
                 "      return 0;\n"

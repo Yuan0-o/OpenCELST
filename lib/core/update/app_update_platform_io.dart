@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -247,13 +248,17 @@ class _ResumableTruncatedException implements Exception {
 }
 
 bool _isRetryableHttpStatus(int statusCode) {
-  return statusCode == 408 || statusCode == 429 || statusCode >= 500;
+  return statusCode == 408 ||
+      statusCode == 425 ||
+      statusCode == 429 ||
+      statusCode >= 500;
 }
 
 bool _isRetryableTransportError(Object error) {
   return error is SocketException ||
       error is HttpException ||
       error is HandshakeException ||
+      error is TlsException ||
       error is TimeoutException ||
       error is http.ClientException ||
       error is _ResumableTruncatedException;
@@ -336,9 +341,9 @@ Future<String> downloadUpdatePackage({
   UpdateCancelToken? cancelToken,
   http.Client? client,
   String? directoryOverride,
-  int maxRetries = 8,
+  int maxRetries = 15,
   Duration retryDelay = const Duration(seconds: 1),
-  Duration maxRetryDelay = const Duration(seconds: 8),
+  Duration maxRetryDelay = const Duration(seconds: 12),
   Duration connectTimeout = const Duration(seconds: 25),
   Duration stallTimeout = const Duration(seconds: 20),
   void Function(String host)? onTransportFailure,
@@ -364,7 +369,7 @@ Future<String> downloadUpdatePackage({
 
   final wantHash = (expectedSha256 ?? '').trim().toLowerCase();
   final safeMaxRetries = maxRetries < 0 ? 0 : maxRetries;
-  final maxTotalAttempts = safeMaxRetries + 12;
+  final maxTotalAttempts = math.max(safeMaxRetries * 4, 64);
 
   Future<void> cleanupOnFailure() async {
     try {
@@ -432,16 +437,20 @@ Future<String> downloadUpdatePackage({
         throw const UpdateDownloadCancelledException();
       }
 
+      if (offset > 0) {
+        offset = await partFile.exists() ? await partFile.length() : 0;
+      }
+
       totalAttempts++;
       final attemptStartOffset = offset;
       final ownsAttemptClient = client == null;
-      final bypassCf = bypassCfAfterFailures && consecutiveFailures >= 2;
+      final bypassCf = bypassCfAfterFailures && consecutiveFailures >= 1;
       final attemptClient = client ??
           _createAttemptHttpClient(
             connectTimeout: connectTimeout,
             bypassCf: bypassCf,
           );
-      IOSink? sink;
+      RandomAccessFile? raf;
       StreamSubscription<List<int>>? sub;
       Timer? stallTimer;
       VoidCallback? cancelHook;
@@ -510,7 +519,7 @@ Future<String> downloadUpdatePackage({
             }
             final newEtag = _headerValue(response.headers, 'etag')?.trim();
             if (newEtag != null && newEtag.isNotEmpty) etag = newEtag;
-            sink = partFile.openWrite(mode: FileMode.append);
+            raf = await partFile.open(mode: FileMode.append);
           }
         } else if (status == 200) {
           offset = 0;
@@ -530,7 +539,7 @@ Future<String> downloadUpdatePackage({
             knownTotal = expectedBytes;
           }
           await deletePartOnly();
-          sink = partFile.openWrite(mode: FileMode.write);
+          raf = await partFile.open(mode: FileMode.write);
         } else if (status >= 200 && status < 300) {
           offset = 0;
           lastSampleBytes = 0;
@@ -542,7 +551,7 @@ Future<String> downloadUpdatePackage({
             knownTotal = headerLen;
           }
           await deletePartOnly();
-          sink = partFile.openWrite(mode: FileMode.write);
+          raf = await partFile.open(mode: FileMode.write);
         } else {
           throw HttpException('下载失败（HTTP $status）', uri: uri);
         }
@@ -592,9 +601,17 @@ Future<String> downloadUpdatePackage({
               }
               if (chunk.isEmpty) return;
               resetStallTimer();
-              sink?.add(chunk);
-              offset += chunk.length;
-              emitProgress();
+              try {
+                raf?.writeFromSync(chunk);
+                offset += chunk.length;
+                emitProgress();
+              } catch (writeErr, writeSt) {
+                stallTimer?.cancel();
+                sub?.cancel();
+                if (!completer.isCompleted) {
+                  completer.completeError(writeErr, writeSt);
+                }
+              }
             },
             onError: (Object error, StackTrace st) {
               stallTimer?.cancel();
@@ -620,11 +637,11 @@ Future<String> downloadUpdatePackage({
             throw const UpdateDownloadCancelledException();
           }
 
-          final activeSink = sink;
-          sink = null;
-          if (activeSink != null) {
-            await activeSink.flush();
-            await activeSink.close();
+          final activeRaf = raf;
+          raf = null;
+          if (activeRaf != null) {
+            await activeRaf.flush();
+            await activeRaf.close();
           }
           emitProgress(force: true);
 
@@ -639,14 +656,14 @@ Future<String> downloadUpdatePackage({
         stallTimer?.cancel();
         await sub?.cancel();
         sub = null;
-        final activeSink = sink;
-        sink = null;
-        if (activeSink != null) {
+        final activeRaf = raf;
+        raf = null;
+        if (activeRaf != null) {
           try {
-            await activeSink.flush();
+            await activeRaf.flush();
           } catch (_) {}
           try {
-            await activeSink.close();
+            await activeRaf.close();
           } catch (_) {}
         }
 
@@ -700,14 +717,14 @@ Future<String> downloadUpdatePackage({
           cancelToken?.detach(hook);
         }
         await sub?.cancel();
-        final activeSink = sink;
-        sink = null;
-        if (activeSink != null) {
+        final activeRaf = raf;
+        raf = null;
+        if (activeRaf != null) {
           try {
-            await activeSink.flush();
+            await activeRaf.flush();
           } catch (_) {}
           try {
-            await activeSink.close();
+            await activeRaf.close();
           } catch (_) {}
         }
         if (ownsAttemptClient) {

@@ -16,17 +16,22 @@ Future<void> showAppUpdateDialog(
   required Future<void> Function(String url) onCopyUrl,
   bool Function()? canAutoInstallNow,
 }) async {
+  if (manager.isDialogOpen) return;
   manager.markDialogOpened();
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    builder: (_) => AppUpdateDialog(
-      manager: manager,
-      onOpenExternalUrl: onOpenExternalUrl,
-      onCopyUrl: onCopyUrl,
-      canAutoInstallNow: canAutoInstallNow,
-    ),
-  );
+  try {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => AppUpdateDialog(
+        manager: manager,
+        onOpenExternalUrl: onOpenExternalUrl,
+        onCopyUrl: onCopyUrl,
+        canAutoInstallNow: canAutoInstallNow,
+      ),
+    );
+  } finally {
+    manager.markDialogClosed();
+  }
 }
 
 class AppUpdateDialog extends StatelessWidget {

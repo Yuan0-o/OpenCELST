@@ -60,11 +60,23 @@ class _PressableScaleState extends State<PressableScale> {
           : null,
       onPointerUp: (_) => _setPressed(false),
       onPointerCancel: (_) => _setPressed(false),
-      child: AnimatedScale(
-        scale: (_pressed && widget.enabled && !disableAnim) ? 0.96 : 1.0,
-        duration: const Duration(milliseconds: 220),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(
+          end: (_pressed && widget.enabled && !disableAnim) ? 0.96 : 1.0,
+        ),
+        duration: disableAnim
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
         curve: Curves.easeOutBack,
         child: widget.child,
+        builder: (context, value, child) {
+          return Transform.scale(
+            scale: value,
+            alignment: Alignment.center,
+            transformHitTests: false,
+            child: child,
+          );
+        },
       ),
     );
   }

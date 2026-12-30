@@ -374,20 +374,25 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     }
   }
 
+  void _flushPendingNotificationUpdateDialogIfReady() {
+    if (!_pendingNotificationUpdateDialog || _isInActiveExam || !mounted) {
+      return;
+    }
+    _pendingNotificationUpdateDialog = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_isInActiveExam) {
+        _openPendingUpdateDialogNow();
+      }
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _assistantController.setAppLifecycleState(state);
     _updateManager.setAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       _handleAppForegrounded(triggerSync: false);
-      if (_pendingNotificationUpdateDialog && !_isInActiveExam) {
-        _pendingNotificationUpdateDialog = false;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && !_isInActiveExam) {
-            _openPendingUpdateDialogNow();
-          }
-        });
-      }
+      _flushPendingNotificationUpdateDialogIfReady();
       if (_authController.isAuthenticated) {
         unawaited(
           _authController.verifySessionIfNeeded(
@@ -545,7 +550,13 @@ class _OpenCelstAppState extends State<OpenCelstApp>
 
   void _openPendingUpdateDialogNow() {
     final ctx = _navigatorKey.currentContext;
-    if (!mounted || _updateDialogShowing || ctx == null || !ctx.mounted) return;
+    if (!mounted ||
+        _updateDialogShowing ||
+        _updateManager.isDialogOpen ||
+        ctx == null ||
+        !ctx.mounted) {
+      return;
+    }
     _updateDialogShowing = true;
     showAppUpdateDialog(
       ctx,
@@ -1064,6 +1075,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 },
                 onBack: () {
                   setState(() => _route = _AppRoute.home);
+                  _flushPendingNotificationUpdateDialogIfReady();
                   _maybeShowPendingReadyPaperDialog();
                 },
                 onConfirmed: (vol, recVol) {
@@ -1093,6 +1105,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 },
                 onExit: () {
                   setState(() => _route = _AppRoute.home);
+                  _flushPendingNotificationUpdateDialogIfReady();
                   _maybeShowPendingReadyPaperDialog();
                 },
               ),
@@ -1118,6 +1131,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 },
                 onHome: () {
                   setState(() => _route = _AppRoute.home);
+                  _flushPendingNotificationUpdateDialogIfReady();
                   _maybeShowPendingReadyPaperDialog();
                 },
               ),

@@ -1150,7 +1150,16 @@ void main() {
     await mouseClickEdgeWithJitter(const ValueKey('win-elevated'));
     await mouseClickEdgeWithJitter(const ValueKey('win-outlined'));
 
-    expect(filledTaps, 1);
+    // Also verify extreme outer edge click (transformHitTests: false on PressableScale)
+    final filledRect = tester.getRect(find.byKey(const ValueKey('win-filled')));
+    final extremeEdge = Offset(filledRect.left + 2, filledRect.center.dy);
+    final edgeGesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await edgeGesture.down(extremeEdge);
+    await tester.pump(const Duration(milliseconds: 80));
+    await edgeGesture.up();
+    await tester.pumpAndSettle();
+
+    expect(filledTaps, 2);
     expect(glassTaps, 1);
     expect(tintedTaps, 1);
     expect(elevatedTaps, 1);

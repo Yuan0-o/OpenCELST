@@ -422,11 +422,16 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn('"shell32.lib"', cmake.read_text(encoding="utf-8"))
             h_txt = win_h.read_text(encoding="utf-8")
             self.assertIn("NOTIFYICONDATAW", h_txt)
+            self.assertIn("BringToForeground", h_txt)
             self.assertIn("notify_channel_", h_txt)
             self.assertIn("updater_channel_", h_txt)
             cpp_txt = win_cpp.read_text(encoding="utf-8")
             self.assertIn("Shell_NotifyIconW", cpp_txt)
+            self.assertIn("BringToForeground", cpp_txt)
+            self.assertIn("AttachThreadInput", cpp_txt)
+            self.assertIn("SetFocus", cpp_txt)
             self.assertIn("NIN_BALLOONUSERCLICK", cpp_txt)
+            self.assertIn("NIN_SELECT", cpp_txt)
             self.assertIn("SetThreadExecutionState", cpp_txt)
             self.assertIn("cv.opencelst.app/notifications", cpp_txt)
             self.assertIn("cv.opencelst.app/updater", cpp_txt)
@@ -454,12 +459,25 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
                 "}\n",
                 encoding="utf-8",
             )
+            manifest = root / "android" / "app" / "src" / "main" / "AndroidManifest.xml"
+            manifest.write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <application android:label="opencelst"></application>\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
             mod._configure_android(root, "cv.opencelst.app")
             upgraded = ma.read_text(encoding="utf-8")
             self.assertIn("saveFileToDownloads", upgraded)
             self.assertIn("deleteDownloadedFile", upgraded)
             self.assertIn("MediaStore.Downloads.IS_PENDING", upgraded)
             self.assertIn("ioExecutor", upgraded)
+            fgs = ma.parent / "UpdateForegroundService.kt"
+            self.assertIn("override fun onTimeout", fgs.read_text(encoding="utf-8"))
+            self.assertIn(
+                "android.permission.ACCESS_WIFI_STATE",
+                manifest.read_text(encoding="utf-8"),
+            )
 
     def test_apply_macos_brand_icons_and_verify(self) -> None:
         logo_path = REPO_ROOT / "assets" / "brand" / "logo.png"

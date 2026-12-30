@@ -113,6 +113,7 @@ class AppUpdateManager extends ChangeNotifier {
   String _statusMessage = '';
   String? _errorMessage;
   bool _runningInBackground = false;
+  bool _dialogOpen = false;
   bool _isAppInOsBackground = false;
   bool _backgroundTaskStarted = false;
   int _lastProgressNotifMs = -10000;
@@ -172,6 +173,7 @@ class AppUpdateManager extends ChangeNotifier {
   String get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   bool get runningInBackground => _runningInBackground;
+  bool get isDialogOpen => _dialogOpen;
 
   double? get progress {
     if (_totalBytes <= 0) return null;
@@ -341,6 +343,20 @@ class AppUpdateManager extends ChangeNotifier {
       body = parts.join(' · ');
     }
 
+    if (isAndroid && progressNotificationOverride == null) {
+      unawaited(
+        updateUpdateBackgroundTask(
+          title: title,
+          body: body,
+          progress: pct,
+          max: 100,
+          indeterminate: pct == null || _phase == AppUpdatePhase.verifying,
+          payload: kAppUpdateProgressPayload,
+        ),
+      );
+      return;
+    }
+
     final shouldNotify =
         _runningInBackground || _isAppInOsBackground || isAndroid;
     if (shouldNotify) {
@@ -354,18 +370,6 @@ class AppUpdateManager extends ChangeNotifier {
           ongoing: true,
           payload: kAppUpdateProgressPayload,
           showPopup: showPopup,
-        ),
-      );
-    }
-    if (isAndroid && progressNotificationOverride == null) {
-      unawaited(
-        updateUpdateBackgroundTask(
-          title: title,
-          body: body,
-          progress: pct,
-          max: 100,
-          indeterminate: pct == null || _phase == AppUpdatePhase.verifying,
-          payload: kAppUpdateProgressPayload,
         ),
       );
     }
@@ -800,25 +804,46 @@ class AppUpdateManager extends ChangeNotifier {
                 _emitProgressNotification();
               },
             );
-        try {
-          path = await attempt(target.url);
-        } on UpdateDownloadCancelledException {
-          rethrow;
-        } catch (_) {
-          final fbUrl = target.fallbackUrl;
-          if (token.isCancelled ||
-              fbUrl == null ||
-              fbUrl.isEmpty ||
-              fbUrl == target.url) {
-            rethrow;
+        final fbUrl = target.fallbackUrl?.trim();
+        final candidateUrls = <String>[
+          target.url,
+          if (fbUrl != null && fbUrl.isNotEmpty && fbUrl != target.url) ...[
+            fbUrl,
+            target.url,
+          ],
+        ];
+        Object? lastError;
+        String? completedPath;
+        for (var i = 0; i < candidateUrls.length; i++) {
+          final currentUrl = candidateUrls[i];
+          if (i > 0) {
+            if (token.isCancelled) {
+              throw const UpdateDownloadCancelledException();
+            }
+            _receivedBytes = 0;
+            _bytesPerSecond = 0;
+            _statusMessage = i == 1
+                ? '主线路不可用，正在切换备用线路下载…'
+                : '备用线路中断，正在重新连接主线路…';
+            _safeNotify();
+            _emitProgressNotification(force: true);
           }
-          _receivedBytes = 0;
-          _bytesPerSecond = 0;
-          _statusMessage = '主线路不可用，正在切换备用线路下载…';
-          _safeNotify();
-          _emitProgressNotification(force: true);
-          path = await attempt(fbUrl);
+          try {
+            completedPath = await attempt(currentUrl);
+            break;
+          } on UpdateDownloadCancelledException {
+            rethrow;
+          } catch (e) {
+            lastError = e;
+            if (token.isCancelled || i + 1 >= candidateUrls.length) {
+              rethrow;
+            }
+          }
         }
+        if (completedPath == null) {
+          throw lastError ?? const FormatException('下载安装包失败，请检查网络后重试');
+        }
+        path = completedPath;
       }
 
       if (token.isCancelled || _disposed) {
@@ -923,9 +948,17 @@ class AppUpdateManager extends ChangeNotifier {
   }
 
   void markDialogOpened() {
+    _dialogOpen = true;
     if (_runningInBackground) {
       _runningInBackground = false;
       _safeNotify();
+    }
+  }
+
+  void markDialogClosed() {
+    _dialogOpen = false;
+    if (isBusyDownloading && !_runningInBackground && !_disposed) {
+      continueInBackground();
     }
   }
 
