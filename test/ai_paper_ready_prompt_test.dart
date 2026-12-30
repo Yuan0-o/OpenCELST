@@ -486,6 +486,155 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(mgr2.pendingReadyPrompt, isNull);
     });
+
+    test(
+        'trackStartedJob persists active job across cold restart and untrackCancelledJob clears it',
+        () async {
+      final keyPool = XfKeyPool();
+      final svc = _FakeAiPaperService(keyPool);
+      await svc.saveConfig(
+        const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'),
+      );
+
+      final mgr1 = BackgroundPaperJobManager(
+        service: svc,
+        systemNotificationOverride: ({
+          required title,
+          required body,
+          payload,
+          tag,
+        }) async {},
+      );
+      addTearDown(mgr1.dispose);
+      mgr1.trackStartedJob(
+        jobId: 'job-track-1',
+        section: 'part_a',
+        difficulty: 'challenge',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(mgr1.activeJobs.length, 1);
+      expect(mgr1.activeJobs.first.jobId, 'job-track-1');
+
+      // Cold restart sees persisted active job without prior syncNow().
+      final paper = _makePaper('paper-track-1', '跟踪重启测试卷');
+      svc.papersByJobId['job-track-1'] = paper;
+      svc.jobsResponse = [
+        {
+          'job_id': 'job-track-1',
+          'paper_id': paper.id,
+          'section': 'part_a',
+          'status': 'succeeded',
+          'progress': 100,
+          'message': '已完成',
+        },
+      ];
+      final notifications = <String>[];
+      final mgr2 = BackgroundPaperJobManager(
+        service: svc,
+        systemNotificationOverride: ({
+          required title,
+          required body,
+          payload,
+          tag,
+        }) async {
+          notifications.add(title);
+        },
+      );
+      addTearDown(mgr2.dispose);
+      await mgr2.loadCachedSnapshot();
+      await mgr2.syncNow();
+      expect(notifications.length, 1);
+      expect(mgr2.pendingReadyPrompt?.paper.id, 'paper-track-1');
+      expect(mgr2.pendingReadyPrompt?.jobId, 'job-track-1');
+
+      // Tracking a second job then untracking clears activeJobs and cache.
+      mgr2.trackStartedJob(jobId: 'job-cancel-1', section: 'full');
+      await Future<void>.delayed(Duration.zero);
+      expect(mgr2.activeJobs.any((j) => j.jobId == 'job-cancel-1'), isTrue);
+
+      mgr2.untrackCancelledJob('job-cancel-1');
+      await Future<void>.delayed(Duration.zero);
+      expect(mgr2.activeJobs.any((j) => j.jobId == 'job-cancel-1'), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('opencelst_active_paper_job_v1'), isNull);
+    });
+
+    test(
+        'recordCompletedPaper with jobId clears active job, includes jobId in payload, and persists prompt',
+        () async {
+      final keyPool = XfKeyPool();
+      final svc = _FakeAiPaperService(keyPool);
+      await svc.saveConfig(
+        const AiPaperConfig(apiBaseUrl: 'https://api.opencelst.cv'),
+      );
+      final notifications = <Map<String, String?>>[];
+      final mgr = BackgroundPaperJobManager(
+        service: svc,
+        systemNotificationOverride: ({
+          required title,
+          required body,
+          payload,
+          tag,
+        }) async {
+          notifications.add({
+            'title': title,
+            'body': body,
+            'payload': payload,
+            'tag': tag,
+          });
+        },
+      );
+      addTearDown(mgr.dispose);
+
+      mgr.trackStartedJob(jobId: 'job-fg-done', section: 'full');
+      expect(mgr.activeJobs.length, 1);
+
+      final paper = _makePaper('paper-fg-done', '前台完成卷');
+      mgr.recordCompletedPaper(
+        paper: paper,
+        section: 'full',
+        jobId: 'job-fg-done',
+        sendSystemNotification: true,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(mgr.activeJobs, isEmpty);
+      expect(notifications.length, 1);
+      final payload =
+          jsonDecode(notifications.first['payload']!) as Map<String, dynamic>;
+      expect(payload['type'], 'paper_ready');
+      expect(payload['jobId'], 'job-fg-done');
+      expect(payload['paperId'], 'paper-fg-done');
+      expect(payload['section'], 'full');
+
+      final prefs = await SharedPreferences.getInstance();
+      final rawPending = prefs.getString('opencelst_pending_paper_prompt_v1');
+      expect(rawPending, isNotNull);
+      final decodedPending = jsonDecode(rawPending!) as Map<String, dynamic>;
+      expect(decodedPending['job_id'], 'job-fg-done');
+      expect(decodedPending['paper_id'], 'paper-fg-done');
+    });
+
+    test('AiGenerationCancelToken exposes backendJobId and invokes listener',
+        () {
+      final token = AiGenerationCancelToken();
+      final seen = <String>[];
+      token.onBackendJobId(seen.add);
+      expect(token.backendJobId, isNull);
+
+      token.setBackendJobId('  job-tok-1  ');
+      expect(token.backendJobId, 'job-tok-1');
+      expect(seen, ['job-tok-1']);
+
+      // Setting the same jobId does not re-fire.
+      token.setBackendJobId('job-tok-1');
+      expect(seen, ['job-tok-1']);
+
+      // Registering a listener after jobId is already set invokes immediately.
+      final lateSeen = <String>[];
+      token.onBackendJobId(lateSeen.add);
+      expect(lateSeen, ['job-tok-1']);
+    });
   });
 
   group('AiPaperReadyDialog', () {

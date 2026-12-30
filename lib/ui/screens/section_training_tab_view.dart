@@ -10,6 +10,7 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/auth/xf_key_pool.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
+import '../../core/notifications/local_notification_service.dart';
 import '../../core/papers/paper_repository.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
@@ -918,6 +919,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     bool continuedInBackground = false;
     bool markedDialogOpen = false;
     CelstPaper? completedPaper;
+    var completedJobId = '';
     String? proError;
 
     void cancelGen({bool clear = true}) {
@@ -926,8 +928,12 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
       final tok = activeToken;
       activeToken = null;
       if (tok != null) {
+        final jid = tok.backendJobId ?? '';
         tok.cancel();
         if (identical(_cancelToken, tok)) _cancelToken = null;
+        if (completedPaper == null && jid.isNotEmpty) {
+          widget.backgroundJobManager?.untrackCancelledJob(jid);
+        }
       }
       if (clear && mounted && (_generating || _aiProgress != null)) {
         setState(() {
@@ -1074,7 +1080,15 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                     onPressed: _generating
                         ? null
                         : () async {
+                            unawaited(requestLocalNotificationPermission());
                             final token = AiGenerationCancelToken();
+                            token.onBackendJobId((jid) {
+                              widget.backgroundJobManager?.trackStartedJob(
+                                jobId: jid,
+                                section: examSectionKey(section),
+                                difficulty: selectedDifficulty.code,
+                              );
+                            });
                             final seq = ++_genSeq;
                             activeToken = token;
                             _cancelToken = token;
@@ -1134,6 +1148,15 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                               widget.paperCache[paper.id] = paper;
                               widget.onAiSectionPaperGenerated?.call(paper);
                               completedPaper = paper;
+                              completedJobId = token.backendJobId ?? '';
+                              elapsedTimer?.cancel();
+                              elapsedTimer = null;
+                              if (identical(activeToken, token)) {
+                                activeToken = null;
+                              }
+                              if (identical(_cancelToken, token)) {
+                                _cancelToken = null;
+                              }
                               final entry = OnlinePaperEntry(
                                 id: paper.id,
                                 title: paper.title,
@@ -1165,6 +1188,11 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                   !mounted) {
                                 return;
                               }
+                              final failedJid = token.backendJobId ?? '';
+                              if (failedJid.isNotEmpty) {
+                                widget.backgroundJobManager
+                                    ?.untrackCancelledJob(failedJid);
+                              }
                               proError = e.message;
                               unawaited(widget.authController?.refreshMe());
                               setState(() {
@@ -1177,6 +1205,11 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                   _genSeq != seq ||
                                   !mounted) {
                                 return;
+                              }
+                              final failedJid = token.backendJobId ?? '';
+                              if (failedJid.isNotEmpty) {
+                                widget.backgroundJobManager
+                                    ?.untrackCancelledJob(failedJid);
                               }
                               elapsedSec = DateTime.now()
                                   .difference(startedAt)
@@ -1235,10 +1268,12 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         widget.backgroundJobManager?.recordCompletedPaper(
           paper: finished,
           section: examSectionKey(section),
+          jobId: completedJobId,
           sendSystemNotification: true,
         );
         if (widget.handleReadyPaperPrompt) {
           widget.backgroundJobManager?.markPromptHandled(
+            jobId: completedJobId,
             paperId: finished.id,
           );
         }

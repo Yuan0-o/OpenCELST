@@ -355,6 +355,45 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     return '';
   }
 
+  void trackStartedJob({
+    required String jobId,
+    String section = 'full',
+    String difficulty = 'standard',
+  }) {
+    final jid = jobId.trim();
+    if (jid.isEmpty) return;
+    final resolvedSec = examSectionKey(parseExamSectionKey(section));
+    _cachedActiveJobIds.add(jid);
+    if (!_jobs.any((j) => j.jobId == jid)) {
+      _jobs.insert(
+        0,
+        BackgroundPaperJob(
+          jobId: jid,
+          paperId: '',
+          section: resolvedSec,
+          difficulty: difficulty,
+          status: BackgroundJobStatus.running,
+          progress: 4,
+          message: '正在后台生成...',
+        ),
+      );
+    }
+    unawaited(_persistActiveAndNotified());
+    notifyListeners();
+  }
+
+  void untrackCancelledJob(String jobId) {
+    final jid = jobId.trim();
+    if (jid.isEmpty) return;
+    _cachedActiveJobIds.remove(jid);
+    final beforeLen = _jobs.length;
+    _jobs.removeWhere((j) => j.jobId == jid);
+    if (_jobs.length != beforeLen) {
+      unawaited(_persistActiveAndNotified());
+      notifyListeners();
+    }
+  }
+
   bool _recordCompletedPaperInternal({
     required CelstPaper paper,
     required String section,
@@ -365,6 +404,8 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     final jid = _resolveJobIdForPaper(paper.id, jobId);
     if (jid.isNotEmpty) {
       _downloadedPapers[jid] = paper;
+      _cachedActiveJobIds.remove(jid);
+      _jobs.removeWhere((j) => j.jobId == jid && j.isActive);
     }
 
     final alreadyNotified =

@@ -21,6 +21,7 @@ import '../../core/history/exam_history_store.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
 import '../../core/navigation/online_assessment_router.dart';
+import '../../core/notifications/local_notification_service.dart';
 import '../../core/papers/paper_repository.dart';
 import '../../core/update/app_update_manager.dart';
 import '../../core/update/external_url_opener.dart';
@@ -1367,6 +1368,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bool continuedInBackground = false;
     bool markedDialogOpen = false;
     CelstPaper? completedPaper;
+    var completedJobId = '';
     String? proRequiredMessage;
 
     void cancelActiveGeneration({bool clearState = true}) {
@@ -1375,9 +1377,13 @@ class _HomeScreenState extends State<HomeScreen> {
       final token = activeToken;
       activeToken = null;
       if (token != null) {
+        final jid = token.backendJobId ?? '';
         token.cancel();
         if (identical(_aiCancelToken, token)) {
           _aiCancelToken = null;
+        }
+        if (completedPaper == null && jid.isNotEmpty) {
+          widget.backgroundJobManager?.untrackCancelledJob(jid);
         }
       }
       if (clearState && mounted && (_generatingPaper || _aiProgress != null)) {
@@ -1521,7 +1527,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     onPressed: _generatingPaper
                         ? null
                         : () async {
+                            unawaited(requestLocalNotificationPermission());
                             final token = AiGenerationCancelToken();
+                            token.onBackendJobId((jid) {
+                              widget.backgroundJobManager?.trackStartedJob(
+                                jobId: jid,
+                                section: 'full',
+                                difficulty: selectedDifficulty.code,
+                              );
+                            });
                             final seq = ++_aiGenerationSeq;
                             activeToken = token;
                             _aiCancelToken = token;
@@ -1577,6 +1591,15 @@ class _HomeScreenState extends State<HomeScreen> {
                               }
                               _sessionGeneratedAiPaperIds.add(paper.id);
                               completedPaper = paper;
+                              completedJobId = token.backendJobId ?? '';
+                              elapsedTimer?.cancel();
+                              elapsedTimer = null;
+                              if (identical(activeToken, token)) {
+                                activeToken = null;
+                              }
+                              if (identical(_aiCancelToken, token)) {
+                                _aiCancelToken = null;
+                              }
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = null;
@@ -1603,6 +1626,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                   !mounted) {
                                 return;
                               }
+                              final failedJid = token.backendJobId ?? '';
+                              if (failedJid.isNotEmpty) {
+                                widget.backgroundJobManager
+                                    ?.untrackCancelledJob(failedJid);
+                              }
                               proRequiredMessage = e.message;
                               unawaited(widget.authController?.refreshMe());
                               setState(() {
@@ -1615,6 +1643,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                   _aiGenerationSeq != seq ||
                                   !mounted) {
                                 return;
+                              }
+                              final failedJid = token.backendJobId ?? '';
+                              if (failedJid.isNotEmpty) {
+                                widget.backgroundJobManager
+                                    ?.untrackCancelledJob(failedJid);
                               }
                               elapsedSec = DateTime.now()
                                   .difference(startedAt)
@@ -1672,10 +1705,12 @@ class _HomeScreenState extends State<HomeScreen> {
         widget.backgroundJobManager?.recordCompletedPaper(
           paper: finished,
           section: 'full',
+          jobId: completedJobId,
           sendSystemNotification: true,
         );
         if (widget.handleReadyPaperPrompt) {
           widget.backgroundJobManager?.markPromptHandled(
+            jobId: completedJobId,
             paperId: finished.id,
           );
         }

@@ -413,6 +413,8 @@ class ActivePaperJobExistsException implements Exception {
 class AiGenerationCancelToken {
   bool _cancelled = false;
   bool _detached = false;
+  String? _backendJobId;
+  void Function(String jobId)? _onBackendJobId;
   final List<void Function()> _listeners = [];
 
   bool get isCancelled => _cancelled;
@@ -420,6 +422,23 @@ class AiGenerationCancelToken {
   /// True when the caller detached to let the server job keep running in the
   /// background without posting `/cancel`.
   bool get isDetached => _detached;
+
+  String? get backendJobId => _backendJobId;
+
+  void setBackendJobId(String jobId) {
+    final trimmed = jobId.trim();
+    if (trimmed.isEmpty || _backendJobId == trimmed) return;
+    _backendJobId = trimmed;
+    _onBackendJobId?.call(trimmed);
+  }
+
+  void onBackendJobId(void Function(String jobId)? listener) {
+    _onBackendJobId = listener;
+    final current = _backendJobId;
+    if (listener != null && current != null && current.isNotEmpty) {
+      listener(current);
+    }
+  }
 
   void addListener(void Function() listener) {
     if (_cancelled) {
@@ -1870,6 +1889,7 @@ class AiPaperService {
           throw StateError('出卷任务缺少 job_id');
         }
         activeJobId = jobId;
+        cancelToken?.setBackendJobId(jobId);
         exitGuard.updateJobId(jobId);
         await _saveActiveJobRef(jobId);
         if (cancelToken?.isCancelled == true && cancelToken?.isDetached != true) {

@@ -215,6 +215,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _sessionWatchdogTimer = null;
   }
 
+  bool get _isInTestBinding => WidgetsBinding.instance.runtimeType
+      .toString()
+      .contains('TestWidgetsFlutterBinding');
+
   @override
   void initState() {
     super.initState();
@@ -263,9 +267,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     ]).then((_) async {
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
-        final inTestBinding = WidgetsBinding.instance.runtimeType
-            .toString()
-            .contains('TestWidgetsFlutterBinding');
+        final inTestBinding = _isInTestBinding;
         unawaited(
           _themeController.refreshFeaturedTheme(
             apiBase,
@@ -405,10 +407,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
-        final inTestBinding = WidgetsBinding.instance.runtimeType
-            .toString()
-            .contains('TestWidgetsFlutterBinding');
-        if (!kIsWeb && !inTestBinding) {
+        if (!kIsWeb && !_isInTestBinding) {
           unawaited(
             CfIpAccelerator.shared.warmupIfNeeded(apiBaseUrl: apiBase),
           );
