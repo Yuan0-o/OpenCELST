@@ -780,4 +780,227 @@ void main() {
     expect(find.text('恢复购买'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'openProMembershipPage deduplicates concurrent pushes on the same Navigator',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000801',
+        'username': 'ActivePro',
+        'avatar_initial': 'A',
+        'is_pro': true,
+        'pro_permanent': true,
+        'pro_status': 'permanent',
+        'created_at': 1760000000,
+      },
+    );
+
+    late BuildContext rootCtx;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: Builder(
+          builder: (ctx) {
+            rootCtx = ctx;
+            return const Scaffold(body: Center(child: Text('Root Screen')));
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final first = openProMembershipPage(rootCtx, auth);
+    final second = openProMembershipPage(rootCtx, auth);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+    expect(await second, isFalse);
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(await first, isFalse);
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('Root Screen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ProMembershipPage ignores rapid double-taps on start practice and back buttons',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000802',
+        'username': 'ActivePro',
+        'avatar_initial': 'A',
+        'is_pro': true,
+        'pro_permanent': true,
+        'pro_status': 'permanent',
+        'created_at': 1760000000,
+      },
+    );
+
+    final navKey = GlobalKey<NavigatorState>();
+    var startCount = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navKey,
+        theme: CelstColors.darkTheme(),
+        home: const Scaffold(body: Center(child: Text('Base Screen'))),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    navKey.currentState!.push(
+      CelstPageRoute<void>(
+        builder: (_) => const Scaffold(
+          body: Center(child: Text('Underlying Screen')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Underlying Screen'), findsOneWidget);
+
+    pushProMembershipPage(
+      navKey.currentState!,
+      auth,
+      onStartPractice: () => startCount++,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+
+    await tester.ensureVisible(find.text('开始今日模考'));
+    await tester.pumpAndSettle();
+    final startCenter = tester.getCenter(find.text('开始今日模考'));
+    await tester.tapAt(startCenter);
+    await tester.tapAt(startCenter);
+    await tester.pumpAndSettle();
+
+    expect(startCount, 1);
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('Underlying Screen'), findsOneWidget);
+
+    pushProMembershipPage(
+      navKey.currentState!,
+      auth,
+      onStartPractice: () => startCount++,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+
+    final backCenter = tester.getCenter(find.byTooltip('返回'));
+    await tester.tapAt(backCenter);
+    await tester.tapAt(backCenter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('Underlying Screen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Web browser pop exits ProMembershipPage immediately without a second reverse transition',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    CelstPageTransitionCoordinator.debugForceWebOverride = true;
+    addTearDown(CelstPageTransitionCoordinator.resetForTest);
+
+    final auth = await _buildAuth(
+      userJson: {
+        'user_id': '10000803',
+        'username': 'WebPro',
+        'avatar_initial': 'W',
+        'is_pro': true,
+        'pro_permanent': true,
+        'pro_status': 'permanent',
+        'created_at': 1760000000,
+      },
+    );
+
+    late BuildContext rootCtx;
+    await tester.pumpWidget(
+      CelstWebPopRouteObserver(
+        child: MaterialApp(
+          theme: CelstColors.darkTheme(),
+          home: Builder(
+            builder: (ctx) {
+              rootCtx = ctx;
+              return const Scaffold(body: Center(child: Text('Root Screen')));
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    openProMembershipPage(rootCtx, auth);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+
+    final handled = await tester.binding.handlePopRoute();
+    expect(handled, isTrue);
+    await tester.pump();
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('Root Screen'), findsOneWidget);
+    expect(CelstPageTransitionCoordinator.isBrowserPopPending, isFalse);
+
+    // Subsequent in-app back button pop still works with its normal transition.
+    openProMembershipPage(rootCtx, auth);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(ProMembershipPage), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProMembershipPage), findsNothing);
+    expect(find.text('Root Screen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'CelstWebPopRouteObserver respects PopScope and clears pending flag after frame',
+      (tester) async {
+    CelstPageTransitionCoordinator.debugForceWebOverride = true;
+    addTearDown(CelstPageTransitionCoordinator.resetForTest);
+
+    var popBlocked = false;
+    await tester.pumpWidget(
+      CelstWebPopRouteObserver(
+        child: MaterialApp(
+          theme: CelstColors.darkTheme(),
+          home: PopScope<Object?>(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) popBlocked = true;
+            },
+            child: const Scaffold(body: Center(child: Text('Blocked Screen'))),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final handled = await tester.binding.handlePopRoute();
+    expect(handled, isTrue);
+    expect(popBlocked, isTrue);
+    expect(find.text('Blocked Screen'), findsOneWidget);
+    expect(CelstPageTransitionCoordinator.isBrowserPopPending, isTrue);
+
+    await tester.pump();
+    expect(CelstPageTransitionCoordinator.isBrowserPopPending, isFalse);
+    expect(find.text('Blocked Screen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

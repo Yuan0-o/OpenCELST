@@ -288,13 +288,12 @@ class AccountTabView extends StatelessWidget {
                             ),
                             showChevron: true,
                             onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => ProMembershipPage(
-                                    authController: authController,
-                                    onStartPractice: onGoHome,
-                                  ),
-                                ),
+                              final route = ModalRoute.of(context);
+                              if (route != null && !route.isCurrent) return;
+                              openProMembershipPage(
+                                context,
+                                authController,
+                                onStartPractice: onGoHome,
                               );
                             },
                           ),
@@ -305,8 +304,10 @@ class AccountTabView extends StatelessWidget {
                               title: '邀请码',
                               showChevron: true,
                               onTap: () {
+                                final route = ModalRoute.of(context);
+                                if (route != null && !route.isCurrent) return;
                                 Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
+                                  CelstPageRoute<void>(
                                     builder: (_) => InviteCodesPage(
                                       authController: authController,
                                     ),
@@ -326,8 +327,10 @@ class AccountTabView extends StatelessWidget {
                           title: '账号与安全',
                           showChevron: true,
                           onTap: () {
+                            final route = ModalRoute.of(context);
+                            if (route != null && !route.isCurrent) return;
                             Navigator.of(context).push(
-                              MaterialPageRoute<void>(
+                              CelstPageRoute<void>(
                                 builder: (_) => AccountSecurityPage(
                                   authController: authController,
                                 ),
@@ -341,8 +344,10 @@ class AccountTabView extends StatelessWidget {
                           title: '设置',
                           showChevron: true,
                           onTap: () {
+                            final route = ModalRoute.of(context);
+                            if (route != null && !route.isCurrent) return;
                             Navigator.of(context).push(
-                              MaterialPageRoute<void>(
+                              CelstPageRoute<void>(
                                 builder: (_) => SettingsPage(
                                   authController: authController,
                                   historyStore: historyStore,
@@ -365,8 +370,10 @@ class AccountTabView extends StatelessWidget {
                           title: '反馈与支持',
                           showChevron: true,
                           onTap: () {
+                            final route = ModalRoute.of(context);
+                            if (route != null && !route.isCurrent) return;
                             Navigator.of(context).push(
-                              MaterialPageRoute<void>(
+                              CelstPageRoute<void>(
                                 builder: (_) => IssueScreen(
                                   authController: authController,
                                 ),
@@ -386,8 +393,10 @@ class AccountTabView extends StatelessWidget {
                             ),
                             showChevron: true,
                             onTap: () {
+                              final route = ModalRoute.of(context);
+                              if (route != null && !route.isCurrent) return;
                               Navigator.of(context).push(
-                                MaterialPageRoute<void>(
+                                CelstPageRoute<void>(
                                   builder: (_) => AboutScreen(
                                     authController: authController,
                                     updateManager: updateManager,

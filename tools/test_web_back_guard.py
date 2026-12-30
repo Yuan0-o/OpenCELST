@@ -148,5 +148,57 @@ class TestWebFocusGuardContract(unittest.TestCase):
         )
 
 
+class TestWebPopTransitionContract(unittest.TestCase):
+    def test_main_wraps_material_app_in_web_pop_route_observer(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "main.dart").read_text(encoding="utf-8")
+        )
+        observer_idx = code.find("return CelstWebPopRouteObserver(")
+        material_app_idx = code.find("MaterialApp(", observer_idx)
+        self.assertNotEqual(observer_idx, -1)
+        self.assertGreater(material_app_idx, observer_idx)
+
+    def test_celst_theme_defines_web_pop_coordinator_and_page_route(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "ui" / "theme" / "celst_theme.dart").read_text(
+                encoding="utf-8"
+            )
+        )
+        for symbol in (
+            "class CelstPageTransitionCoordinator",
+            "class CelstWebPopRouteObserver extends StatefulWidget",
+            "class CelstPageRoute<T> extends MaterialPageRoute<T>",
+            "controller!.reverseDuration = Duration.zero;",
+            "return SynchronousFuture<bool>(false);",
+            "_suppressPrimaryReverse",
+            "_suppressSecondaryReverse",
+        ):
+            self.assertIn(symbol, code)
+
+    def test_pro_membership_page_guards_push_and_exit(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "ui" / "screens" / "pro_membership_page.dart").read_text(
+                encoding="utf-8"
+            )
+        )
+        for symbol in (
+            "CelstPageRoute<void>(",
+            "_activeProNavigators",
+            "bool _exiting = false;",
+            "route != null && !route.isCurrent",
+        ):
+            self.assertIn(symbol, code)
+
+    def test_account_tab_uses_open_pro_membership_page_and_celst_page_route(self) -> None:
+        code = _strip_dart_comments(
+            (ROOT / "lib" / "ui" / "screens" / "account_tab_view.dart").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertIn("openProMembershipPage(", code)
+        self.assertNotIn("MaterialPageRoute<void>", code)
+        self.assertGreaterEqual(code.count("CelstPageRoute<void>("), 5)
+
+
 if __name__ == "__main__":
     unittest.main()

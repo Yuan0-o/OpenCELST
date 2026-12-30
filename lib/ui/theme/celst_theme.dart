@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1066,6 +1067,117 @@ const Duration kCelstRouteSwitchDuration = Duration(milliseconds: 200);
 const Curve kCelstRouteSwitchInCurve = Curves.easeOutCubic;
 const Curve kCelstRouteSwitchOutCurve = Curves.easeInCubic;
 
+/// Coordinates browser-initiated pop transitions on Web so
+/// `SingleEntryBrowserHistory`'s native exit/re-enter cycle never plays a
+/// second 300ms slide-out animation on top of the browser's own back transition.
+class CelstPageTransitionCoordinator {
+  CelstPageTransitionCoordinator._();
+
+  static bool _browserPopPending = false;
+  static int _browserPopGeneration = 0;
+
+  @visibleForTesting
+  static bool? debugForceWebOverride;
+
+  static bool get _isWebActive => debugForceWebOverride ?? kIsWeb;
+
+  static bool get isBrowserPopPending => _isWebActive && _browserPopPending;
+
+  /// Marks that the current `didPopRoute()` event originated from the browser
+  /// (Back button or edge swipe-back) on Web. Cleared automatically after the
+  /// current frame so blocked `PopScope` routes never affect later in-app pops.
+  static void markBrowserPopPending() {
+    if (!_isWebActive) return;
+    _browserPopPending = true;
+    final gen = ++_browserPopGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_browserPopGeneration == gen) {
+        _browserPopPending = false;
+      }
+    });
+  }
+
+  /// Consumes the pending Web browser-pop flag for a single [CelstPageRoute].
+  static bool consumeBrowserPopForPageRoute() {
+    if (!isBrowserPopPending) return false;
+    _browserPopPending = false;
+    return true;
+  }
+
+  @visibleForTesting
+  static void resetForTest() {
+    _browserPopPending = false;
+    _browserPopGeneration = 0;
+    debugForceWebOverride = null;
+  }
+}
+
+/// Observes `didPopRoute()` before `_WidgetsAppState` handles it.
+///
+/// Must wrap [MaterialApp] (not inside `MaterialApp.builder`) because
+/// `WidgetsBinding.handlePopRoute()` iterates `_observers` in FIFO registration
+/// order and short-circuits on the first observer returning `true`. Returning
+/// `false` lets `WidgetsApp.didPopRoute()` -> `Navigator.maybePop()` ->
+/// `PopScope` proceed natively while recording the browser-pop hint on Web.
+class CelstWebPopRouteObserver extends StatefulWidget {
+  final Widget child;
+
+  const CelstWebPopRouteObserver({
+    super.key,
+    required this.child,
+  });
+
+  @override
+  State<CelstWebPopRouteObserver> createState() =>
+      _CelstWebPopRouteObserverState();
+}
+
+class _CelstWebPopRouteObserverState extends State<CelstWebPopRouteObserver>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPopRoute() {
+    CelstPageTransitionCoordinator.markBrowserPopPending();
+    return SynchronousFuture<bool>(false);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// [MaterialPageRoute] that completes immediately on Web browser-initiated pops
+/// so the browser's native back animation is never followed by a second Flutter
+/// reverse slide-out.
+class CelstPageRoute<T> extends MaterialPageRoute<T> {
+  CelstPageRoute({
+    required super.builder,
+    super.settings,
+    super.maintainState = true,
+    super.fullscreenDialog = false,
+  });
+
+  @override
+  bool didPop(T? result) {
+    final snapImmediate =
+        CelstPageTransitionCoordinator.consumeBrowserPopForPageRoute();
+    if (snapImmediate && controller != null) {
+      controller!.reverseDuration = Duration.zero;
+    }
+    return super.didPop(result);
+  }
+}
+
 /// Lightweight iOS-style slide + parallax page transition compatible with
 /// Flutter 3.50+ without importing deprecated/split Cupertino transition classes.
 class _CelstIosPageTransitionsBuilder extends PageTransitionsBuilder {
@@ -1115,11 +1227,41 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
     begin: Offset.zero,
     end: const Offset(-0.28, 0.0),
   );
+  static const Animation<Offset> _zeroOffsetAnimation =
+      AlwaysStoppedAnimation<Offset>(Offset.zero);
+  static const Animation<Offset> _offscreenRightAnimation =
+      AlwaysStoppedAnimation<Offset>(Offset(1.0, 0.0));
 
   late CurvedAnimation _primaryCurve;
   late CurvedAnimation _secondaryCurve;
   late Animation<Offset> _primaryPosition;
   late Animation<Offset> _secondaryPosition;
+  bool _suppressPrimaryReverse = false;
+  bool _suppressSecondaryReverse = false;
+
+  void _handlePrimaryStatus(AnimationStatus status) {
+    final shouldSuppress = status == AnimationStatus.reverse &&
+        CelstPageTransitionCoordinator.isBrowserPopPending;
+    if (shouldSuppress && !_suppressPrimaryReverse) {
+      if (!mounted) return;
+      setState(() => _suppressPrimaryReverse = true);
+    } else if (status != AnimationStatus.reverse && _suppressPrimaryReverse) {
+      if (!mounted) return;
+      setState(() => _suppressPrimaryReverse = false);
+    }
+  }
+
+  void _handleSecondaryStatus(AnimationStatus status) {
+    final shouldSuppress = status == AnimationStatus.reverse &&
+        CelstPageTransitionCoordinator.isBrowserPopPending;
+    if (shouldSuppress && !_suppressSecondaryReverse) {
+      if (!mounted) return;
+      setState(() => _suppressSecondaryReverse = true);
+    } else if (status != AnimationStatus.reverse && _suppressSecondaryReverse) {
+      if (!mounted) return;
+      setState(() => _suppressSecondaryReverse = false);
+    }
+  }
 
   void _attachPrimary() {
     _primaryCurve = CurvedAnimation(
@@ -1128,6 +1270,7 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
       reverseCurve: Curves.easeInToLinear,
     );
     _primaryPosition = _primaryTween.animate(_primaryCurve);
+    widget.animation.addStatusListener(_handlePrimaryStatus);
   }
 
   void _attachSecondary() {
@@ -1137,6 +1280,7 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
       reverseCurve: Curves.easeInToLinear,
     );
     _secondaryPosition = _secondaryTween.animate(_secondaryCurve);
+    widget.secondaryAnimation.addStatusListener(_handleSecondaryStatus);
   }
 
   @override
@@ -1150,17 +1294,23 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
   void didUpdateWidget(covariant _CelstIosPageTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.animation != widget.animation) {
+      oldWidget.animation.removeStatusListener(_handlePrimaryStatus);
       _primaryCurve.dispose();
+      _suppressPrimaryReverse = false;
       _attachPrimary();
     }
     if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      oldWidget.secondaryAnimation.removeStatusListener(_handleSecondaryStatus);
       _secondaryCurve.dispose();
+      _suppressSecondaryReverse = false;
       _attachSecondary();
     }
   }
 
   @override
   void dispose() {
+    widget.animation.removeStatusListener(_handlePrimaryStatus);
+    widget.secondaryAnimation.removeStatusListener(_handleSecondaryStatus);
     _primaryCurve.dispose();
     _secondaryCurve.dispose();
     super.dispose();
@@ -1169,9 +1319,13 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
   @override
   Widget build(BuildContext context) {
     final sliding = SlideTransition(
-      position: _secondaryPosition,
+      position: _suppressSecondaryReverse
+          ? _zeroOffsetAnimation
+          : _secondaryPosition,
       child: SlideTransition(
-        position: _primaryPosition,
+        position: _suppressPrimaryReverse
+            ? _offscreenRightAnimation
+            : _primaryPosition,
         child: widget.child,
       ),
     );
@@ -1179,7 +1333,9 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
       animation: _secondaryCurve,
       child: sliding,
       builder: (ctx, c) {
-        final progress = _secondaryCurve.value.clamp(0.0, 1.0);
+        final progress = _suppressSecondaryReverse
+            ? 0.0
+            : _secondaryCurve.value.clamp(0.0, 1.0);
         final active = progress > 0.0;
         final visibleFraction = (1.0 - progress).clamp(0.0, 1.0);
         final palette = active ? CelstColors.of(ctx) : null;

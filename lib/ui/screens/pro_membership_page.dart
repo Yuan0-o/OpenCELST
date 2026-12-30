@@ -91,7 +91,11 @@ class AccountSubpageHeader extends StatelessWidget {
               focusColor: Colors.transparent,
               highlightColor: Colors.transparent,
               splashColor: Colors.transparent,
-              onPressed: () => Navigator.of(context).maybePop(),
+              onPressed: () {
+                final route = ModalRoute.of(context);
+                if (route != null && !route.isCurrent) return;
+                Navigator.of(context).maybePop();
+              },
               icon: Icon(
                 Icons.arrow_back_ios_new_rounded,
                 size: 19,
@@ -714,6 +718,8 @@ Future<bool> openProMembershipPage(
   );
 }
 
+final Set<NavigatorState> _activeProNavigators = <NavigatorState>{};
+
 /// Pushes [ProMembershipPage] directly onto [navigator] without changing tabs
 /// or popping existing routes, so pressing Back always returns to the caller.
 ///
@@ -724,16 +730,24 @@ Future<bool> pushProMembershipPage(
   String? reasonMessage,
   VoidCallback? onStartPractice,
 }) async {
+  if (!navigator.mounted || _activeProNavigators.contains(navigator)) {
+    return false;
+  }
+  _activeProNavigators.add(navigator);
   final wasPro = authController.user?.isProActive == true;
-  await navigator.push<void>(
-    MaterialPageRoute<void>(
-      builder: (_) => ProMembershipPage(
-        authController: authController,
-        reasonMessage: reasonMessage,
-        onStartPractice: onStartPractice,
+  try {
+    await navigator.push<void>(
+      CelstPageRoute<void>(
+        builder: (_) => ProMembershipPage(
+          authController: authController,
+          reasonMessage: reasonMessage,
+          onStartPractice: onStartPractice,
+        ),
       ),
-    ),
-  );
+    );
+  } finally {
+    _activeProNavigators.remove(navigator);
+  }
   return !wasPro && authController.user?.isProActive == true;
 }
 
@@ -756,6 +770,7 @@ class ProMembershipPage extends StatefulWidget {
 
 class _ProMembershipPageState extends State<ProMembershipPage> {
   bool _restoring = false;
+  bool _exiting = false;
 
   Future<void> _copyContact(
     BuildContext context,
@@ -820,8 +835,18 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
   }
 
   void _handleStartPractice() {
-    Navigator.of(context).maybePop();
+    if (_exiting) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    final nav = Navigator.of(context);
+    final canPop = nav.canPop();
+    if (canPop) {
+      _exiting = true;
+    }
     widget.onStartPractice?.call();
+    if (canPop) {
+      nav.pop();
+    }
   }
 
   void _showContactSheet(BuildContext context, CelstPalette p) {

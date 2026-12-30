@@ -914,45 +914,47 @@ class _OpenCelstAppState extends State<OpenCelstApp>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _themeController,
-      builder: (context, _) => MaterialApp(
-        navigatorKey: _navigatorKey,
-        title: 'OpenCELST · 广东省普通高考英语听说模拟考试',
-        debugShowCheckedModeBanner: false,
-        theme: CelstColors.theme(
-          featuredTheme: _themeController.activeFeaturedTheme,
-        ),
-        darkTheme: CelstColors.darkTheme(
-          featuredTheme: _themeController.activeFeaturedTheme,
-        ),
-        themeMode: _themeController.mode,
-        builder: (context, child) {
-          final brightness = Theme.of(context).brightness;
-          _themeController.syncPlatformChrome(brightness);
-          final animateBg = _route == _AppRoute.home;
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: celstSystemUiOverlayStyle(brightness),
-            child: DefaultTextHeightBehavior(
-              textHeightBehavior: const TextHeightBehavior(
-                applyHeightToFirstAscent: false,
-                applyHeightToLastDescent: false,
-                leadingDistribution: TextLeadingDistribution.even,
-              ),
-              child: ThemeControllerScope(
-                controller: _themeController,
-                child: ScrollConfiguration(
-                  behavior: const CelstScrollBehavior(),
-                  child: CelstAmbientBackground(
-                    animate: animateBg,
-                    child: child ?? const SizedBox.shrink(),
+    return CelstWebPopRouteObserver(
+      child: AnimatedBuilder(
+        animation: _themeController,
+        builder: (context, _) => MaterialApp(
+          navigatorKey: _navigatorKey,
+          title: 'OpenCELST · 广东省普通高考英语听说模拟考试',
+          debugShowCheckedModeBanner: false,
+          theme: CelstColors.theme(
+            featuredTheme: _themeController.activeFeaturedTheme,
+          ),
+          darkTheme: CelstColors.darkTheme(
+            featuredTheme: _themeController.activeFeaturedTheme,
+          ),
+          themeMode: _themeController.mode,
+          builder: (context, child) {
+            final brightness = Theme.of(context).brightness;
+            _themeController.syncPlatformChrome(brightness);
+            final animateBg = _route == _AppRoute.home;
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: celstSystemUiOverlayStyle(brightness),
+              child: DefaultTextHeightBehavior(
+                textHeightBehavior: const TextHeightBehavior(
+                  applyHeightToFirstAscent: false,
+                  applyHeightToLastDescent: false,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+                child: ThemeControllerScope(
+                  controller: _themeController,
+                  child: ScrollConfiguration(
+                    behavior: const CelstScrollBehavior(),
+                    child: CelstAmbientBackground(
+                      animate: animateBg,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
-            ),
-          );
-        },
-        home: _buildRootContent(),
+            );
+          },
+          home: _buildRootContent(),
+        ),
       ),
     );
   }
