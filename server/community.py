@@ -353,7 +353,10 @@ async def _refresh_commits() -> None:
 
 
 def _resolve_release_mirror_base() -> str:
-    explicit = os.environ.get("R2_RELEASE_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    explicit = (
+        os.environ.get("R2_RELEASE_PUBLIC_BASE_URL", "").strip()
+        or os.environ.get("R2_PUBLIC_BASE_URL", "").strip()
+    ).rstrip("/")
     if not explicit.startswith("https://"):
         return ""
     try:

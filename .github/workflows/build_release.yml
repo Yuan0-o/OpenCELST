@@ -1442,7 +1442,25 @@ jobs:
       - name: Mirror native installers to Cloudflare R2 (optional)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECRET_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          SECRET_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          SECRET_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SECRET_R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          SECRET_R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          SECRET_R2_RELEASE_ACCOUNT_ID: ${{ secrets.R2_RELEASE_ACCOUNT_ID }}
+          SECRET_R2_RELEASE_ACCESS_KEY_ID: ${{ secrets.R2_RELEASE_ACCESS_KEY_ID }}
+          SECRET_R2_RELEASE_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASE_SECRET_ACCESS_KEY }}
+          SECRET_R2_RELEASE_BUCKET: ${{ secrets.R2_RELEASE_BUCKET }}
+          SECRET_R2_RELEASE_PUBLIC_BASE_URL: ${{ secrets.R2_RELEASE_PUBLIC_BASE_URL }}
         run: |
+          for k in \
+            R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_BASE_URL \
+            R2_RELEASE_ACCOUNT_ID R2_RELEASE_ACCESS_KEY_ID R2_RELEASE_SECRET_ACCESS_KEY R2_RELEASE_BUCKET R2_RELEASE_PUBLIC_BASE_URL; do
+            sk="SECRET_${k}"
+            if [ -z "${!k:-}" ] && [ -n "${!sk:-}" ]; then
+              export "${k}=${!sk}"
+            fi
+          done
           python3 tools/mirror_release_to_r2.py \
             --dir dist/out \
             --tag "${{ needs.lint-and-test.outputs.release_tag }}" \
@@ -1761,7 +1779,6 @@ jobs:
               "https://opencelst.cv/changelog/",
               "https://opencelst.cv/license",
               "https://opencelst.cv/license/",
-              "https://download.opencelst.cv/",
               "https://changelog.opencelst.cv/",
               "https://license.opencelst.cv/",
               "https://issue.opencelst.cv/",
@@ -2187,7 +2204,6 @@ jobs:
           print("[exercise site OK] https://exercise.opencelst.cv/ returned 200 with no-cache headers")
 
           legacy_checks = (
-              ("https://download.opencelst.cv/", "https://opencelst.cv/download", True),
               ("https://changelog.opencelst.cv/", "https://opencelst.cv/changelog", True),
               ("https://license.opencelst.cv/", "https://opencelst.cv/license", True),
               ("https://issue.opencelst.cv/?ticket=OC-TEST1234", "https://app.opencelst.cv/issue?ticket=OC-TEST1234", True),

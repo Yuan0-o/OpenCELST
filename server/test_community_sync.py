@@ -1124,6 +1124,28 @@ class CommunitySyncTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_resolve_release_mirror_base_fallback(self) -> None:
+        c = self.community
+        full_env = {
+            "R2_ACCOUNT_ID": "acct123",
+            "R2_ACCESS_KEY_ID": "ak123",
+            "R2_SECRET_ACCESS_KEY": "sk123",
+            "R2_BUCKET": "opencelst",
+            "R2_PUBLIC_BASE_URL": "https://download.opencelst.cv/",
+        }
+        with mock.patch.dict(os.environ, full_env, clear=True):
+            self.assertEqual(c._resolve_release_mirror_base(), "https://download.opencelst.cv")
+
+        missing_ak = dict(full_env)
+        missing_ak.pop("R2_ACCESS_KEY_ID")
+        with mock.patch.dict(os.environ, missing_ak, clear=True):
+            self.assertEqual(c._resolve_release_mirror_base(), "")
+
+        missing_sk = dict(full_env)
+        missing_sk.pop("R2_SECRET_ACCESS_KEY")
+        with mock.patch.dict(os.environ, missing_sk, clear=True):
+            self.assertEqual(c._resolve_release_mirror_base(), "")
+
 
 if __name__ == "__main__":
     unittest.main()
