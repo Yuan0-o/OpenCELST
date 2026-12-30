@@ -128,7 +128,8 @@ Future<AuthController> _buildAuthenticatedController({
   int dailyExamRemaining = 2,
 }) async {
   final client = MockClient((req) async {
-    if (req.url.path == '/api/auth/me') {
+    if (req.url.path == '/api/auth/me' ||
+        req.url.path == '/api/account/exam/start') {
       return http.Response(
         jsonEncode({
           'ok': true,
@@ -187,9 +188,33 @@ void _expectNoSmallPrintNotes() {
   }
 }
 
+void _transitionLifecycle(WidgetTester tester, AppLifecycleState target) {
+  const order = <AppLifecycleState>[
+    AppLifecycleState.resumed,
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+  ];
+  final current = tester.binding.lifecycleState ?? AppLifecycleState.resumed;
+  final fromIdx = order.indexOf(current);
+  final toIdx = order.indexOf(target);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) {
+    if (current != target) {
+      tester.binding.handleAppLifecycleStateChanged(target);
+    }
+    return;
+  }
+  final step = toIdx > fromIdx ? 1 : -1;
+  for (var i = fromIdx + step; i != toIdx + step; i += step) {
+    tester.binding.handleAppLifecycleStateChanged(order[i]);
+  }
+}
+
 void main() {
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'oc_mic_permission_requested_v1': true,
+    });
   });
 
   tearDown(() {
@@ -504,7 +529,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       addTearDown(() {
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        _transitionLifecycle(tester, AppLifecycleState.resumed);
       });
 
       final keyPool = XfKeyPool();
@@ -543,7 +568,7 @@ void main() {
       await _pumpTicks(tester, count: 8);
 
       // Pause app, complete a paper while paused -> no dialog while paused.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      _transitionLifecycle(tester, AppLifecycleState.paused);
       final paper = _makePaper('bg-resume-1', '后台完成测试卷');
       mgr.recordCompletedPaper(paper: paper, section: 'full', jobId: 'job-r1');
       await _pumpTicks(tester, count: 6);
@@ -551,7 +576,7 @@ void main() {
       expect(find.byKey(AiPaperReadyDialog.dialogKey), findsNothing);
 
       // Resume WITHOUT notification tap -> dialog pops after grace window.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      _transitionLifecycle(tester, AppLifecycleState.resumed);
       await _pumpTicks(tester, count: 2, step: const Duration(milliseconds: 60));
       expect(find.byKey(AiPaperReadyDialog.dialogKey), findsNothing);
       await tester.pump(const Duration(milliseconds: 260));
@@ -574,7 +599,7 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       addTearDown(() {
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        _transitionLifecycle(tester, AppLifecycleState.resumed);
       });
 
       final keyPool = XfKeyPool();
@@ -610,13 +635,13 @@ void main() {
       );
       await _pumpTicks(tester, count: 8);
 
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      _transitionLifecycle(tester, AppLifecycleState.paused);
       final paper = _makePaper('bg-notif-1', '通知点击测试卷');
       mgr.recordCompletedPaper(paper: paper, section: 'full', jobId: 'job-n1');
       await _pumpTicks(tester, count: 4);
 
       // Resume then receive notification tap inside the grace window.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      _transitionLifecycle(tester, AppLifecycleState.resumed);
       await tester.pump(const Duration(milliseconds: 100));
       tapHandler?.call(
         jsonEncode({

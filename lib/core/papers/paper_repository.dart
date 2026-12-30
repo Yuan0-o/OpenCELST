@@ -612,6 +612,7 @@ class PaperRepository {
       final ownsClient = client == null && attempt > 0;
       final httpClient =
           ownsClient ? http.Client() : (client ?? _sharedClient);
+      var shouldRetry = false;
       try {
         final resp =
             await httpClient.get(uri).timeout(const Duration(seconds: 10));
@@ -661,11 +662,17 @@ class PaperRepository {
               }
             }
           }
+        } else if (resp.statusCode == 408 ||
+            resp.statusCode == 429 ||
+            resp.statusCode >= 500) {
+          shouldRetry = true;
         }
       } catch (_) {
+        shouldRetry = true;
       } finally {
         if (ownsClient) httpClient.close();
       }
+      if (!shouldRetry) break;
       if (attempt + 1 < attempts && retryDelay > Duration.zero) {
         await Future<void>.delayed(retryDelay);
       }
@@ -695,6 +702,7 @@ class PaperRepository {
       final ownsClient = client == null && attempt > 0;
       final httpClient =
           ownsClient ? http.Client() : (client ?? _sharedClient);
+      var shouldRetry = false;
       try {
         final resp =
             await httpClient.get(uri).timeout(const Duration(seconds: 10));
@@ -740,11 +748,17 @@ class PaperRepository {
               }
             }
           }
+        } else if (resp.statusCode == 408 ||
+            resp.statusCode == 429 ||
+            resp.statusCode >= 500) {
+          shouldRetry = true;
         }
       } catch (_) {
+        shouldRetry = true;
       } finally {
         if (ownsClient) httpClient.close();
       }
+      if (!shouldRetry) break;
       if (attempt + 1 < attempts && retryDelay > Duration.zero) {
         await Future<void>.delayed(retryDelay);
       }
