@@ -70,7 +70,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It means that the designs combines environmentally friendly ideas. I visited one building with eco-designs. They helped cut energy cost greatly. Last year, that building saved up to 20% energy cost, compared to other ordinary buildings. Thanks to the various wonderful design.",
         "replyStartSec": 80.5,
-        "replyEndSec": 127.7
+        "replyEndSec": 102.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "让你印象最深刻的设计是什么？",
@@ -88,7 +90,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, I think what impresses me most is the high-tech curtain wall. For one thing, it is used to adjust temperature automatically in the building. The indoor temperature will not be affected by conditions outside. For another, it enables 90% of the office area to enjoy natural sunlight, which makes people feel like closer to nature.",
         "replyStartSec": 161.1,
-        "replyEndSec": 216.5
+        "replyEndSec": 187.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "这栋大楼里还有其他新设计吗？",
@@ -107,7 +111,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Yes, of course. For example, there is only one elevator in the building. Many staff have to walk to their offices. At first some of them complained, but gradually they realized walking is pretty good exercise to keep them fit. Another example is that the parking spaces are reserved mostly for small cars, so the use of small cars is encouraged.",
         "replyStartSec": 250.2,
-        "replyEndSec": 279.9
+        "replyEndSec": 276.87,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -124,8 +130,11 @@
         "references": [
           "He visited Beijing in August."
         ],
-        "questionStartSec": 314.7,
-        "questionEndSec": 326.7
+        "questionStartSec": 324.36,
+        "questionEndSec": 326.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -139,8 +148,11 @@
         "references": [
           "Three days."
         ],
-        "questionStartSec": 350.2,
-        "questionEndSec": 356.1
+        "questionStartSec": 354.66,
+        "questionEndSec": 356.34,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -155,8 +167,11 @@
         "references": [
           "The high-tech curtain wall."
         ],
-        "questionStartSec": 380.0,
-        "questionEndSec": 390.1
+        "questionStartSec": 386.36,
+        "questionEndSec": 390.26,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -172,8 +187,11 @@
           "90% of the office area.",
           "90%."
         ],
-        "questionStartSec": 413.6,
-        "questionEndSec": 424.9
+        "questionStartSec": 420.58,
+        "questionEndSec": 424.94,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -191,8 +209,11 @@
         "references": [
           "The parking spaces are reserved mostly for small cars."
         ],
-        "questionStartSec": 448.3,
-        "questionEndSec": 458.9
+        "questionStartSec": 454.98,
+        "questionEndSec": 459.08,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

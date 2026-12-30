@@ -75,7 +75,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, we're going to put the students in different reading groups. We will give them a theme each week with a reading list. Each group will produce a reading report every two weeks. We may also organize other activities, for example, storytelling competition and drama show.",
         "replyStartSec": 94.69,
-        "replyEndSec": 138.05
+        "replyEndSec": 115.89,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "有些什么主题呢？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "We have chosen ten themes covering Chinese history, space travel, legends, music, adventures, etc. There are 18 weeks this term, so we need more themes. The Student Union has designed a poster calling for all the students to come up with themes for the remaining weeks.",
         "replyStartSec": 174.51,
-        "replyEndSec": 222.86
+        "replyEndSec": 197.87,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "学生们可以在哪里找到书单上的书？",
@@ -108,7 +112,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "They can find most of the books on the list in the school library. We have spent quite a lot of time in sorting out the books in the library according to different reading themes. We will also provide them with some electronic books. The students can download them from either the school website or the city library website.",
         "replyStartSec": 259.31,
-        "replyEndSec": 307.92
+        "replyEndSec": 282.91,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -124,8 +130,11 @@
         "references": [
           "Three hours."
         ],
-        "questionStartSec": 326.83,
-        "questionEndSec": 329.2
+        "questionStartSec": 326.7,
+        "questionEndSec": 329.18,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -139,8 +148,11 @@
         "references": [
           "All the Grade 11 students."
         ],
-        "questionStartSec": 355.77,
-        "questionEndSec": 364.66
+        "questionStartSec": 360.72,
+        "questionEndSec": 364.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -155,8 +167,11 @@
         "references": [
           "Every two weeks."
         ],
-        "questionStartSec": 390.94,
-        "questionEndSec": 399.31
+        "questionStartSec": 395.84,
+        "questionEndSec": 399.5,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -174,8 +189,11 @@
         "references": [
           "To call for all the students to come up with the themes for the remaining week."
         ],
-        "questionStartSec": 425.94,
-        "questionEndSec": 433.71
+        "questionStartSec": 430.5,
+        "questionEndSec": 433.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -192,8 +210,11 @@
         "references": [
           "From either the school website or the city library website."
         ],
-        "questionStartSec": 460.32,
-        "questionEndSec": 469.76
+        "questionStartSec": 465.62,
+        "questionEndSec": 469.98,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

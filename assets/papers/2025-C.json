@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Because I wanted to challenge myself. You know, I've always been interested in the Silk Road and I'd like to explore it with my own feet. I believed I was fit enough for the challenge since I had years of experience in long distance running. Still, I made a lot of preparations for such a long journey.",
         "replyStartSec": 92.9,
-        "replyEndSec": 142.1
+        "replyEndSec": 116.41,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你是如何准备这次旅行的？",
@@ -95,7 +97,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "At first, I spent several months preparing the necessary travel documents. And then I bought walking boots and sleeping bags for the journey. Besides, I read a lot about the cultures of the countries along the Silk Road. I even tried to learn some of their languages, but they are too difficult for me.",
         "replyStartSec": 175.7,
-        "replyEndSec": 224.2
+        "replyEndSec": 198.69,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你怎样与不同国家的人沟通？",
@@ -115,7 +119,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Mostly through a translation device. I also used body language and even drawings. Luckily, most people I met were very kind and helpful. One cold night, I got lost in a village in northwest China. A local family offered me a hot meal and a place to stay for the night. It was a simple act of kindness, but it meant the world to me at that time.",
         "replyStartSec": 258.2,
-        "replyEndSec": 288.9
+        "replyEndSec": 285.99,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -135,8 +141,11 @@
           "Tom will fly back home this evening.",
           "This evening."
         ],
-        "questionStartSec": 324.7,
-        "questionEndSec": 336.7
+        "questionStartSec": 334.46,
+        "questionEndSec": 336.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -154,8 +163,11 @@
           "Tom walked through eight countries.",
           "Eight."
         ],
-        "questionStartSec": 360.3,
-        "questionEndSec": 369.0
+        "questionStartSec": 366.08,
+        "questionEndSec": 369.18,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -172,8 +184,11 @@
         "references": [
           "Because he had years of experience in long distance running."
         ],
-        "questionStartSec": 393.0,
-        "questionEndSec": 404.3
+        "questionStartSec": 399.96,
+        "questionEndSec": 404.34,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -189,8 +204,11 @@
         "references": [
           "Walking boots and sleeping bags."
         ],
-        "questionStartSec": 428.1,
-        "questionEndSec": 436.2
+        "questionStartSec": 433.62,
+        "questionEndSec": 436.44,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -212,8 +230,11 @@
           "The local family offered Tom a hot meal and a place to stay for the night.",
           "A hot meal and a place to stay for the night."
         ],
-        "questionStartSec": 459.7,
-        "questionEndSec": 470.3
+        "questionStartSec": 466.32,
+        "questionEndSec": 470.46,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

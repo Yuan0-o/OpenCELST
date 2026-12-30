@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Just a little. Whenever they talked with Lucy, I would translate for them. When I wasn't available, My parents used simple English and even body language to communicate with her. Five days ago, we went on a road trip. My parents bought two translation devices for the trip, one for themselves and the other for Lucy. So I wasn't the only translator on the trip.",
         "replyStartSec": 88.72,
-        "replyEndSec": 147.18
+        "replyEndSec": 117.95,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你们的旅行目的地是哪里？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "My parents hometown. We attended a wedding there. Lucy was curious and kept asking questions. My parents explained patiently. What impressed Lucy most was the grand wedding dinner. She thought that attending the wedding was a wonderful experience of Chinese culture. We wished we could have stayed longer at the wedding, but we left early because we had arranged an activity for the next day.",
         "replyStartSec": 180.92,
-        "replyEndSec": 248.01
+        "replyEndSec": 214.41,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你们参加了什么活动？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "A tea tasting activity. You know, my parents hometown is famous for black tea. There are many tea gardens. In order to show Lucy the Chinese tea culture, I booked an two-hour tea tasting session in one of the tea gardens. We got dressed in traditional clothes for the session. With traditional Chinese music in the background, we enjoyed fine tea from beautiful cups. It made our day.",
         "replyStartSec": 281.5,
-        "replyEndSec": 335.6
+        "replyEndSec": 313.17,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -132,8 +138,11 @@
         "references": [
           "She's going to the airport to see of her English friend Lucy."
         ],
-        "questionStartSec": 346.23,
-        "questionEndSec": 361.65
+        "questionStartSec": 359.84,
+        "questionEndSec": 361.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -150,8 +159,11 @@
         "references": [
           "(Lucy has been staying with Mary's family) for 10 days."
         ],
-        "questionStartSec": 383.26,
-        "questionEndSec": 389.86
+        "questionStartSec": 386.68,
+        "questionEndSec": 390.06,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -169,8 +181,11 @@
         "references": [
           "My parents bought two translation devices for the trip."
         ],
-        "questionStartSec": 411.44,
-        "questionEndSec": 416.44
+        "questionStartSec": 414.02,
+        "questionEndSec": 416.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -188,8 +203,11 @@
         "references": [
           "What did impressed Lucy most was the grand wedding dinner."
         ],
-        "questionStartSec": 437.99,
-        "questionEndSec": 443.41
+        "questionStartSec": 440.76,
+        "questionEndSec": 443.62,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -207,8 +225,11 @@
         "references": [
           "She booked an two-hour tea tasting session."
         ],
-        "questionStartSec": 464.89,
-        "questionEndSec": 470.93
+        "questionStartSec": 468.06,
+        "questionEndSec": 470.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

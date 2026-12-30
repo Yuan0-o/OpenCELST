@@ -54,7 +54,8 @@ my-paper.zip
     "partBReplyPlayCount": 2,
     "partBReplyGapMs": 5000,
     "partBAnsLeadPauseMs": 2700,
-    "partBAnsPlayCount": 1,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -133,7 +134,8 @@ my-paper.zip
         "recordSec": 10,
         "keyPoints": ["last Saturday morning"],
         "references": ["Last Saturday morning."],
-        "questionPlayCount": 1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
         "includesLeadIn": false
       }
     ]
@@ -177,7 +179,8 @@ my-paper.zip
 | `partBReplyPlayCount` | `2` | Part B 三问电脑回答播放遍数（1 或 2） |
 | `partBReplyGapMs` | `5000` | Part B 三问电脑回答两遍间隔（毫秒） |
 | `partBAnsLeadPauseMs` | `2700` | Part B 五答引导语后至问题开始停顿（毫秒） |
-| `partBAnsPlayCount` | `1` | Part B 五答电脑问题播放遍数（1 或 2） |
+| `partBAnsPlayCount` | `2` | Part B 五答电脑问题播放遍数（1 或 2） |
+| `partBAnsGapMs` | `5000` | Part B 五答电脑问题两遍间隔（毫秒） |
 | `partBAnsPrepSec` | `10` | Part B 五答每题准备时间（秒） |
 | `partBAnsRecordSec` | `10` | Part B 五答每题录音时间（秒） |
 | `partCSynopsisReadSec` | `15` | Part C 看梗概与关键词时间（秒） |
@@ -229,9 +232,7 @@ my-paper.zip
 - **内置 48 套真题（2016–2026）**：媒体归档位于 GitHub prerelease 标签 `media-2016-2026`，由 VPS `/var/www/opencelst-media` 经 Nginx `location ^~ /media/` 静态直出（主 `api.opencelst.cv`，备 `app.opencelst.cv`，`provider: "direct_url"`、`mode: "single_stream"`）。
 - **扩展与自制卷**：支持 B站直链解析（`provider: "bilibili"`）、YouTube 官方无 Cookie 嵌入（`provider: "youtube"`，`youtube-nocookie.com`）与离线内嵌 `media/partA/video.mp4`（`videoAsset`）。
 
-## 7. 与内置 48 套真题（远端合轨音频）的差异说明
+## 7. 与内置 48 套真题（远端 `partB.m4a`）的播放行为
 
-内置 48 套真题 JSON 指向远端合轨 `partB.m4a`（已包含电脑回答两遍播报与五答引导语）：
-
-- 客户端自动区分：**`.zip` 单段音频**默认三问电脑回答播 **2 遍（间隔 5s）**、五答先播内置引导语再停 **2.7s** 后播问题 **1 遍**；
-- **内置真题远端合轨片段**（`replyEndSec - replyStartSec >= 20s` 或存在 `questionStartSec/questionEndSec`）自动按 `1` 遍 / `includesLeadIn: true` 播放，避免重复播报。
+- **`.zip` 题包与内置 48 套真题（已拆分单段时间戳）**行为一致：三问电脑回答播 **2 遍（间隔 5s，`replyPlayCount: 2, replyGapMs: 5000`）**；五答先播内置引导语（`includesLeadIn: false`）再停 **2.7s** 后播电脑提问 **2 遍（间隔 5s，`questionPlayCount: 2, questionGapMs: 5000`）**。
+- **旧版未拆分远端合轨片段**（`replyEndSec - replyStartSec >= 42s`，或未指定 `questionPlayCount: 2` 且 `questionEndSec - questionStartSec >= 9s`）仍自动回退为 `1` 遍 / `includesLeadIn: true`，避免重复播报。

@@ -75,7 +75,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Through an organization called Host UK. It arranges for international students studying in the UK to meet British people in their homes. Students need to pay the application fee. Luckily my UK university paid it for me. So I just paid 100 pounds for the transport. My host family picked me up at the train station and drove me back to their farm house.",
         "replyStartSec": 89.8,
-        "replyEndSec": 151.1
+        "replyEndSec": 118.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：你和这家人一起做了什么？",
@@ -90,8 +92,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "We had some indoor and outdoor activities. They invited friends to their house and threw a party for me. I made friends with quite a few friendly people. They also showed me around their farm and introduced the animals to me. I tried milking a cow and feeding chickens. I'm proud that I've learned how to ride a horse. How exciting!",
-        "replyStartSec": 184.5,
-        "replyEndSec": 242.3
+        "replyStartSec": 184.85,
+        "replyEndSec": 212.51,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：你和这个英国家庭还保持联系吗？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Yes. Since I came back to China, we have kept writing emails to each other. Months ago, they told me that they would name a newborn horse after me. Now there's a young horse called Mary. I'm thinking about visiting them next year because I really want to meet my Mary.",
         "replyStartSec": 275.4,
-        "replyEndSec": 329.3
+        "replyEndSec": 296.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -131,8 +137,11 @@
         "references": [
           "The school magazine is calling for stories about international exchange."
         ],
-        "questionStartSec": 329.3,
-        "questionEndSec": 341.3
+        "questionStartSec": 338.74,
+        "questionEndSec": 341.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -147,8 +156,11 @@
         "references": [
           "The day after tomorrow."
         ],
-        "questionStartSec": 365.1,
-        "questionEndSec": 374.9
+        "questionStartSec": 371.0,
+        "questionEndSec": 374.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -161,8 +173,11 @@
         "references": [
           "Her UK university."
         ],
-        "questionStartSec": 398.3,
-        "questionEndSec": 406.7
+        "questionStartSec": 404.04,
+        "questionEndSec": 406.8,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -178,8 +193,11 @@
         "references": [
           "She's learned how to ride a horse."
         ],
-        "questionStartSec": 430.4,
-        "questionEndSec": 437.3
+        "questionStartSec": 435.4,
+        "questionEndSec": 437.44,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -196,8 +214,11 @@
         "references": [
           "Because she really want to meet the horse Mary."
         ],
-        "questionStartSec": 461.1,
-        "questionEndSec": 470.7
+        "questionStartSec": 467.1,
+        "questionEndSec": 470.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

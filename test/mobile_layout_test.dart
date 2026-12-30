@@ -1565,7 +1565,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Part B 5-answers plays lead-in, 2.7s pause, 1x question, 10s prep, 10s record',
+  testWidgets('Part B 5-answers plays lead-in, 2.7s pause, 2x question with 5s gap, 10s prep, 10s record',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     final paper = buildTestPaper();
@@ -1593,13 +1593,21 @@ void main() {
     expect(find.text('现在请准备回答第1个问题。'), findsOneWidget);
     expect(find.text('Please get ready to answer the first question.'), findsOneWidget);
     expect(find.text('听语音（引导语）'), findsOneWidget);
-    // bAnsLead -> bAnsLeadGap -> bAnsListen (1x ONLY) -> bAnsPrep (00:10) -> bAnsRecord
+    // bAnsLead -> bAnsLeadGap -> bAnsListen1 -> bAnsListenGap (00:05) -> bAnsListen2 -> bAnsPrep (00:10) -> bAnsRecord
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('五答 1/5 · 即将提问'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('听语音（计算机提问）'), findsOneWidget);
+    expect(find.text(paper.partB.fiveAnswers.first.questionEn), findsNothing);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('请准备再听一遍'), findsOneWidget);
+    expect(find.text('00:05'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsOneWidget);
     expect(find.text(paper.partB.fiveAnswers.first.questionEn), findsNothing);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();

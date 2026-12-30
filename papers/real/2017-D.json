@@ -89,7 +89,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Through the camera on my mobile phone, he guided me through a self-exam on my leg. When he was sure that there was nothing serious, he advised me to walk slowly and to find a walking stick. He also sent me the information of the nearest hospital, so I went there for help. 关键字How doctor help you|What doctor do help you|How e-doctor help you|What e-doctor do help you",
         "replyStartSec": 97.6,
-        "replyEndSec": 140.4
+        "replyEndSec": 117.95,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "现在有很多人以这种形式看病吗？",
@@ -120,7 +122,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes. It's very convenient. You don't need to wait long before you see a doctor. Besides, you don't have to take a day off to see a doctor.",
         "replyStartSec": 173.5,
-        "replyEndSec": 197.9
+        "replyEndSec": 184.71,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "网络医生看病的弊端是什么？",
@@ -151,7 +155,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "While patients are generally satisfied, there are still some problems. For example, e-doctors may make mistakes because they can't touch or feel the patients during camera exams. Many doctors still insist patients go to their offices, and then they can have face-to-face communication.",
         "replyStartSec": 231.5,
-        "replyEndSec": 256.5
+        "replyEndSec": 253.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -180,8 +186,11 @@
           "His legs were injured.",
           "His legs got injured."
         ],
-        "questionStartSec": 288.9,
-        "questionEndSec": 300.9
+        "questionStartSec": 297.16,
+        "questionEndSec": 301.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -206,8 +215,11 @@
           "It was three months ago.",
           "关键字three months ago"
         ],
-        "questionStartSec": 324.0,
-        "questionEndSec": 333.7
+        "questionStartSec": 329.94,
+        "questionEndSec": 333.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -236,8 +248,11 @@
           "The e-doctor advised Tom to find a walking stick and to walk slowly.",
           "He asked Tom to find a walking stick and to walk slowly."
         ],
-        "questionStartSec": 356.7,
-        "questionEndSec": 365.5
+        "questionStartSec": 362.18,
+        "questionEndSec": 365.76,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -266,8 +281,11 @@
           "Because people don't need to take a day off to see a doctor.",
           "Because people don't have to wait for a long time before they see a doctor."
         ],
-        "questionStartSec": 388.5,
-        "questionEndSec": 397.3
+        "questionStartSec": 393.9,
+        "questionEndSec": 397.34,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -292,8 +310,11 @@
           "Many doctors still insist patients go to their offices, then they can have face-to-face communication.",
           "关键字Insist patients go offices"
         ],
-        "questionStartSec": 420.2,
-        "questionEndSec": 428.0
+        "questionStartSec": 425.24,
+        "questionEndSec": 428.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

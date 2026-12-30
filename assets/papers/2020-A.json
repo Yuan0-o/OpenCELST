@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, the museum offers only e-tickets. First, you have to sign up on its website and then watch a short video about the fans in the exhibition. At the end of the video, there are ten questions. If you can answer at least five questions correctly, you will get an e-ticket.",
         "replyStartSec": 86.93,
-        "replyEndSec": 131.75
+        "replyEndSec": 108.43,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "这些问题是关于什么的呢？",
@@ -89,7 +91,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "They are mostly about the history and material of the fans. They are not very difficult. You can always find the answers in the video. The questions are designed to raise the interest of visitors. I think it is a very good way preparing the visitors with basic knowledge of the exhibition.",
         "replyStartSec": 168.5,
-        "replyEndSec": 213.19
+        "replyEndSec": 190.13,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "展览上有多少把扇子？",
@@ -106,7 +110,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "There are more than 120 ancient fans in the exhibition. These beautiful fans were made of different materials, including silk, wood, gold, silver and even ivory. These fans are all valuable antiques borrowed from museums all over China. The City Museum has put a lot of money and efforts in this exhibition.",
         "replyStartSec": 250.13,
-        "replyEndSec": 307.84
+        "replyEndSec": 278.29,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -122,8 +128,11 @@
         "references": [
           "The City Museum."
         ],
-        "questionStartSec": 327.32,
-        "questionEndSec": 329.95
+        "questionStartSec": 327.2,
+        "questionEndSec": 330.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -138,8 +147,11 @@
         "references": [
           "The exhibition will end on this Saturday."
         ],
-        "questionStartSec": 356.62,
-        "questionEndSec": 361.91
+        "questionStartSec": 359.78,
+        "questionEndSec": 362.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -156,8 +168,11 @@
         "references": [
           "Watch a short video about the fans in the exhibition."
         ],
-        "questionStartSec": 388.21,
-        "questionEndSec": 396.33
+        "questionStartSec": 392.88,
+        "questionEndSec": 396.32,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -174,8 +189,11 @@
         "references": [
           "The questions are designed to raise interest of visitors."
         ],
-        "questionStartSec": 422.83,
-        "questionEndSec": 429.86
+        "questionStartSec": 427.0,
+        "questionEndSec": 430.06,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -190,8 +208,11 @@
         "references": [
           "They are borrowed from museums all over China."
         ],
-        "questionStartSec": 456.41,
-        "questionEndSec": 461.77
+        "questionStartSec": 459.58,
+        "questionEndSec": 462.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

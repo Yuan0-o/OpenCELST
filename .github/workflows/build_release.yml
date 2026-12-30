@@ -1875,7 +1875,7 @@ jobs:
           models_data = json.loads(body_models)
           assert models_data.get("ok") is True or models_data.get("status") == "ok", f"llm models not ok: {models_data!r}"
           model_ids = {str(m.get("id") or "") for m in (models_data.get("models") or [])}
-          assert "spark" in model_ids and "spark_lite" not in model_ids, f"unexpected model ids: {model_ids!r}"
+          assert "spark" in model_ids, f"unexpected model ids: {model_ids!r}"
           print(f"[llm models API OK] ids={sorted(model_ids)}")
           st_theme, _hdr_theme, body_theme = fetch("https://api.opencelst.cv/api/theme/featured")
           assert st_theme == 200, f"featured theme status={st_theme}"

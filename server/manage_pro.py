@@ -9,6 +9,12 @@
   python3 server/manage_pro.py grant --user Alice --permanent
   python3 server/manage_pro.py grant --user Alice --clear
   python3 server/manage_pro.py show-user --user ZZY
+  python3 server/manage_pro.py spark-policy --restrict
+  python3 server/manage_pro.py spark-policy --open
+  python3 server/manage_pro.py spark-access --user Alice --on
+  python3 server/manage_pro.py spark-access --user Alice --off
+  python3 server/manage_pro.py spark-access --user Alice --default
+  python3 server/manage_pro.py list-spark-users
 """
 from __future__ import annotations
 
@@ -178,11 +184,22 @@ def _format_user_summary(pub: dict) -> str:
     q = pub["quota"]
     ai_desc = "不限" if q["ai_gen_limit"] is None else f"{q['ai_gen_used']}/{q['ai_gen_limit']}"
     exam_desc = "不限" if q["daily_exam_limit"] is None else f"{q['daily_exam_used']}/{q['daily_exam_limit']}"
+    spark_enabled = pub.get("builtin_spark_enabled", True)
+    spark_override = pub.get("builtin_spark_override")
+    if spark_override is True:
+        spark_desc = "允许（已单独开启）"
+    elif spark_override is False:
+        spark_desc = "禁止（已单独关闭）"
+    elif spark_enabled:
+        spark_desc = "允许（默认开放）"
+    else:
+        spark_desc = "禁止（全局仅限白名单）"
     return (
         f"用户：{pub['username']} (ID: {pub['user_id']})\n"
         f"邮箱：{pub['email'] or '未绑定'}\n"
         f"邮箱换绑次数：{pub.get('email_change_count', 0)}（剩余免费：{pub.get('email_free_changes_remaining', 0)}，最近解绑：{pub.get('last_unbound_email') or '无'}）\n"
         f"会员状态：{pro_desc}\n"
+        f"内置 Spark：{spark_desc}\n"
         f"AI 生卷：{ai_desc}\n"
         f"今日模考（{q['daily_exam_day']}）：{exam_desc}\n"
         f"已生成 AI 卷：{', '.join(q['allowed_ai_paper_ids']) or '无'}"
@@ -211,6 +228,59 @@ def _cmd_show_user(store: core.AccountStore, args: argparse.Namespace) -> int:
         print(f"未找到用户：{args.user}", file=sys.stderr)
         return 1
     print(_format_user_summary(store.public_user_dict(row)))
+    return 0
+
+
+def _print_spark_policy_summary(data: dict) -> None:
+    mode = "仅限白名单用户可用" if data["restricted"] else "默认全员开放（可单独关闭）"
+    print(f"内置 Spark 全局策略：{mode}")
+    allowed = data.get("allowed_users") or []
+    denied = data.get("denied_users") or []
+    print(f"已单独开启（白名单）({len(allowed)})：")
+    for u in allowed:
+        print(f"  + {u['username']} (ID: {u['user_id']})  邮箱={u['email'] or '未绑'}")
+    print(f"已单独关闭（黑名单）({len(denied)})：")
+    for u in denied:
+        print(f"  - {u['username']} (ID: {u['user_id']})  邮箱={u['email'] or '未绑'}")
+
+
+def _cmd_spark_policy(store: core.AccountStore, args: argparse.Namespace) -> int:
+    if args.restrict:
+        store.set_builtin_spark_restricted(True, actor="admin:cli")
+    elif args.open:
+        store.set_builtin_spark_restricted(False, actor="admin:cli")
+    _print_spark_policy_summary(store.list_builtin_spark_overrides(limit=200))
+    return 0
+
+
+def _cmd_spark_access(store: core.AccountStore, args: argparse.Namespace) -> int:
+    if args.on:
+        enabled: Optional[bool] = True
+    elif args.off:
+        enabled = False
+    else:
+        enabled = None
+    res = store.set_user_builtin_spark_access(
+        identifier=args.user,
+        enabled=enabled,
+        actor="admin:cli",
+    )
+    if res["builtin_spark_override"] is True:
+        state_desc = "已单独开启"
+    elif res["builtin_spark_override"] is False:
+        state_desc = "已单独关闭"
+    else:
+        state_desc = "已恢复跟随全局策略"
+    eff = "允许使用" if res["builtin_spark_enabled"] else "禁止使用"
+    print(
+        f"已更新用户 {res['username']} (ID: {res['user_id']}) 的内置 Spark 权限："
+        f"{state_desc}（当前生效：{eff}）"
+    )
+    return 0
+
+
+def _cmd_list_spark_users(store: core.AccountStore, args: argparse.Namespace) -> int:
+    _print_spark_policy_summary(store.list_builtin_spark_overrides(limit=args.limit))
     return 0
 
 
@@ -520,6 +590,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_show = sub.add_parser("show-user", help="查看用户 Premium 状态与配额")
     p_show.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
 
+    p_sp = sub.add_parser("spark-policy", help="切换或查看内置 Spark 全局访问策略")
+    sp_grp = p_sp.add_mutually_exclusive_group()
+    sp_grp.add_argument("--restrict", action="store_true", help="开启仅限白名单用户使用模式")
+    sp_grp.add_argument("--open", action="store_true", help="恢复默认全员开放模式")
+    sp_grp.add_argument("--show", action="store_true", help="仅查看当前策略与覆盖名单")
+
+    p_sa = sub.add_parser("spark-access", help="为指定用户开启、关闭或重置内置 Spark 使用权限")
+    p_sa.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+    sa_grp = p_sa.add_mutually_exclusive_group(required=True)
+    sa_grp.add_argument("--on", action="store_true", help="允许该用户使用内置 Spark")
+    sa_grp.add_argument("--off", action="store_true", help="禁止该用户使用内置 Spark")
+    sa_grp.add_argument("--default", action="store_true", help="恢复跟随全局策略")
+
+    p_lsu = sub.add_parser("list-spark-users", help="列出内置 Spark 策略及已单独开关的用户")
+    p_lsu.add_argument("--limit", type=int, default=200)
+
     p_reset_email = sub.add_parser("reset-email-bind", help="重置用户邮箱换绑次数与周期冷却")
     p_reset_email.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
     p_reset_email.add_argument("--count", type=int, default=0, help="重置后的已换绑次数（默认 0）")
@@ -595,6 +681,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_grant(store, args)
         if args.command == "show-user":
             return _cmd_show_user(store, args)
+        if args.command == "spark-policy":
+            return _cmd_spark_policy(store, args)
+        if args.command == "spark-access":
+            return _cmd_spark_access(store, args)
+        if args.command == "list-spark-users":
+            return _cmd_list_spark_users(store, args)
         if args.command == "reset-email-bind":
             return _cmd_reset_email_bind(store, args)
         if args.command == "ban":

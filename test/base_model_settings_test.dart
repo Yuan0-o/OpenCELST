@@ -32,11 +32,11 @@ void main() {
       expect(BaseModelCatalog.builtinModels.first.badge, isNull);
     });
 
-    test('fromJson migrates legacy spark_lite identifiers to spark', () async {
+    test('fromJson preserves spark and custom models cleanly', () async {
       final parsed = BaseModelSettings.fromJson({
-        'paper_model_id': 'spark_lite',
-        'assistant_model_id': 'lite',
-        'grading_weights': {'spark_lite': 60, 'deepseek': 40},
+        'paper_model_id': 'spark',
+        'assistant_model_id': 'spark',
+        'grading_weights': {'spark': 60, 'deepseek': 40},
         'selected_custom_models': ['gpt-4o-mini'],
         'active_assistant_model': 'gpt-4o-mini',
       });
@@ -51,9 +51,9 @@ void main() {
 
       SharedPreferences.setMockInitialValues({
         'opencelst_base_model_settings_v1': jsonEncode({
-          'paper_model_id': 'spark-lite',
-          'assistant_model_id': 'sparklite',
-          'grading_weights': {'spark_lite': 100},
+          'paper_model_id': 'spark',
+          'assistant_model_id': 'spark',
+          'grading_weights': {'spark': 100},
           'selected_custom_models': ['gpt-4o-mini'],
           'active_assistant_model': 'gpt-4o-mini',
         }),
@@ -151,7 +151,7 @@ void main() {
       expect(afterReset.isDefault, isTrue);
     });
 
-    test('BaseModelCatalog.mergeWithRemote drops spark_lite and appends future API models', () {
+    test('BaseModelCatalog.mergeWithRemote merges built-in Spark and future API models', () {
       final merged = BaseModelCatalog.mergeWithRemote([
         BaseModelInfo.fromJson({
           'id': 'spark',
@@ -160,13 +160,6 @@ void main() {
           'badge': '内置',
           'status': 'ready',
         }),
-        const BaseModelInfo(
-          id: 'spark_lite',
-          name: 'Spark Lite',
-          subtitle: 'legacy',
-          badge: '可用',
-          isUnverified: false,
-        ),
         const BaseModelInfo(
           id: 'deepseek',
           name: 'deepseek (deepseek-chat)',
@@ -392,6 +385,175 @@ void main() {
     expect(
       find.descendant(of: dlg, matching: find.text('gemini-2.5')),
       findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'AdvancedSettingsPage custom API section is collapsible and starts collapsed when configured',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await const AssistantCustomLlm(
+      enabled: true,
+      protocol: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test-123456',
+      model: 'gpt-4o',
+    ).save();
+    await const BaseModelSettings()
+        .setSelectedCustomModels(const ['gpt-4o'])
+        .save();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: const AdvancedSettingsPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('展开配置'), findsOneWidget);
+    expect(find.byKey(AdvancedSettingsPage.customApiFetchButtonKey), findsNothing);
+
+    await tester.ensureVisible(
+      find.byKey(AdvancedSettingsPage.customApiExpandToggleKey),
+    );
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiExpandToggleKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('收起配置'), findsOneWidget);
+    expect(
+      find.byKey(AdvancedSettingsPage.customApiFetchButtonKey),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(
+      find.byKey(AdvancedSettingsPage.customApiExpandToggleKey),
+    );
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiExpandToggleKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('展开配置'), findsOneWidget);
+    expect(find.byKey(AdvancedSettingsPage.customApiFetchButtonKey), findsNothing);
+
+    await tester.ensureVisible(
+      find.byKey(AdvancedSettingsPage.customApiSwitchKey),
+    );
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiSwitchKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('展开配置'), findsNothing);
+    expect(find.text('收起配置'), findsNothing);
+
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiSwitchKey));
+    await tester.pumpAndSettle();
+
+    expect(find.text('收起配置'), findsOneWidget);
+    expect(
+      find.byKey(AdvancedSettingsPage.customApiFetchButtonKey),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'AdvancedSettingsPage shows fetched custom models dialog before adding selected models to model list',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await const AssistantCustomLlm(
+      enabled: true,
+      protocol: 'openai',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test-123456',
+      model: '',
+    ).save();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: AdvancedSettingsPage(
+          fetchCustomModelsOverride: ({
+            required String baseUrl,
+            required String apiKey,
+            required String protocol,
+          }) async =>
+              const ['gpt-4o', 'claude-3-7', 'gemini-2.5', 'o3-mini'],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.byKey(AdvancedSettingsPage.customApiExpandToggleKey),
+    );
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiExpandToggleKey));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.byKey(AdvancedSettingsPage.customApiFetchButtonKey),
+    );
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiFetchButtonKey));
+    await tester.pumpAndSettle();
+
+    var dlg = find.byType(AlertDialog);
+    expect(dlg, findsOneWidget);
+    expect(
+      find.descendant(of: dlg, matching: find.text('选择要添加的模型')),
+      findsOneWidget,
+    );
+    for (final m in const ['gpt-4o', 'claude-3-7', 'gemini-2.5', 'o3-mini']) {
+      expect(find.descendant(of: dlg, matching: find.text(m)), findsOneWidget);
+    }
+
+    await tester.tap(find.descendant(of: dlg, matching: find.text('取消')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(
+      find.byKey(AdvancedSettingsPage.paperModelRowKey('custom:gpt-4o')),
+      findsNothing,
+    );
+    expect((await BaseModelSettings.load()).selectedCustomModels, isEmpty);
+
+    await tester.ensureVisible(
+      find.byKey(AdvancedSettingsPage.customApiRepickButtonKey),
+    );
+    await tester.tap(find.byKey(AdvancedSettingsPage.customApiRepickButtonKey));
+    await tester.pumpAndSettle();
+
+    dlg = find.byType(AlertDialog);
+    expect(dlg, findsOneWidget);
+    await tester.tap(find.descendant(of: dlg, matching: find.text('gpt-4o')));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.descendant(of: dlg, matching: find.text('gemini-2.5')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: dlg, matching: find.text('确定 (2)')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(AdvancedSettingsPage.paperModelRowKey('custom:gpt-4o')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(AdvancedSettingsPage.paperModelRowKey('custom:gemini-2.5')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(AdvancedSettingsPage.paperModelRowKey('custom:claude-3-7')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(AdvancedSettingsPage.paperModelRowKey('custom:o3-mini')),
+      findsNothing,
+    );
+    expect(
+      (await BaseModelSettings.load()).selectedCustomModels,
+      const ['gpt-4o', 'gemini-2.5'],
     );
   });
 }

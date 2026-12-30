@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure stdlib contract tests for Spark-X2.6-4B primary (+ Spark Lite fallback) & secret hygiene."""
+"""Pure stdlib contract tests for Spark-X2.6-4B single pipeline & secret hygiene."""
 from __future__ import annotations
 
 import ast
@@ -106,7 +106,7 @@ class SparkConfigTests(unittest.TestCase):
         ):
             self.assertEqual(active_providers(), [])
 
-    def test_backend_defaults_to_spark_x26_4b_with_lite_fallback(self) -> None:
+    def test_backend_defaults_to_spark_x26_4b_without_lite(self) -> None:
         for rel in (
             "server/app.py",
             "server/llm_failover.py",
@@ -116,11 +116,18 @@ class SparkConfigTests(unittest.TestCase):
             src = (ROOT_DIR / rel).read_text(encoding="utf-8")
             self.assertIn("spark-x2.6-4b", src.lower(), f"Expected spark-x2.6-4b default in {rel}")
             self.assertIn("maas-api.cn-huabei-1.xf-yun.com", src, f"Expected Xingchen MaaS host in {rel}")
-        # Spark Lite WS/HTTP fallback constants remain present for Dec 31 cutover.
-        lf_src = (ROOT_DIR / "server" / "llm_failover.py").read_text(encoding="utf-8")
-        self.assertIn("DEFAULT_SPARK_WS_DOMAIN = \"lite\"", lf_src)
-        self.assertIn("https://spark-api-open.xf-yun.com/v1", lf_src)
-        self.assertIn("wss://spark-api.xf-yun.com/v1.1/chat", lf_src)
+        # Spark Lite paths and dependencies must be completely removed.
+        for rel in ("server/llm_failover.py", "tools/ai_paper_generator.py"):
+            src = (ROOT_DIR / rel).read_text(encoding="utf-8")
+            for removed in (
+                "DEFAULT_SPARK_WS_DOMAIN",
+                "DEFAULT_SPARK_LITE_BASE_URL",
+                "spark-api-open.xf-yun.com",
+                "wss://spark-api.xf-yun.com/v1.1/chat",
+                "call_spark_ws",
+                "SPARK_API_PASSWORD",
+            ):
+                self.assertNotIn(removed, src, f"Removed Spark Lite token {removed!r} still in {rel}")
 
     def test_ci_workflow_embeds_no_provider_secrets_in_client_builds(self) -> None:
         wf_src = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(

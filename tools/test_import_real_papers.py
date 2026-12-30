@@ -144,6 +144,17 @@ class RealPapersCatalogIntegrityTests(unittest.TestCase):
             self.assertEqual(len(pb.get("threeQuestions") or []), 3, msg=pid)
             self.assertEqual(len(pb.get("fiveAnswers") or []), 5, msg=pid)
             self.assertTrue(len(pb.get("audioUrls") or []) >= 1, msg=pid)
+            for idx, q in enumerate(pb["threeQuestions"]):
+                self.assertEqual(q.get("replyPlayCount"), 2, msg=f"{pid} 3Q[{idx}] replyPlayCount")
+                self.assertEqual(q.get("replyGapMs"), 5000, msg=f"{pid} 3Q[{idx}] replyGapMs")
+                dur = float(q["replyEndSec"]) - float(q["replyStartSec"])
+                self.assertTrue(10.0 <= dur <= 42.0, msg=f"{pid} 3Q[{idx}] dur={dur:.2f}s")
+            for idx, a in enumerate(pb["fiveAnswers"]):
+                self.assertEqual(a.get("questionPlayCount"), 2, msg=f"{pid} 5A[{idx}] questionPlayCount")
+                self.assertEqual(a.get("questionGapMs"), 5000, msg=f"{pid} 5A[{idx}] questionGapMs")
+                self.assertIs(a.get("includesLeadIn"), False, msg=f"{pid} 5A[{idx}] includesLeadIn")
+                dur = float(a["questionEndSec"]) - float(a["questionStartSec"])
+                self.assertTrue(0.8 <= dur <= 10.5, msg=f"{pid} 5A[{idx}] dur={dur:.2f}s")
 
             self.assertTrue(pc.get("storyHintZh", "").strip(), msg=f"{pid} empty storyHintZh")
             self.assertTrue(len(pc.get("keywords") or []) >= 1, msg=pid)

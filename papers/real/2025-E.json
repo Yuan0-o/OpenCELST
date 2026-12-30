@@ -79,7 +79,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Quite a lot, such as modern dance, singing, and photography. Night schools now are very different from those in the past. Back in the 1950s, people learned how to read and write at night school. In the 1980s, people went to night school because they could get a college degree there. Today, people attend night school to develop their personal interests, and they can do it at a low cost.",
         "replyStartSec": 93.3,
-        "replyEndSec": 158.4
+        "replyEndSec": 124.23,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "在夜校学一门课程要花多少钱？",
@@ -105,7 +107,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "A course usually costs about 500 yuan, a price that people can afford. Taking courses at night school offers a chance for people to have fun and learn something practical. As for me, I've always wanted to make cakes and cookies for my family and friends. When I finish the baking course, I'm going to make a special birthday cake for my grandma. I'm working hard for that.",
         "replyStartSec": 192.6,
-        "replyEndSec": 255.1
+        "replyEndSec": 222.31,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你晚上去上课累吗？",
@@ -127,7 +131,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Not at all. You never get tired doing something you really love. What's more, it feels great to meet people who share the same interests. Actually, I've made quite a few friends at the night school. We often meet for a cup of coffee or some other fun activities. We plan to take more courses at the night school next year.",
         "replyStartSec": 288.9,
-        "replyEndSec": 362.4
+        "replyEndSec": 314.33,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -147,8 +153,11 @@
           "There are about 400 people in Mary's night school.",
           "About 400 people."
         ],
-        "questionStartSec": 362.4,
-        "questionEndSec": 365.5
+        "questionStartSec": 362.26,
+        "questionEndSec": 365.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -162,8 +171,11 @@
         "references": [
           "Last October."
         ],
-        "questionStartSec": 389.5,
-        "questionEndSec": 398.6
+        "questionStartSec": 395.52,
+        "questionEndSec": 398.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -178,8 +190,11 @@
         "references": [
           "Because they could get a college degree there."
         ],
-        "questionStartSec": 422.8,
-        "questionEndSec": 433.5
+        "questionStartSec": 429.6,
+        "questionEndSec": 433.58,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -198,8 +213,11 @@
         "references": [
           "Mary's going to make a special birthday cake for her grandma."
         ],
-        "questionStartSec": 456.9,
-        "questionEndSec": 465.5
+        "questionStartSec": 462.5,
+        "questionEndSec": 465.7,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -219,8 +237,11 @@
         "references": [
           "They plan to take more courses at the night school next year."
         ],
-        "questionStartSec": 489.5,
-        "questionEndSec": 499.7
+        "questionStartSec": 496.12,
+        "questionEndSec": 499.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

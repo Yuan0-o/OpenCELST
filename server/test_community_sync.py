@@ -80,6 +80,9 @@ class _StubRouter:
     def post(self, _path: str, *_args, **_kwargs):
         return lambda fn: fn
 
+    def put(self, _path: str, *_args, **_kwargs):
+        return lambda fn: fn
+
     def delete(self, _path: str, *_args, **_kwargs):
         return lambda fn: fn
 

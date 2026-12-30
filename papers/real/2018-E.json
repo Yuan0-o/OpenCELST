@@ -70,7 +70,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It is about balancing people's work and family, but it is not easy to keep the balance. This project offers people some professional advice. According to a recent report, over 1,800 families in our city have joined the project.",
         "replyStartSec": 94.3,
-        "replyEndSec": 134.2
+        "replyEndSec": 112.67,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "为什么这么多家庭加入了这个项目？",
@@ -89,7 +91,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Because nowadays the pace of life is getting faster and faster. Many people have crazy schedules. They are very busy with their work and they have little time for their families. A study last year showed that about 86% of the families had a serious problem with their work schedules, with at least one parent regularly working on nights or weekend shifts.",
         "replyStartSec": 168.0,
-        "replyEndSec": 224.4
+        "replyEndSec": 194.79,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "他们怎么做才能改变这种情况？",
@@ -105,7 +109,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "The most important thing is to develop their time management abilities, so they can give their family more time. Time management means how to divide their time properly between work and family. Sometimes it may mean they need to give up some opportunities at work.",
         "replyStartSec": 257.9,
-        "replyEndSec": 319.3
+        "replyEndSec": 277.85,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -120,8 +126,11 @@
         "references": [
           "In Germany."
         ],
-        "questionStartSec": 319.3,
-        "questionEndSec": 322.1
+        "questionStartSec": 319.2,
+        "questionEndSec": 322.3,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -134,8 +143,11 @@
         "references": [
           "23 days."
         ],
-        "questionStartSec": 345.8,
-        "questionEndSec": 352.5
+        "questionStartSec": 350.62,
+        "questionEndSec": 352.7,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -152,8 +164,11 @@
         "references": [
           "Over 1,800 families joined the project."
         ],
-        "questionStartSec": 376.2,
-        "questionEndSec": 384.2
+        "questionStartSec": 381.56,
+        "questionEndSec": 384.4,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -173,8 +188,11 @@
         "references": [
           "t least one parent regularly working on nights or weekend shifts"
         ],
-        "questionStartSec": 417.6,
-        "questionEndSec": 429.6
+        "questionStartSec": 420.16,
+        "questionEndSec": 429.62,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -194,8 +212,11 @@
         "references": [
           "It means how to divide the time properly between work and family."
         ],
-        "questionStartSec": 453.2,
-        "questionEndSec": 461.2
+        "questionStartSec": 458.52,
+        "questionEndSec": 461.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

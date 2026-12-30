@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "I've learned that men and women are different in many aspects. For example, generally, men are physically stronger than women. And women do better than men in learning languages.",
         "replyStartSec": 113.5,
-        "replyEndSec": 145.3
+        "replyEndSec": 128.21,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你怎么知道女性在学习语言方面做得更好？",
@@ -95,7 +97,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, research shows that baby girls usually pick up language earlier and they are better at it than baby boys. And usually there are many more girls than boys in language schools. For example, in our English department, there are 80 girls and only 28 boys.",
         "replyStartSec": 179.5,
-        "replyEndSec": 233.1
+        "replyEndSec": 205.11,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "他们的行为有哪些不同？",
@@ -113,7 +117,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "That's even more interesting. Usually, men tend to use more direct body language, stand more still and occupy more space. Dr. Brown tells us that on many business occasions, this body language shows power and certainty. So many businesswomen tend to use this manly body language.",
         "replyStartSec": 267.4,
-        "replyEndSec": 332.0
+        "replyEndSec": 294.87,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -133,8 +139,11 @@
         "references": [
           "The differences between men and women in behavior, psychology and so on."
         ],
-        "questionStartSec": 332.0,
-        "questionEndSec": 344.0
+        "questionStartSec": 342.12,
+        "questionEndSec": 344.24,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -147,8 +156,11 @@
         "references": [
           "45 minutes."
         ],
-        "questionStartSec": 368.3,
-        "questionEndSec": 375.5
+        "questionStartSec": 372.82,
+        "questionEndSec": 375.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -165,8 +177,11 @@
           "Physically.",
           "Men are physically stronger than women."
         ],
-        "questionStartSec": 399.7,
-        "questionEndSec": 409.0
+        "questionStartSec": 405.34,
+        "questionEndSec": 409.22,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -180,8 +195,11 @@
           "28.",
           "There are 28 boys."
         ],
-        "questionStartSec": 433.2,
-        "questionEndSec": 443.3
+        "questionStartSec": 439.28,
+        "questionEndSec": 443.5,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -196,8 +214,11 @@
         "references": [
           "Because it shows power and certainty."
         ],
-        "questionStartSec": 467.7,
-        "questionEndSec": 478.4
+        "questionStartSec": 474.04,
+        "questionEndSec": 478.36,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, for a kid, it was hard and boring. I had to spend almost all my spare time learning to make umbrellas. I had little time to play with my friends. So whenever my dad wasn't around, I'd just slip away. Running the umbrella business, that was absolutely not for me. To escape from the family business, I chose to study in a university far away from home.",
         "replyStartSec": 98.08,
-        "replyEndSec": 160.68
+        "replyEndSec": 129.13,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "什么让你后来改变主意了呢？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "One of my university projects. The project required students to design things that mixed tradition with modern technology. While I was searching for ideas, my dad happened to send me some photos of his newly made umbrellas. This gave me a clue. I decided to design an oilpaper umbrella that could shine in the dark. I told my dad about it and asked for his help.",
         "replyStartSec": 194.87,
-        "replyEndSec": 259.15
+        "replyEndSec": 226.77,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你爸爸同意帮助你了吗？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "At first, my dad said no. So I went home and persuaded him to give it a try. After researching and testing for days, we found a special paint that shines in the dark. I applied the paint to an oilpaper umbrella, and handed it in for the project. My professor said the shiny umbrella was a piece of modern art. And my dad was very proud.",
         "replyStartSec": 293.1,
-        "replyEndSec": 353.19
+        "replyEndSec": 322.59,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -129,8 +135,11 @@
           "There are 50 people working in my workshop.",
           "50 people."
         ],
-        "questionStartSec": 362.28,
-        "questionEndSec": 374.28
+        "questionStartSec": 370.78,
+        "questionEndSec": 374.48,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -146,8 +155,11 @@
           "Tom's dad.",
           "Tom's father."
         ],
-        "questionStartSec": 396.33,
-        "questionEndSec": 402.42
+        "questionStartSec": 399.64,
+        "questionEndSec": 402.64,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -166,8 +178,11 @@
         "references": [
           "Tom chose to study in a university far away from home."
         ],
-        "questionStartSec": 424.32,
-        "questionEndSec": 434.01
+        "questionStartSec": 429.4,
+        "questionEndSec": 434.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -185,8 +200,11 @@
         "references": [
           "To design things that mixed tradition with modern technology."
         ],
-        "questionStartSec": 455.87,
-        "questionEndSec": 463.43
+        "questionStartSec": 459.88,
+        "questionEndSec": 463.64,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -205,8 +223,11 @@
         "references": [
           "His professor said the shiny umbrella was a piece of modern art."
         ],
-        "questionStartSec": 486.12,
-        "questionEndSec": 491.02
+        "questionStartSec": 488.8,
+        "questionEndSec": 491.26,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

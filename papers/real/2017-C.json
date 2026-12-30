@@ -84,7 +84,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Parents don't understand the taste varies from person to person. Some children are picky about their food choices because they are more sensitive to what they see, feel, hear and taste.",
         "replyStartSec": 95.7,
-        "replyEndSec": 127.1
+        "replyEndSec": 110.41,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "这仅仅发生在童年吗？",
@@ -114,8 +116,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes. Research shows picky eating mostly happens to children under the age of seven. Picky eating is normal at preschool age. About 20% of the children eat only a very small number of food. However, when they get older, such behaviors will go away with time.",
-        "replyStartSec": 160.2,
-        "replyEndSec": 205.9
+        "replyStartSec": 160.25,
+        "replyEndSec": 182.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你有什么建议给家长呢？",
@@ -146,7 +150,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "First, parents don't have to worry if their children refuse to eat certain foods. They should stop forcing children to eat foods at meals because children will connect the table with unpleasant experiences. Second, parents can try introducing children to new foods at different times and help them become willing to try new things.",
         "replyStartSec": 239.1,
-        "replyEndSec": 302.0
+        "replyEndSec": 265.61,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -173,8 +179,11 @@
           "He will publish a book in December.",
           "He will publish a new book in December."
         ],
-        "questionStartSec": 302.0,
-        "questionEndSec": 314.0
+        "questionStartSec": 311.4,
+        "questionEndSec": 314.18,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -203,8 +212,11 @@
           "He refuses to eat certain foods because of the colour or the taste.",
           "Because he is sensitive to the colour or the taste of certain foods."
         ],
-        "questionStartSec": 336.9,
-        "questionEndSec": 346.0
+        "questionStartSec": 342.56,
+        "questionEndSec": 345.98,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -231,8 +243,11 @@
           "They are more sensitive to what they see, taste, feel and hear.",
           "They are more sensitive to what they feel, see, hear and taste."
         ],
-        "questionStartSec": 369.1,
-        "questionEndSec": 377.4
+        "questionStartSec": 374.4,
+        "questionEndSec": 377.6,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -258,8 +273,11 @@
           "Picky eating behaviors will go away as people get older.",
           "Picky eating behaviors will go away as we get older."
         ],
-        "questionStartSec": 400.4,
-        "questionEndSec": 408.2
+        "questionStartSec": 405.34,
+        "questionEndSec": 408.44,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -288,8 +306,11 @@
           "Because if they force children to eat foods at meals, children will connect the table with unpleasant experiences.",
           "Because if parents force children to eat foods at meals, they will connect the table with unpleasant experiences."
         ],
-        "questionStartSec": 431.3,
-        "questionEndSec": 442.1
+        "questionStartSec": 437.74,
+        "questionEndSec": 442.14,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

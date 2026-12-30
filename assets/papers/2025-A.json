@@ -77,7 +77,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It all started from a first trip to Hainan. On that trip, I noticed the fishtails were very different in colors and patterns. So I took photos of the tails only. Later, I put some of the fishtail photos online. Surprisingly, they attracted the attention of many people across the country. A teacher even sent me an email. That email meant a lot to me.",
         "replyStartSec": 93.8,
-        "replyEndSec": 158.9
+        "replyEndSec": 124.73,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "那位老师在邮件里说了什么？",
@@ -96,7 +98,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "The teacher said her students liked my photos very much. The photos of fishtails made the students curious about what the whole fish might look like. They started to use their imagination to draw pictures of the whole fish based on the tails. I didn't expect that my photos could be so inspiring. This encouraged me a lot and I went on taking more photos of fish tails.",
         "replyStartSec": 192.8,
-        "replyEndSec": 256.0
+        "replyEndSec": 222.93,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "到目前为止，你拍了多少张照片？",
@@ -121,7 +125,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "About 800. Recently, one of the photos earned me the first prize in the photo competition. A company learned about it and offered to publish a fishtail photo book for me. When I was selecting photos for the book, I came to realize that no two fishtails looked exactly the same. What a wonderful world!",
         "replyStartSec": 290.9,
-        "replyEndSec": 321.4
+        "replyEndSec": 317.23,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -139,8 +145,11 @@
           "A friend of his",
           "One of his friends."
         ],
-        "questionStartSec": 357.8,
-        "questionEndSec": 369.8
+        "questionStartSec": 366.6,
+        "questionEndSec": 369.94,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -158,8 +167,11 @@
           "He's been taking photos of fishtails for 2 years.",
           "For 2 years."
         ],
-        "questionStartSec": 393.0,
-        "questionEndSec": 402.7
+        "questionStartSec": 398.96,
+        "questionEndSec": 402.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -176,8 +188,11 @@
         "references": [
           "He noticed the fishtails were very different in colors and patterns."
         ],
-        "questionStartSec": 426.5,
-        "questionEndSec": 439.0
+        "questionStartSec": 434.16,
+        "questionEndSec": 439.18,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -195,8 +210,11 @@
         "references": [
           "They were curious about what the whole fish might look like."
         ],
-        "questionStartSec": 462.5,
-        "questionEndSec": 469.9
+        "questionStartSec": 467.42,
+        "questionEndSec": 470.08,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -215,8 +233,11 @@
         "references": [
           "The company offered to publish a fishtail photo book for Tom."
         ],
-        "questionStartSec": 493.4,
-        "questionEndSec": 501.1
+        "questionStartSec": 498.4,
+        "questionEndSec": 501.3,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

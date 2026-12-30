@@ -87,7 +87,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Do you think that some day robots will take over from humans? Do you think that one day humans will be replaced by robots? Do you think robots will replace humans some day? Do you think human beings will be replaced some day? Probably yes. Actually, robots can do a lot nowadays. They can even do many difficult jobs like analyzing data and translating documents. So I think robots have some advantages over humans. They make fewer mistakes and they don't get bored.",
         "replyStartSec": 85.0,
-        "replyEndSec": 125.8
+        "replyEndSec": 104.39,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "机器人可以做哪些危险的工作？",
@@ -113,8 +115,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "There're a lot. Robots can work in areas that cannot be reached by humans. They help save people from natural disasters. For example, in Japan, robots have already been used in rescue work. Robots could even go outside the space station to help do scientific work.",
-        "replyStartSec": 158.5,
-        "replyEndSec": 204.7
+        "replyStartSec": 158.61,
+        "replyEndSec": 180.71,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "如果我们被机器人取代了该怎么办？",
@@ -144,7 +148,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Some people are now worried about job lost. But I don't think it's going to be a very big problem. I believe that some jobs will never be completely replaced by robots, such as teaching and acting. What's more, new jobs will appear anyway. I think we should take the opportunity to do some more interesting work and view robots as teammates.",
         "replyStartSec": 237.7,
-        "replyEndSec": 302.2
+        "replyEndSec": 264.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -173,8 +179,11 @@
           "He's learning to drive on his summer holiday.",
           "He is going to learn to drive."
         ],
-        "questionStartSec": 302.2,
-        "questionEndSec": 314.2
+        "questionStartSec": 311.12,
+        "questionEndSec": 314.44,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -199,8 +208,11 @@
           "Robots will take over {30%}<thirty percent> of our jobs within ten years.",
           "They'll take over {30%}<thirty percent> of our jobs within ten years."
         ],
-        "questionStartSec": 337.3,
-        "questionEndSec": 348.8
+        "questionStartSec": 344.08,
+        "questionEndSec": 348.9,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -229,8 +241,11 @@
           "They make fewer mistakes and they don't feel bored.",
           "Robots make fewer mistakes and they don't feel bored."
         ],
-        "questionStartSec": 371.7,
-        "questionEndSec": 382.9
+        "questionStartSec": 378.36,
+        "questionEndSec": 383.08,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -251,8 +266,11 @@
           "They can help to do scientific work in space.",
           "Robots can help to do scientific work."
         ],
-        "questionStartSec": 405.9,
-        "questionEndSec": 414.2
+        "questionStartSec": 411.06,
+        "questionEndSec": 414.18,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -279,8 +297,11 @@
           "cting and teaching will not be completely replace by robots.",
           "The jobs that will not be completely replace by robots are acting and teaching."
         ],
-        "questionStartSec": 437.3,
-        "questionEndSec": 447.8
+        "questionStartSec": 443.62,
+        "questionEndSec": 447.72,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

@@ -72,7 +72,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, the care home uses low rent to attract young people to live there.In return for the low rent, the young people should do 20 hours of volunteer work each month. To live there, you need to be single and have a job. Oh, one more requirement. Only those who don't own a house can rent a room there.",
         "replyStartSec": 86.9,
-        "replyEndSec": 135.8
+        "replyEndSec": 109.75,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你住在那里开心吗？",
@@ -89,7 +91,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes, it provides all the facilities I need, and I get along well with the elderly there. We young people are happy to help the elderly. Take me for example, I teach them simple English conversations during weekends. They love my teaching, and I find that I can not only give them help, but also learn a lot from them.",
         "replyStartSec": 170.1,
-        "replyEndSec": 222.4
+        "replyEndSec": 194.95,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你从老年人那儿学到了什么呢？",
@@ -106,7 +110,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Many things, from specific skills to life attitudes. For example, there is a Grandma Wang in my English class. She is very good at paper-cutting. I've been practicing paper-cutting with her for the last two months. To me, Grandma Wang is still young.She hopes to have an exhibition of her paper-cutting works next year. Her passion for life really inspires me.",
         "replyStartSec": 256.1,
-        "replyEndSec": 324.5
+        "replyEndSec": 285.11,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -122,8 +128,11 @@
         "references": [
           "A good friend."
         ],
-        "questionStartSec": 324.5,
-        "questionEndSec": 336.5
+        "questionStartSec": 334.26,
+        "questionEndSec": 336.7,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -137,8 +146,11 @@
         "references": [
           "300 yuan."
         ],
-        "questionStartSec": 359.7,
-        "questionEndSec": 368.6
+        "questionStartSec": 365.18,
+        "questionEndSec": 368.68,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -155,8 +167,11 @@
         "references": [
           "20 hours of volunteer work each month."
         ],
-        "questionStartSec": 391.8,
-        "questionEndSec": 400.6
+        "questionStartSec": 397.18,
+        "questionEndSec": 400.58,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -171,8 +186,11 @@
         "references": [
           "Simple English conversations."
         ],
-        "questionStartSec": 423.9,
-        "questionEndSec": 432.2
+        "questionStartSec": 429.22,
+        "questionEndSec": 432.38,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -188,8 +206,11 @@
         "references": [
           "She hopes to have an exhibition of her paper-cutting works."
         ],
-        "questionStartSec": 455.6,
-        "questionEndSec": 463.4
+        "questionStartSec": 460.7,
+        "questionEndSec": 463.58,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

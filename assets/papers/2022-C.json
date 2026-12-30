@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It means reducing life to its basic needs. The idea is not foreign to us. In fact, more than 2,000 years ago, a Chinese philosopher spread the idea among his followers. I think he could be regarded as the first person to practise this lifestyle. However, keeping such a single lifestyle isn't always that easy. And some people even struggle to get started.",
         "replyStartSec": 80.1,
-        "replyEndSec": 140.7
+        "replyEndSec": 109.07,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你是怎样开始的呢？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "I started with my clothes. That was really a painful process as I used to be such a big fan of fashion. I carefully sorted out my clothes, kept necessary ones, and put the rest in five big boxes. But I really loved some clothes in the boxes. I even put some of them back to the wardrobe /'wɔ:drəʊb/ again and again. Several weeks later, I've finally made a firm decision to donate the five boxes of clothes.",
         "replyStartSec": 174.4,
-        "replyEndSec": 244.1
+        "replyEndSec": 207.89,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你后悔过这个决定吗？",
@@ -110,7 +114,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "A few times, yes. But I know I've made the right decision. Now my life has been totally changed. I have only a few clothes to choose from. So I spend less time deciding on what to wear before I leave home every day. As I removed all those unnecessary items, my apartment seems to have more space. Now I have set up a sports corner for yoga. I'm living a much happier and healthier life.",
         "replyStartSec": 277.9,
-        "replyEndSec": 356.9
+        "replyEndSec": 308.55,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -125,8 +131,11 @@
         "references": [
           "Her mother."
         ],
-        "questionStartSec": 356.9,
-        "questionEndSec": 367.0
+        "questionStartSec": 363.24,
+        "questionEndSec": 367.2,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -141,8 +150,11 @@
         "references": [
           "For almost eight months."
         ],
-        "questionStartSec": 390.7,
-        "questionEndSec": 401.6
+        "questionStartSec": 397.56,
+        "questionEndSec": 401.82,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -156,8 +168,11 @@
         "references": [
           "A Chinese philosopher."
         ],
-        "questionStartSec": 425.5,
-        "questionEndSec": 437.7
+        "questionStartSec": 432.96,
+        "questionEndSec": 437.94,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -173,8 +188,11 @@
         "references": [
           "She donated the five boxes of clothes."
         ],
-        "questionStartSec": 461.5,
-        "questionEndSec": 473.7
+        "questionStartSec": 468.94,
+        "questionEndSec": 473.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -191,8 +209,11 @@
         "references": [
           "She removed all those unnecessary items."
         ],
-        "questionStartSec": 497.5,
-        "questionEndSec": 507.9
+        "questionStartSec": 504.04,
+        "questionEndSec": 508.04,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

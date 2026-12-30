@@ -75,7 +75,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "In the group learning spaces. The lecture hall on the 3rd floor has been turned into group learning spaces for students to study in groups. Each learning space is actually a small booth. It is provided with a desk, some chairs, a computer, and a whiteboard. These learning spaces are very popular now, so booking is required.",
         "replyStartSec": 93.0,
-        "replyEndSec": 150.9
+        "replyEndSec": 120.15,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：怎么预定小组学习空间？",
@@ -93,8 +95,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Students need to first check the availability on the library website and then file an online application. When you receive an email from the library, they need to reply and confirm the booking. There's another interesting change in the library. The books are put on stacks of different colours by subject. Now there are different colour zones for books, red, yellow, green, and so on.",
-        "replyStartSec": 185.2,
-        "replyEndSec": 248.5
+        "replyStartSec": 185.25,
+        "replyEndSec": 215.45,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：中国文学的书在哪个颜色区域？",
@@ -114,7 +118,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Red zone. I happened to borrow several books on Chinese literature yesterday. It's much easier to find books now. Students just need to follow the colour and get to the right stacks quickly. By the way, there's a new cafe on the ground floor, next to the entrance. We won't need to worry about being hungry while studying in the library.",
         "replyStartSec": 283.1,
-        "replyEndSec": 358.7
+        "replyEndSec": 308.55,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -130,8 +136,11 @@
         "references": [
           "She is going to the library."
         ],
-        "questionStartSec": 358.7,
-        "questionEndSec": 361.2
+        "questionStartSec": 358.6,
+        "questionEndSec": 361.46,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -146,8 +155,11 @@
         "references": [
           "It's due next Monday."
         ],
-        "questionStartSec": 385.5,
-        "questionEndSec": 393.5
+        "questionStartSec": 390.98,
+        "questionEndSec": 393.76,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -165,8 +177,11 @@
         "references": [
           "It is provided with a desk, some chairs, a computer, and a whiteboard."
         ],
-        "questionStartSec": 417.6,
-        "questionEndSec": 427.0
+        "questionStartSec": 423.88,
+        "questionEndSec": 427.14,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -182,8 +197,11 @@
         "references": [
           "They need to reply and confirm the booking."
         ],
-        "questionStartSec": 451.3,
-        "questionEndSec": 464.1
+        "questionStartSec": 459.14,
+        "questionEndSec": 464.28,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -197,8 +215,11 @@
         "references": [
           "On the ground floor."
         ],
-        "questionStartSec": 488.0,
-        "questionEndSec": 495.7
+        "questionStartSec": 493.18,
+        "questionEndSec": 495.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

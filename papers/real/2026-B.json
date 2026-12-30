@@ -76,7 +76,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It's the unique sound of the erhu. I first heard the sound in the movie and fell in love with it. Later, I got to know that it came from the erhu, a musical instrument from China. Then I decided to learn to play the erhu. The learning process was not easy. The first challenge was to find a professional teacher, since there were not many in my country.",
         "replyStartSec": 100.14,
-        "replyEndSec": 160.85
+        "replyEndSec": 129.73,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你是怎么应对这个挑战的？",
@@ -94,7 +96,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "I learned by myself since I couldn't find an erhu teacher. I watched videos and followed the erhu artists in those videos. I practiced very hard. Then I began to give erhu performances in my home country. My early performances were important because they helped me build up confidence. Two years ago, I got a chance to perform at the music festival in China. That trip was unforgettable.",
         "replyStartSec": 194.81,
-        "replyEndSec": 263.75
+        "replyEndSec": 229.07,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "为什么那次中国之行很难忘？",
@@ -117,7 +121,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Because it gave me an opportunity to communicate face to face with the Chinese erhu master. He taught me some important skills in erhu playing and shared his understanding of the erhu music. I learned a lot from him. After I returned to my home country, I invited the erhu master over to perform at my concert. The concert was a great success.",
         "replyStartSec": 297.81,
-        "replyEndSec": 355.81
+        "replyEndSec": 326.13,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -136,8 +142,11 @@
         "references": [
           "She added some modern elements to her erhu music."
         ],
-        "questionStartSec": 372.76,
-        "questionEndSec": 375.36
+        "questionStartSec": 372.62,
+        "questionEndSec": 375.56,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -151,8 +160,11 @@
         "references": [
           "About 5,000 students."
         ],
-        "questionStartSec": 397.04,
-        "questionEndSec": 406.3
+        "questionStartSec": 401.86,
+        "questionEndSec": 406.52,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -169,8 +181,11 @@
         "references": [
           "The first challenge was to find a professional teacher."
         ],
-        "questionStartSec": 428.05,
-        "questionEndSec": 435.96
+        "questionStartSec": 432.16,
+        "questionEndSec": 436.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -186,8 +201,11 @@
         "references": [
           "Because they helped her build up confidence."
         ],
-        "questionStartSec": 457.62,
-        "questionEndSec": 464.98
+        "questionStartSec": 461.8,
+        "questionEndSec": 465.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -204,8 +222,11 @@
         "references": [
           "She invited the erhu master over to perform at her concert."
         ],
-        "questionStartSec": 486.78,
-        "questionEndSec": 495.15
+        "questionStartSec": 491.12,
+        "questionEndSec": 495.36,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

@@ -1661,13 +1661,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                 widget.backgroundJobManager
                                     ?.untrackCancelledJob(failedJid);
                               }
-                              proRequiredMessage = e.message;
+                              final isSparkDenied =
+                                  e.code == 'builtin_spark_access_denied';
+                              if (!isSparkDenied) {
+                                proRequiredMessage = e.message;
+                              }
                               unawaited(widget.authController?.refreshMe());
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = null;
                               });
                               if (ctx.mounted) Navigator.pop(ctx);
+                              if (isSparkDenied && mounted) {
+                                CelstToast.show(context, e.message);
+                              }
                             } catch (e) {
                               if (token.isCancelled ||
                                   _aiGenerationSeq != seq ||

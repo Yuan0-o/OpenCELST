@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "I'm not very sure, but many visitors go there to try their luck. It only costs seven dollars to enter the national park. For most visitors, diamond hunting is a fun activity, but some people take it as a real job. They even buy monthly tickets to go there every day and hunt for diamonds and other valuable rocks with special tools.",
         "replyStartSec": 86.7,
-        "replyEndSec": 140.9
+        "replyEndSec": 112.69,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "那我要带些什么工具呢？",
@@ -91,7 +93,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "You don't need to bring any tools of your own. You can rent them at the entrance of the park. You can get almost all kinds of tools there, from knives, brushes to hammers. The rent is quite reasonable. You can also hire a guide at the entrance. The guide can provide information about the value of different rocks.",
         "replyStartSec": 174.3,
-        "replyEndSec": 225.6
+        "replyEndSec": 198.79,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你在那里找到过钻石吗？",
@@ -109,7 +113,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "No, I've never found one. But I found some beautiful rocks there and took them home. I cleaned them and put them in the box. To know more about the rocks, I borrowed some books from the library. Whenever I show these rocks to my friends, I'm able to tell them the story behind each rock. They all admire me and call me little rock expert. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
         "replyStartSec": 259.1,
-        "replyEndSec": 322.2
+        "replyEndSec": 286.03,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -125,8 +131,11 @@
         "references": [
           "His chemistry homework."
         ],
-        "questionStartSec": 322.2,
-        "questionEndSec": 334.2
+        "questionStartSec": 332.32,
+        "questionEndSec": 334.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -140,8 +149,11 @@
         "references": [
           "Three times."
         ],
-        "questionStartSec": 357.6,
-        "questionEndSec": 365.8
+        "questionStartSec": 362.94,
+        "questionEndSec": 366.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -159,8 +171,11 @@
         "references": [
           "For most visitors, diamond hunting is a fun activity."
         ],
-        "questionStartSec": 389.4,
-        "questionEndSec": 397.8
+        "questionStartSec": 394.76,
+        "questionEndSec": 397.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -178,8 +193,11 @@
         "references": [
           "The guide can provide information about the value of different rocks."
         ],
-        "questionStartSec": 421.2,
-        "questionEndSec": 429.3
+        "questionStartSec": 426.4,
+        "questionEndSec": 429.46,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -195,8 +213,11 @@
         "references": [
           "He cleaned them and put them in the box."
         ],
-        "questionStartSec": 452.7,
-        "questionEndSec": 461.6
+        "questionStartSec": 458.38,
+        "questionEndSec": 461.84,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

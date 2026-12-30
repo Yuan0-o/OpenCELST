@@ -17,7 +17,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -251,12 +250,6 @@ def _sample_gray_frames_fps(
     n_frames = len(raw) // frame_size
     frames = [raw[i * frame_size : (i + 1) * frame_size] for i in range(n_frames)]
     return frames, width, height
-
-
-def _sample_gray_frames(
-    path: Path, start_sec: float, duration_sec: float
-) -> tuple[list[bytes], int, int]:
-    return _sample_gray_frames_fps(path, start_sec, duration_sec, fps=1, width=80, height=45)
 
 
 def _frame_mad(a: bytes, b: bytes) -> float:

@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Leaf peeping means going to see beautiful autumn tree leaves. It's my favorite thing to do in autumn. Fortunately, there's a big park near my house, just ten minutes' walk away. When I was in Canada, I often went there in autumn, watching trees change colors, from green to red, yellow, purple and more.",
         "replyStartSec": 91.3,
-        "replyEndSec": 140.5
+        "replyEndSec": 114.87,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：你只是看树叶吗？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Of course not. Leaf peeping is also an occasion for photography and camping in the forest. In this season, many photographers and campers use a special app to find out the most colorful leaves. For me, the best way to watch tree leaves in autumn is to ride my mountain bike in the forest, watching the colorful trees on both sides and feeling the tree leaves under the bike wheel.",
         "replyStartSec": 173.7,
-        "replyEndSec": 235.5
+        "replyEndSec": 203.49,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：什么时候看树叶最好？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Different people may have different preferences for the best time to watch tree leaves. The leave peeping season is rather short, only about six to eight weeks. My mom thinks late October is the best time to watch leaves when entire forest changes color. Fo rme, mid-September is the most beautiful time when maples begin to change, creating red and orange spots in a sea of green.",
         "replyStartSec": 268.5,
-        "replyEndSec": 345.7
+        "replyEndSec": 298.39,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -127,8 +133,11 @@
         "references": [
           "Two months."
         ],
-        "questionStartSec": 345.7,
-        "questionEndSec": 354.2
+        "questionStartSec": 351.38,
+        "questionEndSec": 354.4,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -141,8 +150,11 @@
         "references": [
           "She is from Canada."
         ],
-        "questionStartSec": 378.1,
-        "questionEndSec": 384.1
+        "questionStartSec": 382.36,
+        "questionEndSec": 384.28,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -157,8 +169,11 @@
         "references": [
           "It's ten minutes' walk."
         ],
-        "questionStartSec": 407.5,
-        "questionEndSec": 416.8
+        "questionStartSec": 413.54,
+        "questionEndSec": 416.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -174,8 +189,11 @@
         "references": [
           "Ride her mountain bike in the forest."
         ],
-        "questionStartSec": 440.2,
-        "questionEndSec": 451.3
+        "questionStartSec": 446.86,
+        "questionEndSec": 451.38,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -188,8 +206,11 @@
         "references": [
           "Mid-September."
         ],
-        "questionStartSec": 474.6,
-        "questionEndSec": 484.8
+        "questionStartSec": 480.76,
+        "questionEndSec": 485.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

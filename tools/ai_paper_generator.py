@@ -27,11 +27,6 @@ DEFAULT_LLM_MODEL = "deepseek-chat"
 DEFAULT_SPARK_BASE_URL = "https://maas-api.cn-huabei-1.xf-yun.com/v2"
 DEFAULT_SPARK_MODEL = "spark-x2.6-4b"
 DEFAULT_SPARK_MAX_TOKENS = 8192
-DEFAULT_SPARK_LITE_BASE_URL = "https://spark-api-open.xf-yun.com/v1"
-DEFAULT_SPARK_WS_URL = "wss://spark-api.xf-yun.com/v1.1/chat"
-DEFAULT_SPARK_WS_DOMAIN = "lite"
-DEFAULT_SPARK_WS_MAX_TOKENS = 4096
-LEGACY_SPARK_MAAS_HOST = "maas-api.cn-huabei-1.xf-yun.com"
 
 _EXTRA_SECRET_PATTERNS = (
     re.compile(r"\bak-[0-9A-Za-z\-_]{8,}"),
@@ -558,280 +553,22 @@ def _build_cli_openai_group(pid, prefix, source, default_base_url="", default_mo
     return out
 
 
-def _build_spark_ws_signed_url(ws_url, api_key, api_secret):
-    import base64
-    import datetime
-    import email.utils
-    import hashlib
-    import hmac
-    from urllib.parse import urlencode, urlparse
-
-    parsed = urlparse(ws_url)
-    host = parsed.netloc or "spark-api.xf-yun.com"
-    path = parsed.path or "/v1.1/chat"
-    date_str = email.utils.format_datetime(datetime.datetime.now(datetime.timezone.utc), usegmt=True)
-    signature_origin = f"host: {host}\ndate: {date_str}\nGET {path} HTTP/1.1"
-    digest = hmac.new(api_secret.encode("utf-8"), signature_origin.encode("utf-8"), hashlib.sha256).digest()
-    signature = base64.b64encode(digest).decode("ascii")
-    auth_origin = (
-        f'api_key="{api_key}", algorithm="hmac-sha256", '
-        f'headers="host date request-line", signature="{signature}"'
-    )
-    auth_b64 = base64.b64encode(auth_origin.encode("utf-8")).decode("ascii")
-    query = urlencode({"authorization": auth_b64, "date": date_str, "host": host})
-    return f"wss://{host}{path}?{query}"
-
-
-_XF_HEX32_LOWER_RE = re.compile(r"^[0-9a-f]{32}$")
-_XF_B64_32_RE = re.compile(r"^[A-Za-z0-9+/=]{32}$")
-
-
-def _normalize_cli_xf_key_pair(api_key, api_secret):
-    k = str(api_key or "").strip()
-    s = str(api_secret or "").strip()
-    if (
-        len(k) == 32
-        and len(s) == 32
-        and _XF_HEX32_LOWER_RE.fullmatch(s)
-        and not _XF_HEX32_LOWER_RE.fullmatch(k)
-        and _XF_B64_32_RE.fullmatch(k)
-    ):
-        return s, k
-    return k, s
-
-
-def _is_cli_ws_http_401(exc):
-    resp = getattr(exc, "response", None)
-    if getattr(resp, "status_code", None) == 401:
-        return True
-    if getattr(exc, "status_code", None) == 401:
-        return True
-    msg = str(exc)
-    return "HTTP 401" in msg or "status code 401" in msg.lower()
-
-
-def _format_cli_ws_error_detail(exc, secrets=()):
-    base = str(exc).strip() or type(exc).__name__
-    resp = getattr(exc, "response", None)
-    body = getattr(resp, "body", None)
-    if body:
-        body_text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body)
-        body_text = re.sub(r"\s+", " ", body_text).strip()
-        if body_text:
-            base = f"{base} ({body_text[:200]})"
-    for sec in secrets:
-        if sec:
-            base = base.replace(sec, "***")
-    return base
-
-
-def call_spark_ws_sync(ws_url, app_id, api_key, api_secret, domain, topic, paper_id, max_tokens=DEFAULT_SPARK_WS_MAX_TOKENS, timeout=180):
-    """Call Spark Lite v1.1 native WebSocket API synchronously (merges system+user into user role)."""
-    import asyncio
-    import websockets
-
-    user_prompt = f"主题：{topic}\n试卷ID：{paper_id}\n请命制这套模拟卷，只输出 JSON。"
-    combined_prompt = f"{SYSTEM_PROMPT.strip()}\n\n{user_prompt}"
-    eff_domain = (domain or DEFAULT_SPARK_WS_DOMAIN).strip() or DEFAULT_SPARK_WS_DOMAIN
-    if eff_domain.lower().startswith("spark-x2"):
-        eff_domain = DEFAULT_SPARK_WS_DOMAIN
-    eff_ws_url = ws_url or DEFAULT_SPARK_WS_URL
-    eff_max_tokens = min(max(1, int(max_tokens or DEFAULT_SPARK_WS_MAX_TOKENS)), DEFAULT_SPARK_WS_MAX_TOKENS)
-    secrets = tuple(s for s in (api_key, api_secret, app_id) if s)
-    active_key, active_secret = _normalize_cli_xf_key_pair(api_key, api_secret)
-
-    async def _run(cur_domain, cur_max_tokens, cur_key, cur_secret):
-        signed_url = _build_spark_ws_signed_url(eff_ws_url, cur_key, cur_secret)
-        req_payload = {
-            "header": {"app_id": app_id, "uid": "opencelst"},
-            "parameter": {
-                "chat": {
-                    "domain": cur_domain,
-                    "temperature": 0.7,
-                    "max_tokens": cur_max_tokens,
-                },
-            },
-            "payload": {
-                "message": {
-                    "text": [{"role": "user", "content": combined_prompt}],
-                },
-            },
-        }
-        chunks = []
-        async with websockets.connect(signed_url, open_timeout=10, close_timeout=5, max_size=4 * 1024 * 1024) as ws:
-            await ws.send(json.dumps(req_payload, ensure_ascii=False))
-            async for message in ws:
-                frame = json.loads(message)
-                header = frame.get("header") or {}
-                code = int(header.get("code") or 0)
-                if code != 0:
-                    raise RuntimeError(f"Spark WS ({code}): {header.get('message') or 'error'}")
-                choices = (frame.get("payload") or {}).get("choices") or {}
-                for item in choices.get("text") or []:
-                    piece = str((item or {}).get("content") or "")
-                    if piece:
-                        chunks.append(piece)
-                if int(header.get("status") or 0) == 2 or int(choices.get("status") or 0) == 2:
-                    break
-        return strip_thinking_tags("".join(chunks)).strip()
-
-    async def _run_with_key_fallback(cur_domain, cur_max_tokens):
-        nonlocal active_key, active_secret
-        try:
-            return await asyncio.wait_for(_run(cur_domain, cur_max_tokens, active_key, active_secret), timeout=timeout)
-        except RuntimeError:
-            raise
-        except Exception as exc:
-            if _is_cli_ws_http_401(exc) and active_key != active_secret:
-                swapped_key, swapped_secret = active_secret, active_key
-                try:
-                    out = await asyncio.wait_for(_run(cur_domain, cur_max_tokens, swapped_key, swapped_secret), timeout=timeout)
-                    active_key, active_secret = swapped_key, swapped_secret
-                    return out
-                except Exception as exc2:
-                    d1 = _format_cli_ws_error_detail(exc, secrets)
-                    d2 = _format_cli_ws_error_detail(exc2, secrets)
-                    raise RuntimeError(f"Spark WS HTTP 401: {d1} (swapped key/secret retry: {d2})") from exc2
-            raise
-
-    async def _run_with_token_fallback(cur_domain):
-        try:
-            return await _run_with_key_fallback(cur_domain, eff_max_tokens)
-        except RuntimeError as exc:
-            if eff_max_tokens > 2048 and ("(10003)" in str(exc) or "(10005)" in str(exc)):
-                return await _run_with_key_fallback(cur_domain, 2048)
-            raise
-
-    async def _with_retry():
-        try:
-            return await _run_with_token_fallback(eff_domain)
-        except RuntimeError as exc:
-            if (
-                "(11200)" in str(exc)
-                and eff_domain.lower() == "lite"
-                and "/v1.1/chat" in eff_ws_url.lower()
-            ):
-                try:
-                    return await _run_with_token_fallback("general")
-                except RuntimeError as exc2:
-                    raise RuntimeError(f"{exc} (fallback domain=general: {exc2})") from exc2
-            raise
-
-    out = asyncio.run(_with_retry())
-    if not out:
-        raise ValueError("Spark WS empty message content")
-    return out
-
-
-def _resolve_cli_xf_ws_entries(source):
-    import base64
-
-    entries = []
-    xf_app_ids = []
-    for k in ("XF_APP_ID", "XF_APPID"):
-        v = str(source.get(k, "") or "").strip()
-        if v and v not in xf_app_ids:
-            xf_app_ids.append(v)
-    raw_api_key = str(source.get("XF_API_KEY") or source.get("XF_APIKEY") or "").strip()
-    raw_api_secret = str(source.get("XF_API_SECRET") or source.get("XF_APISECRET") or "").strip()
-    api_key, api_secret = _normalize_cli_xf_key_pair(raw_api_key, raw_api_secret)
-    if xf_app_ids and api_key and api_secret:
-        for aid in xf_app_ids:
-            entries.append((aid, api_key, api_secret))
-
-    raw_b64 = re.sub(r"\s+", "", str(source.get("XF_KEY_POOL_B64", "") or ""))
-    if raw_b64:
-        try:
-            parsed = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
-            items = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                aid = str(item.get("appId") or item.get("appid") or item.get("app_id") or "").strip()
-                raw_k = str(item.get("apiKey") or item.get("apikey") or item.get("api_key") or "").strip()
-                raw_s = str(item.get("apiSecret") or item.get("apisecret") or item.get("api_secret") or "").strip()
-                akey, asec = _normalize_cli_xf_key_pair(raw_k, raw_s)
-                if aid and akey and asec:
-                    entries.append((aid, akey, asec))
-        except Exception:
-            pass
-
-    raw_spark_key = str(source.get("SPARK_API_KEY") or source.get("SPARK_APIKEY") or "").strip()
-    raw_spark_sec = str(source.get("SPARK_API_SECRET") or source.get("SPARK_APISECRET") or "").strip()
-    spark_key, spark_sec = _normalize_cli_xf_key_pair(raw_spark_key, raw_spark_sec)
-    spark_app_ids = []
-    for k in ("SPARK_APP_ID", "SPARK_APPID"):
-        v = str(source.get(k, "") or "").strip()
-        if v and v not in spark_app_ids:
-            spark_app_ids.append(v)
-    if spark_key and spark_sec:
-        eff_apps = list(spark_app_ids) or list(xf_app_ids) or ([entries[0][0]] if entries else [])
-        for eff_app in reversed(eff_apps):
-            if eff_app:
-                entries.insert(0, (eff_app, spark_key, spark_sec))
-
-    deduped = []
-    seen = set()
-    for ident in entries:
-        if ident not in seen:
-            seen.add(ident)
-            deduped.append(ident)
-    return deduped
-
-
 def resolve_cli_providers(env=None):
     source = os.environ if env is None else env
     groups = {}
     extra_order = []
 
-    protocol = str(source.get("SPARK_PROTOCOL", "") or "").strip().lower()
     raw_model = str(source.get("SPARK_MODEL", "") or "").strip()
     raw_base_url = str(source.get("SPARK_BASE_URL", "") or "").strip()
-    ws_url = str(source.get("SPARK_WS_URL", "") or "").strip() or DEFAULT_SPARK_WS_URL
-    ws_domain_env = str(source.get("SPARK_WS_DOMAIN", "") or "").strip()
-    if ws_domain_env:
-        ws_domain = ws_domain_env
-    elif raw_model and not raw_model.lower().startswith("spark-x2"):
-        ws_domain = raw_model
-    else:
-        ws_domain = DEFAULT_SPARK_WS_DOMAIN
-    ws_max_tokens = min(max(1, _parse_max_tokens(source.get("SPARK_MAX_TOKENS", ""), default=DEFAULT_SPARK_WS_MAX_TOKENS) or DEFAULT_SPARK_WS_MAX_TOKENS), DEFAULT_SPARK_WS_MAX_TOKENS)
-
-    ws_entries = _resolve_cli_xf_ws_entries(source)
-    ws_group = [
-        {
-            "kind": "spark_ws",
-            "provider_id": "spark",
-            "name": f"spark:{ws_domain}",
-            "model": ws_domain,
-            "candidate_models": [ws_domain],
-            "auto_discover_models": False,
-            "app_id": aid,
-            "api_key": akey,
-            "api_secret": asec,
-            "base_url": ws_url,
-            "max_tokens": ws_max_tokens,
-        }
-        for aid, akey, asec in ws_entries
-    ]
-
-    # Spark Lite has been retired; build ONLY Spark-X2.6-4B (Xingchen MaaS) HTTP specs.
-    http_source = dict(source)
-    if str(source.get("SPARK_API_SECRET", "") or "").strip():
-        http_source["SPARK_API_KEY"] = ""
-    http_keys = resolve_indexed_keys("SPARK", http_source, strip_bearer=True)
-    http_group = []
+    cand_models = _parse_csv_list(source.get("SPARK_MODELS", ""))
+    raw_max = _parse_max_tokens(source.get("SPARK_MAX_TOKENS", ""), default=DEFAULT_SPARK_MAX_TOKENS)
+    http_keys = resolve_indexed_keys("SPARK", source, aliases=("SPARK_APIKEY",), strip_bearer=True)
+    spark_group = []
     if http_keys:
-        cand_models = _parse_csv_list(source.get("SPARK_MODELS", ""))
-        raw_max = _parse_max_tokens(source.get("SPARK_MAX_TOKENS", ""), default=DEFAULT_SPARK_MAX_TOKENS)
+        eff_base = raw_base_url or DEFAULT_SPARK_BASE_URL
+        eff_model = raw_model or (cand_models[0] if cand_models else DEFAULT_SPARK_MODEL)
         for k in http_keys:
-            eff_base = raw_base_url or DEFAULT_SPARK_BASE_URL
-            if "spark-api-open.xf-yun.com" in eff_base.lower():
-                eff_base = DEFAULT_SPARK_BASE_URL
-            eff_model = raw_model or (cand_models[0] if cand_models else DEFAULT_SPARK_MODEL)
-            if eff_model.strip().lower() in ("lite", "spark_lite", "spark-lite"):
-                eff_model = DEFAULT_SPARK_MODEL
-            http_group.append({
+            spark_group.append({
                 "kind": "spark",
                 "provider_id": "spark",
                 "name": f"spark:{eff_model}",
@@ -842,8 +579,6 @@ def resolve_cli_providers(env=None):
                 "base_url": eff_base,
                 "max_tokens": raw_max,
             })
-
-    spark_group = http_group
 
     if len(spark_group) > 1:
         spark_group = [
@@ -945,10 +680,9 @@ def generate_with_failover(topic, paper_id, env=None):
         )
 
     all_secrets = [
-        sec
+        p.get("api_key")
         for p in providers
-        for sec in (p.get("api_key"), p.get("api_secret"), p.get("app_id"))
-        if sec
+        if p.get("api_key")
     ]
     errors = []
     switched_off_pids = set()
@@ -959,24 +693,6 @@ def generate_with_failover(topic, paper_id, env=None):
             continue
         name = p["name"]
         try:
-            if p["kind"] == "spark_ws":
-                raw = call_spark_ws_sync(
-                    p["base_url"],
-                    p["app_id"],
-                    p["api_key"],
-                    p["api_secret"],
-                    p["model"],
-                    topic,
-                    paper_id,
-                    max_tokens=p.get("max_tokens") or DEFAULT_SPARK_MAX_TOKENS,
-                )
-                parsed = extract_json(raw)
-                if not isinstance(parsed.get("manifest"), dict):
-                    raise ValueError("缺少 manifest 对象")
-                if not isinstance(parsed.get("dialogueLines"), list) or not parsed["dialogueLines"]:
-                    raise ValueError("缺少有效的 dialogueLines 数组")
-                return parsed, f"{pid}:{p['model']}"
-
             candidate_models = list(p.get("candidate_models") or [])
             if p["model"] and p["model"].lower() != "auto" and p["model"] not in candidate_models:
                 candidate_models.insert(0, p["model"])
@@ -1220,7 +936,8 @@ def main():
         "partBReplyPlayCount": 2,
         "partBReplyGapMs": 5000,
         "partBAnsLeadPauseMs": 2700,
-        "partBAnsPlayCount": 1,
+        "partBAnsPlayCount": 2,
+        "partBAnsGapMs": 5000,
         "partBAnsPrepSec": 10,
         "partBAnsRecordSec": 10,
         "partCSynopsisReadSec": 15,

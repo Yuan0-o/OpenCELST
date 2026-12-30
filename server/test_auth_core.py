@@ -2823,6 +2823,9 @@ class AuthCoreTests(unittest.TestCase):
             def delete(self, *_a, **_kw):
                 return lambda fn: fn
 
+            def put(self, *_a, **_kw):
+                return lambda fn: fn
+
         class _StubRequest:
             def __init__(self, token="", headers=None, cookies=None):
                 self.headers = dict(headers or {})
@@ -3782,6 +3785,9 @@ class AuthCoreTests(unittest.TestCase):
             def delete(self, *args, **kwargs):
                 return lambda fn: fn
 
+            def put(self, *args, **kwargs):
+                return lambda fn: fn
+
         class _StubRequest:
             def __init__(self, body: dict, headers: dict[str, str] | None = None):
                 self._body = body
@@ -3951,6 +3957,9 @@ class AuthCoreTests(unittest.TestCase):
                 return lambda fn: fn
 
             def delete(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def put(self, *args, **kwargs):
                 return lambda fn: fn
 
         class _StubRequest:

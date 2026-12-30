@@ -2,7 +2,7 @@
 """OpenCELST 洛杉矶服务器 AI 出卷与真人配音 API 服务（FastAPI）。
 
 阶段性最终规则：
-  1. 当前默认使用讯飞星火 Spark-X2.6-4B (spark-x2.6-4b) 为唯一内置模型（已下线 Spark Lite 与不稳定的 Gemini/CoArena）；
+  1. 当前默认使用讯飞星火 Spark-X2.6-4B (spark-x2.6-4b) 为唯一内置模型（已下线不稳定的 Gemini/CoArena 与 Spark Lite）；
      同时保留可扩展多供应商注册与分能力通道（出卷单 AI、评分支持未来多 AI 加权集成、预留 AI 助手）
   2. 直接复用仓库现成的 tools/tts_packager.py（edge-tts 英音男女双声道 + ffmpeg 64k 单声道）
      和 tools/validate_pack.py 校验，输出标准 .zip 二进制包
@@ -22,7 +22,6 @@ import os
 import random
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -885,18 +884,43 @@ async def _generate_with_failover(
         raise HTTPException(status_code=503, detail=str(e))
 
 
-async def _generate_raw_with_failover(
-    topic: str,
-    paper_id: str,
-    difficulty: str,
-    prefetched: Optional[dict] = None,
-    override_prompt: Optional[str] = None,
-    system_text: Optional[str] = None,
-) -> tuple[str, str]:
-    result = await _generate_with_failover(
-        topic, paper_id, difficulty, prefetched, override_prompt, system_text
+def _enforce_builtin_spark_access(
+    request: Request,
+    *,
+    user: Optional[dict] = None,
+    model: Optional[str] = None,
+    grading_weights: Optional[dict] = None,
+    custom_active: bool = False,
+    capability: str = "generation",
+) -> Optional[JSONResponse]:
+    if not llm_failover.uses_builtin_spark(
+        model_id=model,
+        model_weights=grading_weights,
+        custom_llm_active=custom_active,
+        capability=capability,
+    ):
+        return None
+    store = auth.get_store()
+    if user is not None:
+        allowed = store.can_user_use_builtin_spark(str(user["user_id"]))
+    else:
+        resolved = auth.get_current_user(request)
+        if resolved is not None:
+            allowed = store.can_user_use_builtin_spark(str(resolved["user_id"]))
+        else:
+            allowed = not store.is_builtin_spark_restricted()
+    if allowed:
+        return None
+    return JSONResponse(
+        {
+            "ok": False,
+            "code": "builtin_spark_access_denied",
+            "error": auth.core.BUILTIN_SPARK_ACCESS_DENIED_MSG,
+            "detail": auth.core.BUILTIN_SPARK_ACCESS_DENIED_MSG,
+        },
+        status_code=403,
+        headers=_NO_CACHE_HEADERS,
     )
-    return result.raw_text, result.provider
 
 
 async def _adjust_part_a_text_length(
@@ -1199,13 +1223,26 @@ async def probe_llm_providers(
 
 
 @app.get("/api/llm/models")
-async def list_llm_models():
+async def list_llm_models(request: Request):
     """Return available base models for Advanced Settings (contains no secrets)."""
+    models = llm_failover.list_available_models()
+    store = auth.get_store()
+    restricted = store.is_builtin_spark_restricted()
+    user = auth.get_current_user(request)
+    spark_allowed = (
+        store.can_user_use_builtin_spark(str(user["user_id"]))
+        if user is not None
+        else (not restricted)
+    )
+    for item in models:
+        if item.get("id") == "spark":
+            item["restricted"] = restricted
+            item["accessible"] = spark_allowed
     return JSONResponse(
         {
             "ok": True,
             "status": "ok",
-            "models": llm_failover.list_available_models(),
+            "models": models,
         },
         headers=_NO_CACHE_HEADERS,
     )
@@ -1761,6 +1798,16 @@ async def grade_open(
             "provider": "local",
         })
 
+    denied = _enforce_builtin_spark_access(
+        request,
+        user=None,
+        grading_weights=req.grading_weights,
+        custom_active=False,
+        capability="grading",
+    )
+    if denied is not None:
+        return denied
+
     try:
         async with GRADE_OPEN_LIMITER.acquire(caller_key=_scoring_caller_key(request)):
             weighted = await llm_failover.grade_open_weighted(
@@ -2105,7 +2152,8 @@ def _default_flow_dict() -> dict:
         "partBReplyPlayCount": 2,
         "partBReplyGapMs": 5000,
         "partBAnsLeadPauseMs": 2700,
-        "partBAnsPlayCount": 1,
+        "partBAnsPlayCount": 2,
+        "partBAnsGapMs": 5000,
         "partBAnsPrepSec": 10,
         "partBAnsRecordSec": 10,
         "partCSynopsisReadSec": 15,
@@ -2624,7 +2672,8 @@ async def _run_paper_generation(
                 "partBReplyPlayCount": 2,
                 "partBReplyGapMs": 5000,
                 "partBAnsLeadPauseMs": 2700,
-                "partBAnsPlayCount": 1,
+                "partBAnsPlayCount": 2,
+                "partBAnsGapMs": 5000,
                 "partBAnsPrepSec": 10,
                 "partBAnsRecordSec": 10,
                 "partCSynopsisReadSec": 15,
@@ -3065,6 +3114,15 @@ async def generate_paper_script_only(
     section = _normalize_section(req.section)
     paper_id = _sanitize_id(req.paper_id)
     custom_spec = await _resolve_custom_spec_if_requested(req.model, req.custom_llm)
+    denied = _enforce_builtin_spark_access(
+        request,
+        user=user,
+        model=req.model,
+        custom_active=(custom_spec is not None),
+        capability="generation",
+    )
+    if denied is not None:
+        return denied
     try:
         ai_gen_id = auth.get_store().reserve_ai_paper_generation(
             user_id=str(user["user_id"]),
@@ -3116,6 +3174,16 @@ async def generate_paper(
     section = _normalize_section(req.section)
     paper_id = _sanitize_id(req.paper_id)
     custom_spec = await _resolve_custom_spec_if_requested(req.model, req.custom_llm)
+
+    denied = _enforce_builtin_spark_access(
+        request,
+        user=user,
+        model=req.model,
+        custom_active=(custom_spec is not None),
+        capability="generation",
+    )
+    if denied is not None:
+        return denied
 
     try:
         ai_gen_id = auth.get_store().reserve_ai_paper_generation(
@@ -3351,6 +3419,15 @@ async def create_generate_paper_job(
     section = _normalize_section(req.section)
     paper_id = _sanitize_id(req.paper_id)
     custom_spec = await _resolve_custom_spec_if_requested(req.model, req.custom_llm)
+    denied = _enforce_builtin_spark_access(
+        request,
+        user=user,
+        model=req.model,
+        custom_active=(custom_spec is not None),
+        capability="generation",
+    )
+    if denied is not None:
+        return denied
     try:
         ai_gen_id = auth.get_store().reserve_ai_paper_generation(
             user_id=str(user["user_id"]),

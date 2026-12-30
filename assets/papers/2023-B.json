@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It is a special kind of café. Besides serving coffee and cake, it provides a place where skilled volunteers repair broken items for free and for fun. You can bring almost anything along for repair, including digital devices, bikes, toys and even TV sets. Once I took my watch and camera to a local repair café and got them fixed there.",
         "replyStartSec": 91.7,
-        "replyEndSec": 152.7
+        "replyEndSec": 121.17,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "这类咖啡馆很流行吗？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes. It is very popular. There are now more than 2, 000 repair cafés all over the world. As far as I know, they are mostly located in the city center. It's quite convenient for people to get their broken items repaired. Today, repair cafés are not just about repairing things. They actually offer something more. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
         "replyStartSec": 186.2,
-        "replyEndSec": 241.0
+        "replyEndSec": 212.51,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "那它们还提供什么呢？",
@@ -106,7 +110,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "They give people a chance to build up social relationships. I made friends with several skilled volunteers there and learned a lot from them. After I returned home, I've been catching up with them online from time to time, exchanging new ideas and improving skills. Repair cafés are such nice places. I hope to open a repair café in my city after graduation. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
         "replyStartSec": 274.4,
-        "replyEndSec": 343.8
+        "replyEndSec": 303.95,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -122,8 +128,11 @@
         "references": [
           "Last week."
         ],
-        "questionStartSec": 343.8,
-        "questionEndSec": 355.8
+        "questionStartSec": 353.3,
+        "questionEndSec": 355.98,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -136,8 +145,11 @@
         "references": [
           "Germany."
         ],
-        "questionStartSec": 379.1,
-        "questionEndSec": 387.3
+        "questionStartSec": 384.4,
+        "questionEndSec": 387.5,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -151,8 +163,11 @@
         "references": [
           "His watch and camera."
         ],
-        "questionStartSec": 410.8,
-        "questionEndSec": 421.1
+        "questionStartSec": 417.12,
+        "questionEndSec": 421.28,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -168,8 +183,11 @@
         "references": [
           "They are mostly located in the city center."
         ],
-        "questionStartSec": 444.5,
-        "questionEndSec": 453.3
+        "questionStartSec": 450.06,
+        "questionEndSec": 453.46,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -188,8 +206,11 @@
         "references": [
           "He hopes to open a repair café in his city after graduation."
         ],
-        "questionStartSec": 476.7,
-        "questionEndSec": 485.2
+        "questionStartSec": 482.1,
+        "questionEndSec": 485.4,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

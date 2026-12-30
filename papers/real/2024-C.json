@@ -72,8 +72,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Sandy and poor. It was a village surrounded by desert. Sand was part of life. When my father was young, his greatest fear was that his house might be buried when sandstorms came. Also, the sandy soil was too poor to produce enough food for the villagers. But in the late 1980s, things started to change.",
-        "replyStartSec": 89.2,
-        "replyEndSec": 144.9
+        "replyStartSec": 89.23,
+        "replyEndSec": 114.71,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "变化是怎么发生的呢？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "With the government's support, the villagers began planting trees in large numbers. In the first few years, the villagers saw little change because the trees were not big enough. Twenty years later, the trees have formed a green wall around the village. The soil has improved a lot, so has the villagers life. Also, the villagers have found ways to increase their income.",
         "replyStartSec": 179.3,
-        "replyEndSec": 240.1
+        "replyEndSec": 208.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "他们如何增加收入呢？",
@@ -107,7 +111,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, trees are the main source of income. Some villagers make money from growing fruit trees. Some, like my uncle, make a good living by producing and selling fruit juice. The trees also help attract tourists to the village. Now tourists can pick fruits while enjoying the beautiful green scenery. You see, trees are now the treasure box of the village.",
         "replyStartSec": 273.6,
-        "replyEndSec": 340.7
+        "replyEndSec": 302.67,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -123,8 +129,11 @@
         "references": [
           "In northern China."
         ],
-        "questionStartSec": 340.7,
-        "questionEndSec": 352.7
+        "questionStartSec": 351.0,
+        "questionEndSec": 352.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -137,8 +146,11 @@
         "references": [
           "In 2023."
         ],
-        "questionStartSec": 375.9,
-        "questionEndSec": 383.3
+        "questionStartSec": 380.6,
+        "questionEndSec": 383.26,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -157,8 +169,11 @@
         "references": [
           "His greatest fear was that his house might be buried when sandstorms came."
         ],
-        "questionStartSec": 406.6,
-        "questionEndSec": 417.2
+        "questionStartSec": 412.88,
+        "questionEndSec": 417.44,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -173,8 +188,11 @@
         "references": [
           "Because the trees were not big enough."
         ],
-        "questionStartSec": 440.4,
-        "questionEndSec": 450.4
+        "questionStartSec": 446.52,
+        "questionEndSec": 450.48,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -190,8 +208,11 @@
         "references": [
           "Producing and selling fruit juice."
         ],
-        "questionStartSec": 473.6,
-        "questionEndSec": 481.8
+        "questionStartSec": 478.78,
+        "questionEndSec": 482.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

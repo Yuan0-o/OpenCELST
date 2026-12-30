@@ -41,7 +41,7 @@ nano server/.env
 
 按你手头有的 Key 填写到 VPS 的 `server/.env`（**安全铁律：所有真实第三方密钥只放 VPS `server/.env`，客户端安装包/网页绝不内嵌任何真密钥**）：
 - **最终架构划分（原 key 不泄露第一，负载第二）**：
-  - 当前默认主链路：AI 出题、开放题评分与 AI 助手（Aure）内置通道统一走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**（已下线 Spark Lite）；因该接口使用静态 Bearer Key，`SPARK_API_KEY` 严禁下发客户端。用户填写 BYOK 自定义模型时，客户端直连目标接口（零经由 VPS）。
+  - 当前默认主链路：AI 出题、开放题评分与 AI 助手（Aure）内置通道统一走 **讯飞星火 Spark-X2.6-4B (`spark-x2.6-4b`)**；因该接口使用静态 Bearer Key，`SPARK_API_KEY` 严禁下发客户端。用户填写 BYOK 自定义模型时，客户端直连目标接口（零经由 VPS）。
   - 语音评测/听写：**所有平台讯飞密钥 `XF_KEY_POOL_B64` / `XF_API_KEY` / `XF_API_SECRET` 严格仅存 VPS `server/.env`，绝不打入任何客户端安装包，也不通过 `/api/xf/sign` 下发含 `api_key` 的签名 URL**。平台语音评测/听写统一走 VPS 代理 `POST /api/xf/ise`、`POST /api/xf/iat`（配备 `XF_LIMITER` / `GRADE_OPEN_LIMITER` 有界并发队列 + HTTP 429 `Retry-After` 客户端自动退避重试 + 显式释放 PCM 内存）。仅用户自带 BYOK 密钥可从端侧直连。
   - 无密钥泄漏负载卸载：AI 出卷默认走 VPS 统一单并发队列（零 ffmpeg `VPS_LIGHTWEIGHT_TTS=1`，可选 `POST /api/generate-paper/script` + 端侧 `EdgeTtsClient`）；附件正文在端侧提取并随对话内联发送；原生端 Aure 静默检索在端侧直连 Bing RSS（Web 因 CORS 兜底 VPS）。
   - 存储下载：R2 密钥仅存 VPS，题包/在线题库下载优先 302 跳转至 R2 公开地址或短时 SigV4 预签名 URL（同时提供 `presigned_put_url` 支持无密钥客户端直传）。
@@ -111,6 +111,33 @@ sudo systemctl restart opencelst-api
 4. （建议）Cloudflare → Turnstile 新建站点，域名填 `app.opencelst.cv`，把 site key / secret 填进 `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET`。
 5. 在仓库目录执行 `git pull && server/.venv/bin/pip install -r server/requirements.txt && sudo systemctl restart opencelst-api`，然后 `curl https://api.opencelst.cv/api/community/changelog | head -c 300` 验证。
 6. 维护者通知：私有仓库的新 issue 会按 GitHub 默认设置给仓库所有者发邮件 / App 推送，不需要另配。
+
+---
+
+## 附：内置 Spark 按用户开关权限
+
+默认处于**开放模式**（`restricted=false`），所有账号均可使用内置 Spark-X2.6-4B。如需改为仅给特定用户开放（实时生效，无需重启）：
+
+### CLI（`server/manage_pro.py`）
+```bash
+# 查看当前策略与已单独配置的白名单/黑名单用户
+python3 server/manage_pro.py spark-policy --show
+python3 server/manage_pro.py list-spark-users
+
+# 切换全局策略：开启仅白名单模式 / 恢复默认全员开放
+python3 server/manage_pro.py spark-policy --restrict
+python3 server/manage_pro.py spark-policy --open
+
+# 针对单个用户随时开启 / 关闭 / 恢复跟随全局策略（支持用户名、8 位 ID 或邮箱）
+python3 server/manage_pro.py spark-access --user Alice --on
+python3 server/manage_pro.py spark-access --user Alice --off
+python3 server/manage_pro.py spark-access --user Alice --default
+```
+
+### 管理 API（需配置 `ACCOUNT_ADMIN_TOKEN` / `ADMIN_TOKEN`，请求头 `X-Admin-Token`）
+- `GET /api/admin/spark/policy`：查看当前策略与覆盖名单
+- `PUT` / `POST /api/admin/spark/policy`：JSON `{"restricted": true}` 或 `{"restricted": false}`
+- `POST` / `PUT /api/admin/account/spark-access`：JSON `{"user": "Alice", "enabled": true}`（`false` 禁用，`null` 恢复默认）
 
 ---
 

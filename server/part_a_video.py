@@ -3510,15 +3510,6 @@ async def build_part_a_audio_and_playlist(
     }
 
 
-# 兼容旧函数名（绝不再产出 .mp4）
-async def build_part_a_video_from_clips(
-    part_a_text: str,
-    out_dir: Path,
-    prefetched: dict,
-) -> dict:
-    return await build_part_a_audio_and_playlist(part_a_text, out_dir, prefetched)
-
-
 async def build_part_a_video(
     part_a_text: str,
     out_dir: Path,

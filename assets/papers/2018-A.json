@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "For children between the ages of 10 and 16, if they haven't got enough sleep, they are more likely to have problems with attention and learning. College students who don't get enough sleep have worse grades than those who do. So don't sacrifice sleep even if you are trying to meet a deadline. Get a good sleep and you might get a good score.",
         "replyStartSec": 96.6,
-        "replyEndSec": 149.2
+        "replyEndSec": 121.67,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "睡眠好还有其他什么好处吗？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, good sleep also helps you have a healthy weight. If you are thinking about going on a diet, you might need to plan an earlier bed time. People tend to feel more hungry and eat more when they get less sleep. Researchers find that dieter who sleep well lose more fat than those don't.",
         "replyStartSec": 182.7,
-        "replyEndSec": 234.1
+        "replyEndSec": 207.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "那意味着我们应该多睡觉吗？",
@@ -110,7 +114,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, it depends. Too much or too little sleep is associated with a shorter lifespan. But sleep surely affects the quality of life. If you sleep better, you will certainly live better. It's pretty clear.",
         "replyStartSec": 267.7,
-        "replyEndSec": 316.4
+        "replyEndSec": 284.43,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -126,8 +132,11 @@
         "references": [
           "He started it in 2010."
         ],
-        "questionStartSec": 316.4,
-        "questionEndSec": 328.4
+        "questionStartSec": 323.84,
+        "questionEndSec": 328.46,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -141,8 +150,11 @@
         "references": [
           "Sleep and Health."
         ],
-        "questionStartSec": 351.9,
-        "questionEndSec": 360.8
+        "questionStartSec": 357.66,
+        "questionEndSec": 361.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -156,8 +168,11 @@
         "references": [
           "Do not sacrifice sleep."
         ],
-        "questionStartSec": 384.3,
-        "questionEndSec": 398.9
+        "questionStartSec": 392.96,
+        "questionEndSec": 399.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -178,8 +193,11 @@
         "references": [
           "People tend to feel more hungry and eat more when they get less sleep."
         ],
-        "questionStartSec": 422.5,
-        "questionEndSec": 436.1
+        "questionStartSec": 430.64,
+        "questionEndSec": 436.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -195,8 +213,11 @@
         "references": [
           "Too much or too little sleep."
         ],
-        "questionStartSec": 459.7,
-        "questionEndSec": 468.4
+        "questionStartSec": 465.4,
+        "questionEndSec": 468.62,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

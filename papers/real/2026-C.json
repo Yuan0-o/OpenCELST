@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Two years ago. Before that, I posted videos of myself making glass animals just for fun. Gradually, I had some fans. They encouraged me to try something different. Then I made my first glass flower, which was a pink glass rose. Unexpectedly, it attracted over 80,000 more fans. Many of them wanted to make their own glasswork but didn't know where to go. So I opened a workshop.",
         "replyStartSec": 95.61,
-        "replyEndSec": 166.69
+        "replyEndSec": 131.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你的工作室主要提供什么？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, it mainly provides facilities for making glasswork. We also offer a two-hour course so that people can learn to make glasswork with professional instructions. We take photos of their learning process. At the end of the course, people can take home their finished glasswork and the photos. Recently, some people shared their experiences in the course on the social media. This has drawn more people to my workshop.",
         "replyStartSec": 200.58,
-        "replyEndSec": 269.61
+        "replyEndSec": 234.91,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "工作室的生意如何？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Pretty good. Besides the course, the workshop also sells some of my glasswork. Right now, the workshop is already making a profit. Thanks to the social media, there is a growing number of buyers from home and abroad. I will find a larger place for the workshop to handle the increasing demand from customers. It's challenging, but I'm full of hope.",
         "replyStartSec": 303.49,
-        "replyEndSec": 359.01
+        "replyEndSec": 331.17,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -126,8 +132,11 @@
         "references": [
           "Her uncle."
         ],
-        "questionStartSec": 367.45,
-        "questionEndSec": 379.45
+        "questionStartSec": 375.74,
+        "questionEndSec": 379.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -147,8 +156,11 @@
         "references": [
           "It usually takes three weeks (to make one glass flower)."
         ],
-        "questionStartSec": 401.3,
-        "questionEndSec": 409.56
+        "questionStartSec": 405.54,
+        "questionEndSec": 409.78,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -163,8 +175,11 @@
         "references": [
           "It was a pink glass rose."
         ],
-        "questionStartSec": 431.14,
-        "questionEndSec": 437.44
+        "questionStartSec": 434.3,
+        "questionEndSec": 437.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -182,8 +197,11 @@
         "references": [
           "People can take home their finished glasswork and the photos."
         ],
-        "questionStartSec": 458.95,
-        "questionEndSec": 466.33
+        "questionStartSec": 462.72,
+        "questionEndSec": 466.34,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -199,8 +217,11 @@
         "references": [
           "She will find a larger place for the workshop."
         ],
-        "questionStartSec": 487.85,
-        "questionEndSec": 497.08
+        "questionStartSec": 492.56,
+        "questionEndSec": 497.04,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

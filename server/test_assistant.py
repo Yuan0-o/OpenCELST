@@ -71,46 +71,45 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
             anon = server_auth.get_current_user(_FakeRequest(headers={}))  # type: ignore[arg-type]
             self.assertIsNone(anon)
 
-    def test_call_spark_ws_and_openai_compat_support_multi_turn_messages(self) -> None:
+    def test_call_openai_compat_supports_multi_turn_messages(self) -> None:
         spec = llm_failover.ProviderSpec(
-            name="spark_ws:lite",
-            display="spark_ws (lite)",
-            kind="spark_ws",
-            api_key="k",
-            api_secret="s",
-            app_id="a",
-            model="lite",
-            base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+            name="spark:spark-x2.6-4b",
+            display="spark (spark-x2.6-4b)",
+            kind="openai_compat",
+            api_key="ak-test",
+            model="spark-x2.6-4b",
+            base_url="https://maas-api.cn-huabei-1.xf-yun.com/v2",
+            provider_id="spark",
         )
         captured: dict = {}
 
-        class _FakeWS:
+        class _FakeResp:
+            status_code = 200
+            headers: dict = {}
+            text = ""
+
+            def json(self):
+                return {"choices": [{"message": {"content": "你好！"}}]}
+
+        class _FakeClient:
+            def __init__(self, **_kwargs):
+                pass
+
             async def __aenter__(self):
                 return self
 
             async def __aexit__(self, *args):
                 return None
 
-            async def send(self, data: str):
-                captured["payload"] = json.loads(data)
+            async def post(self, url, json=None, headers=None):
+                captured["url"] = url
+                captured["payload"] = json
+                return _FakeResp()
 
-            def __aiter__(self):
-                self._sent = False
-                return self
-
-            async def __anext__(self):
-                if self._sent:
-                    raise StopAsyncIteration
-                self._sent = True
-                return json.dumps({
-                    "header": {"code": 0, "status": 2},
-                    "payload": {"choices": {"status": 2, "text": [{"content": "你好！"}]}},
-                })
-
-        fake_websockets = type("WS", (), {"connect": staticmethod(lambda *a, **k: _FakeWS())})
-        with mock.patch.dict(sys.modules, {"websockets": fake_websockets}):
+        fake_httpx = type("HTTPX", (), {"AsyncClient": _FakeClient})
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
             reply = asyncio.run(
-                llm_failover.call_spark_ws(
+                llm_failover.call_openai_compat(
                     spec,
                     prompt_text="第二句",
                     system_text="你是温和的助学老师",
@@ -119,14 +118,14 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
                         {"role": "assistant", "content": "你好呀"},
                         {"role": "user", "content": "第二句"},
                     ],
+                    json_mode=False,
                 )
             )
         self.assertEqual(reply, "你好！")
-        text_msgs = captured["payload"]["payload"]["message"]["text"]
-        self.assertEqual(len(text_msgs), 3)
-        self.assertIn("你是温和的助学老师", text_msgs[0]["content"])
-        self.assertEqual(text_msgs[1]["role"], "assistant")
-        self.assertEqual(text_msgs[2]["content"], "第二句")
+        self.assertEqual(captured["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
+        msgs = captured["payload"]["messages"]
+        self.assertEqual([m["role"] for m in msgs], ["system", "user", "assistant", "user"])
+        self.assertEqual(msgs[3]["content"], "第二句")
 
     @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
     def test_assistant_endpoints_and_ssrf_protection(self) -> None:
@@ -177,14 +176,14 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
-    def test_assistant_legacy_spark_lite_routes_to_spark(self) -> None:
+    def test_assistant_default_spark_routing(self) -> None:
         from server import assistant as server_assistant
 
         body = server_assistant.ChatBody(
             messages=[server_assistant.ChatMessage(role="user", content="你好")],
-            model="spark_lite",
+            model="spark",
         )
-        self.assertEqual(body.model, "spark_lite")
+        self.assertEqual(body.model, "spark")
 
         fake_spark_spec = llm_failover.ProviderSpec(
             name="spark:spark-x2.6-4b",
@@ -206,7 +205,7 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
             async for piece in server_assistant._stream_default(
                 "sys",
                 [{"role": "user", "content": "hi"}],
-                model_id="spark_lite",
+                model_id="spark",
             ):
                 out.append(piece)
             return out
@@ -217,10 +216,72 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
         ):
             chunks = asyncio.run(_collect())
 
-        mock_resolve.assert_called_once_with("spark_lite", capability="assistant")
+        mock_resolve.assert_called_once_with("spark", capability="assistant")
         self.assertEqual(chunks, ["来自 Spark-X2.6-4B"])
         self.assertEqual(captured["model"], "spark-x2.6-4b")
         self.assertEqual(captured["url"], "https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions")
+
+    @unittest.skipUnless(_HAS_FASTAPI, "fastapi not installed in pure stdlib env")
+    def test_assistant_respects_builtin_spark_access_switch(self) -> None:
+        from server import assistant as server_assistant
+
+        class _FakeReq:
+            headers: dict = {}
+
+        fake_user = {"user_id": self.user_id, "username": "u_spark"}
+        self.store.set_builtin_spark_restricted(True)
+        body_builtin = server_assistant.ChatBody(
+            messages=[server_assistant.ChatMessage(role="user", content="你好")],
+        )
+        with mock.patch.object(server_auth, "require_current_user", return_value=fake_user):
+            resp = asyncio.run(server_assistant.assistant_chat(body_builtin, _FakeReq()))  # type: ignore[arg-type]
+        self.assertEqual(resp.status_code, 403)
+
+        body_custom = server_assistant.ChatBody(
+            messages=[server_assistant.ChatMessage(role="user", content="你好")],
+            custom=server_assistant.CustomLlm(
+                enabled=True,
+                protocol="openai",
+                base_url="https://api.example.com/v1",
+                api_key="sk-custom",
+                model="gpt-4o-mini",
+            ),
+        )
+        fake_run = object()
+        with (
+            mock.patch.object(server_auth, "require_current_user", return_value=fake_user),
+            mock.patch.object(
+                server_assistant.assistant_jobs.ASSISTANT_RUN_STORE,
+                "start_or_get",
+                return_value=(fake_run, True),
+            ) as mock_start,
+            mock.patch.object(
+                server_assistant.assistant_jobs,
+                "stream_run_sse",
+                return_value=iter([]),
+            ),
+        ):
+            resp_custom = asyncio.run(server_assistant.assistant_chat(body_custom, _FakeReq()))  # type: ignore[arg-type]
+        self.assertEqual(resp_custom.status_code, 200)
+        mock_start.assert_called_once()
+
+        self.store.set_user_builtin_spark_access(identifier=self.user_id, enabled=True)
+        with (
+            mock.patch.object(server_auth, "require_current_user", return_value=fake_user),
+            mock.patch.object(
+                server_assistant.assistant_jobs.ASSISTANT_RUN_STORE,
+                "start_or_get",
+                return_value=(fake_run, True),
+            ) as mock_start2,
+            mock.patch.object(
+                server_assistant.assistant_jobs,
+                "stream_run_sse",
+                return_value=iter([]),
+            ),
+        ):
+            resp_allowed = asyncio.run(server_assistant.assistant_chat(body_builtin, _FakeReq()))  # type: ignore[arg-type]
+        self.assertEqual(resp_allowed.status_code, 200)
+        mock_start2.assert_called_once()
 
     def test_assistant_search_triggers_and_query_extraction(self) -> None:
         from server import assistant_search as asearch
@@ -496,46 +557,43 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
                     self.assertIn("严禁猜测或编造", captured["default_msgs"][0]["content"])
 
     def test_llm_failover_preserves_multimodal_content_list(self) -> None:
-        # Ensure call_spark_ws extracts text from multimodal content lists cleanly
         spec = llm_failover.ProviderSpec(
-            name="spark_ws:lite",
-            display="spark_ws (lite)",
-            kind="spark_ws",
-            api_key="k",
-            api_secret="s",
-            app_id="a",
-            model="lite",
-            base_url="wss://spark-api.xf-yun.com/v1.1/chat",
+            name="custom:gpt-4o-mini",
+            display="custom (gpt-4o-mini)",
+            kind="openai_compat",
+            api_key="sk-test",
+            model="gpt-4o-mini",
+            base_url="https://api.example.com/v1",
+            provider_id="custom:gpt-4o-mini",
         )
         captured: dict = {}
 
-        class _FakeWS:
+        class _FakeResp:
+            status_code = 200
+            headers: dict = {}
+            text = ""
+
+            def json(self):
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+        class _FakeClient:
+            def __init__(self, **_kwargs):
+                pass
+
             async def __aenter__(self):
                 return self
 
             async def __aexit__(self, *args):
                 return None
 
-            async def send(self, data: str):
-                captured["payload"] = json.loads(data)
+            async def post(self, _url, json=None, headers=None):
+                captured["payload"] = json
+                return _FakeResp()
 
-            def __aiter__(self):
-                self._sent = False
-                return self
-
-            async def __anext__(self):
-                if self._sent:
-                    raise StopAsyncIteration
-                self._sent = True
-                return json.dumps({
-                    "header": {"code": 0, "status": 2},
-                    "payload": {"choices": {"status": 2, "text": [{"content": "ok"}]}},
-                })
-
-        fake_websockets = type("WS", (), {"connect": staticmethod(lambda *a, **k: _FakeWS())})
-        with mock.patch.dict(sys.modules, {"websockets": fake_websockets}):
-            asyncio.run(
-                llm_failover.call_spark_ws(
+        fake_httpx = type("HTTPX", (), {"AsyncClient": _FakeClient})
+        with mock.patch.dict(sys.modules, {"httpx": fake_httpx}):
+            res = asyncio.run(
+                llm_failover.call_openai_compat(
                     spec,
                     prompt_text="fallback",
                     system_text="SYS",
@@ -546,11 +604,14 @@ class AssistantAndAuthAliasTests(unittest.TestCase):
                             {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}},
                         ],
                     }],
+                    json_mode=False,
                 )
             )
-        sent_text = captured["payload"]["payload"]["message"]["text"][0]["content"]
-        self.assertIn("看这张图", sent_text)
-        self.assertNotIn("base64", sent_text)
+        self.assertEqual(res, "ok")
+        content = captured["payload"]["messages"][1]["content"]
+        self.assertIsInstance(content, list)
+        self.assertEqual(content[0]["text"], "看这张图")
+        self.assertEqual(content[1]["type"], "image_url")
 
     def test_assistant_source_preserves_multimodal_and_anti_hallucination_rules(self) -> None:
         src = (_ROOT / "server" / "assistant.py").read_text(encoding="utf-8")

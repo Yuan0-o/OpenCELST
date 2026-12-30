@@ -343,6 +343,134 @@ class PreviewEmailsTests(unittest.TestCase):
             self.assertIn("未绑定邮箱", out)
             m_send.assert_not_called()
 
+    def test_builtin_spark_access_policy_and_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "accounts.db"
+            s = ac.AccountStore(db_path, secret="spark-policy-secret")
+            t0 = 1_760_000_000
+            u1 = s.register_user(username="SparkAlpha", password="password1", current_ts=t0)
+            u2 = s.register_user(username="SparkBeta", password="password1", current_ts=t0)
+            u1_id, u2_id = str(u1["user_id"]), str(u2["user_id"])
+
+            # Default open mode: both users can use built-in Spark
+            self.assertFalse(s.is_builtin_spark_restricted())
+            self.assertTrue(s.can_user_use_builtin_spark(u1_id))
+            self.assertTrue(s.can_user_use_builtin_spark(u2_id))
+            pub1 = s.public_user_dict(s.get_user_row(u1_id))  # type: ignore[arg-type]
+            self.assertTrue(pub1["builtin_spark_enabled"])
+            self.assertIsNone(pub1["builtin_spark_override"])
+            self.assertFalse(pub1["builtin_spark_restricted"])
+
+            def run_cli(*args: str) -> tuple[int, str, str]:
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = mp.main(["--db", str(db_path), *args])
+                return rc, out.getvalue(), err.getvalue()
+
+            # Deny SparkBeta in open mode
+            rc, out, _ = run_cli("spark-access", "--user", "SparkBeta", "--off")
+            self.assertEqual(rc, 0)
+            self.assertIn("禁止使用", out)
+            self.assertTrue(s.can_user_use_builtin_spark(u1_id))
+            self.assertFalse(s.can_user_use_builtin_spark(u2_id))
+
+            # Switch to restricted mode: only explicitly enabled users allowed
+            rc, out, _ = run_cli("spark-policy", "--restrict")
+            self.assertEqual(rc, 0)
+            self.assertIn("仅限白名单用户可用", out)
+            self.assertTrue(s.is_builtin_spark_restricted())
+            self.assertFalse(s.can_user_use_builtin_spark(u1_id))
+            self.assertFalse(s.can_user_use_builtin_spark(u2_id))
+            with self.assertRaises(ac.BuiltinSparkAccessDeniedError):
+                s.require_builtin_spark_access(u1_id)
+
+            # Allow SparkAlpha explicitly
+            rc, out, _ = run_cli("spark-access", "--user", u1_id, "--on")
+            self.assertEqual(rc, 0)
+            self.assertIn("允许使用", out)
+            self.assertTrue(s.can_user_use_builtin_spark(u1_id))
+            self.assertFalse(s.can_user_use_builtin_spark(u2_id))
+
+            # list-spark-users and show-user report status accurately
+            rc, out, _ = run_cli("list-spark-users")
+            self.assertEqual(rc, 0)
+            self.assertIn("SparkAlpha", out)
+            self.assertIn("SparkBeta", out)
+            rc, out, _ = run_cli("show-user", "--user", "SparkAlpha")
+            self.assertEqual(rc, 0)
+            self.assertIn("内置 Spark：允许（已单独开启）", out)
+
+            # Re-open globally: SparkBeta remains explicitly denied, resetting restores open
+            rc, out, _ = run_cli("spark-policy", "--open")
+            self.assertEqual(rc, 0)
+            self.assertIn("默认全员开放", out)
+            self.assertFalse(s.can_user_use_builtin_spark(u2_id))
+            rc, out, _ = run_cli("spark-access", "--user", "SparkBeta", "--default")
+            self.assertEqual(rc, 0)
+            self.assertTrue(s.can_user_use_builtin_spark(u2_id))
+            s.close()
+
+    def test_builtin_spark_admin_api_and_endpoint_enforcement(self) -> None:
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("fastapi not installed")
+        from server import auth as srv_auth
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "accounts.db"
+            prev_store = srv_auth._STORE
+            srv_auth._STORE = ac.AccountStore(db_path, secret="api-spark-secret")
+            try:
+                u = srv_auth._STORE.register_user(username="ApiSparkUser", password="password1")
+                uid = str(u["user_id"])
+                app = FastAPI()
+                app.include_router(srv_auth.router)
+                client = TestClient(app)
+
+                with mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("ACCOUNT_ADMIN_TOKEN", None)
+                    os.environ.pop("ADMIN_TOKEN", None)
+                    self.assertEqual(client.get("/api/admin/spark/policy").status_code, 503)
+
+                with mock.patch.dict(os.environ, {"ACCOUNT_ADMIN_TOKEN": "adm-tok"}, clear=False):
+                    self.assertEqual(client.get("/api/admin/spark/policy").status_code, 401)
+                    headers = {"X-Admin-Token": "adm-tok"}
+                    r_get = client.get("/api/admin/spark/policy", headers=headers)
+                    self.assertEqual(r_get.status_code, 200)
+                    self.assertFalse(r_get.json()["restricted"])
+
+                    r_put = client.put(
+                        "/api/admin/spark/policy",
+                        headers=headers,
+                        json={"restricted": True},
+                    )
+                    self.assertEqual(r_put.status_code, 200)
+                    self.assertTrue(r_put.json()["restricted"])
+                    self.assertFalse(srv_auth._STORE.can_user_use_builtin_spark(uid))
+
+                    r_acc = client.post(
+                        "/api/admin/account/spark-access",
+                        headers=headers,
+                        json={"user": "ApiSparkUser", "enabled": True},
+                    )
+                    self.assertEqual(r_acc.status_code, 200)
+                    self.assertTrue(r_acc.json()["builtin_spark_enabled"])
+                    self.assertTrue(r_acc.json()["builtin_spark_override"])
+
+                    r_mode = client.put(
+                        "/api/admin/account/spark-access",
+                        headers=headers,
+                        json={"user": uid, "mode": "off"},
+                    )
+                    self.assertEqual(r_mode.status_code, 200)
+                    self.assertFalse(r_mode.json()["builtin_spark_enabled"])
+                    self.assertFalse(r_mode.json()["builtin_spark_override"])
+            finally:
+                srv_auth._STORE.close()
+                srv_auth._STORE = prev_store
+
 
 if __name__ == "__main__":
     unittest.main()

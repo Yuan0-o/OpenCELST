@@ -72,7 +72,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "At first, we only painted pictures of villagers' daily life, like working in the fields or chatting in their yards. Later, we tried anything that came to our mind. ③The paintings of cartoon characters and famous buildings are the most popular. The wall paintings have not only made the village more beautiful, but also brought changes to people's life there.",
         "replyStartSec": 89.2,
-        "replyEndSec": 145.0
+        "replyEndSec": 115.41,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "村民们喜欢这些变化吗？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes, they do. The wall paintings have attracted many people to the village. The villagers provide bicycles for the visitors to tour around. They also sell fresh eggs and farm chickens to the visitors. As a result, the villagers have increased their income. What's more, our paintings have made the children in the village interested in art.",
         "replyStartSec": 180.3,
-        "replyEndSec": 235.9
+        "replyEndSec": 205.79,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "孩子们跟你们学画画了吗？",
@@ -108,7 +112,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Sure, whenever we painted something new on the wall, the children always gathered around and watched us painting. One boy followed us all the time. He even showed us his own drawings and asked for advice. He told us that he dreamed of becoming a painter and making more villages beautiful. I'm sure his dream will come true.",
         "replyStartSec": 270.1,
-        "replyEndSec": 330.5
+        "replyEndSec": 295.87,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -124,8 +130,11 @@
         "references": [
           "In southeastern China."
         ],
-        "questionStartSec": 330.5,
-        "questionEndSec": 342.5
+        "questionStartSec": 341.12,
+        "questionEndSec": 342.5,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -140,8 +149,11 @@
         "references": [
           "It started last year."
         ],
-        "questionStartSec": 366.6,
-        "questionEndSec": 373.3
+        "questionStartSec": 371.38,
+        "questionEndSec": 373.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -158,8 +170,11 @@
         "references": [
           "The paintings of cartoon characters and famous buildings."
         ],
-        "questionStartSec": 397.0,
-        "questionEndSec": 404.5
+        "questionStartSec": 402.04,
+        "questionEndSec": 404.7,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -175,8 +190,11 @@
         "references": [
           "Fresh eggs and farm chickens."
         ],
-        "questionStartSec": 428.0,
-        "questionEndSec": 435.9
+        "questionStartSec": 433.0,
+        "questionEndSec": 435.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -194,8 +212,11 @@
         "references": [
           "Becoming a painter and making more villages beautiful."
         ],
-        "questionStartSec": 459.3,
-        "questionEndSec": 465.6
+        "questionStartSec": 463.72,
+        "questionEndSec": 465.82,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

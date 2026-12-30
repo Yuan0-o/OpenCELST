@@ -71,7 +71,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, we have many activities such as learning to ask questions, reading books, writing reports, debating and so on. The most impressive part is asking questions. I still remember the first time when I was there. I didn't even know what to ask.",
         "replyStartSec": 77.4,
-        "replyEndSec": 119.1
+        "replyEndSec": 96.75,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "提问真的很难吗？",
@@ -93,7 +95,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes, I find it hard usually because I don't know much about a topic. That's why we are encouraged to read more. Last week, for example, we were recommended a book on technology and human life. This week, we came together with our book reports, asking questions and exchanging ideas. Next week, we are going to have a debate on the question: Will humans be replaced by robots? I really learned a lot through these activities.",
         "replyStartSec": 152.6,
-        "replyEndSec": 221.2
+        "replyEndSec": 185.55,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "我怎么加入这个社团？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, at the beginning of each semester, the club recruits new members. You can go there and fill in an application form. Usually you will be interviewed on the same day. Then the club will give you reply in three days. And you will know whether you are admitted or not.",
         "replyStartSec": 254.7,
-        "replyEndSec": 303.9
+        "replyEndSec": 274.09,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -132,8 +138,11 @@
           "He joined the school thinkers' club.",
           "Tom joined the school thinkers' club"
         ],
-        "questionStartSec": 303.9,
-        "questionEndSec": 315.9
+        "questionStartSec": 313.66,
+        "questionEndSec": 316.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -154,8 +163,11 @@
           "The club started this semester.",
           "The club started this term."
         ],
-        "questionStartSec": 339.5,
-        "questionEndSec": 345.6
+        "questionStartSec": 343.86,
+        "questionEndSec": 345.66,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -177,8 +189,11 @@
           "The most impressive part is asking questions.",
           "The most impressive part of the club activities for Tom is asking questions."
         ],
-        "questionStartSec": 369.2,
-        "questionEndSec": 381.2
+        "questionStartSec": 376.48,
+        "questionEndSec": 381.38,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -203,8 +218,11 @@
           "Have a debate on the question: Will humans be replaced by robots?",
           "They will have a debate on the question: Will humans be replaced by robots?"
         ],
-        "questionStartSec": 404.7,
-        "questionEndSec": 412.6
+        "questionStartSec": 409.96,
+        "questionEndSec": 412.74,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -224,8 +242,11 @@
           "After they fill in an application form.",
           "On the same day when they fill in an application form."
         ],
-        "questionStartSec": 436.1,
-        "questionEndSec": 443.7
+        "questionStartSec": 441.22,
+        "questionEndSec": 443.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

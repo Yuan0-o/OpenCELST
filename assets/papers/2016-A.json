@@ -77,7 +77,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "I love having such a big family. There were many sweet memories about those years growing up with my brothers and sisters. We played games together and went to school together and it was our family tradition to give everybody a surprise on his or her birthday. But at times, it could be a little crowded as we all live together in a small house when we were young.",
         "replyStartSec": 87.8,
-        "replyEndSec": 144.9
+        "replyEndSec": 115.39,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "最困难的部分是什么？",
@@ -102,7 +104,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "I think it was that we didn't have enough money to make sure that everybody ate well and dressed well. My elder brothers and sisters had a little tougher life than we did, because they had to work a lot to help with the family income.",
         "replyStartSec": 179.2,
-        "replyEndSec": 215.7
+        "replyEndSec": 196.55,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "弟弟妹妹比哥哥姐姐更幸运吗？",
@@ -123,7 +127,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Yes. I think for the most part, the younger ones are luckier, because they have more people to look up to and tell them right from wrong, which is a great help. As for the elder children, they have to help support the family and look after the younger ones. So usually, they have more responsibilities.",
         "replyStartSec": 249.9,
-        "replyEndSec": 308.8
+        "replyEndSec": 273.75,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -141,8 +147,11 @@
           "In his hometown.",
           "He spent his holiday in his hometown."
         ],
-        "questionStartSec": 308.8,
-        "questionEndSec": 320.8
+        "questionStartSec": 318.14,
+        "questionEndSec": 320.96,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -158,8 +167,11 @@
           "Four sisters.",
           "He has four sisters."
         ],
-        "questionStartSec": 345.0,
-        "questionEndSec": 352.2
+        "questionStartSec": 349.56,
+        "questionEndSec": 352.24,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -175,8 +187,11 @@
         "references": [
           "To give everybody a surprise on his or her birthday."
         ],
-        "questionStartSec": 376.4,
-        "questionEndSec": 383.3
+        "questionStartSec": 380.84,
+        "questionEndSec": 383.56,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -193,8 +208,11 @@
         "references": [
           "Because they had to work a lot to help with the family income."
         ],
-        "questionStartSec": 407.6,
-        "questionEndSec": 418.5
+        "questionStartSec": 414.08,
+        "questionEndSec": 418.56,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -213,8 +231,11 @@
         "references": [
           "They have more people to look up to and tell them right from wrong."
         ],
-        "questionStartSec": 442.8,
-        "questionEndSec": 454.2
+        "questionStartSec": 449.6,
+        "questionEndSec": 454.44,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

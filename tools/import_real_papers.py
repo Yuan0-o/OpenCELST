@@ -6,7 +6,6 @@
 并移除旧的 3 个 AI 示例卷 papers/celst-ai-*.zip。
 """
 import json
-import os
 import re
 import shutil
 from pathlib import Path

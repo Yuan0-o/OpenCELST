@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, I usually buy seeds from the flower market near my apartment. It takes me only twenty minutes to walk from my apartment to the market. I like to spend a whole morning or afternoon there, talking to sellers and learning from them how to take care of flowers.",
         "replyStartSec": 97.26,
-        "replyEndSec": 140.91
+        "replyEndSec": 118.17,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你做园艺时通常做些什么事呢？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "I water the plants and add fertilizers regularly. When the plants are not growing very well, I have to be patient and find a way out. I am really into it. I have bought many books to better my gardening skills.",
         "replyStartSec": 177.72,
-        "replyEndSec": 215.34
+        "replyEndSec": 195.59,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你从做园艺中学到了什么？",
@@ -107,7 +111,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, a couple of things. I have become more patient and focused by doing gardening. I've learned that the best result will come as long as you pay enough attention to it. What's more, gardening always cheers me up. Whenever I feel upset, I will go to my balcony and stay with my plants and flowers for a while.",
         "replyStartSec": 252.19,
-        "replyEndSec": 305.6
+        "replyEndSec": 278.23,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -123,8 +129,11 @@
         "references": [
           "Her science teacher."
         ],
-        "questionStartSec": 326.05,
-        "questionEndSec": 329.88
+        "questionStartSec": 325.92,
+        "questionEndSec": 330.08,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -137,8 +146,11 @@
         "references": [
           "Her balcony."
         ],
-        "questionStartSec": 356.43,
-        "questionEndSec": 364.13
+        "questionStartSec": 361.04,
+        "questionEndSec": 364.2,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -154,8 +166,11 @@
         "references": [
           "She learns from them how to take care of flowers."
         ],
-        "questionStartSec": 390.9,
-        "questionEndSec": 400.97
+        "questionStartSec": 396.7,
+        "questionEndSec": 401.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -170,8 +185,11 @@
         "references": [
           "To better her gardening skills."
         ],
-        "questionStartSec": 427.74,
-        "questionEndSec": 434.07
+        "questionStartSec": 431.44,
+        "questionEndSec": 434.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -188,8 +206,11 @@
         "references": [
           "She will go to her balcony and stay with her plants and flowers for a while."
         ],
-        "questionStartSec": 460.4,
-        "questionEndSec": 467.94
+        "questionStartSec": 464.88,
+        "questionEndSec": 468.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

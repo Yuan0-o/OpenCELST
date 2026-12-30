@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "The project is about developing AI robots that can provide good health care at home. People who need the most are the elderly who live alone and the injured who have to stay indoors. You know, there aren't enough care workers. My uncle's company tries to produce AI robots that can do the care worker's job.",
         "replyStartSec": 92.3,
-        "replyEndSec": 142.9
+        "replyEndSec": 116.31,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "这些机器人具体能做什么呢？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Basically, they are like stay-at-home care workers always ready to serve. They can check blood pressure, help take medicine, keep and analyse the health data of their users. What's more, they are able to learn and grow. It only takes these robots less than three days to adapt to new users, learning their living habits and understanding their needs.",
         "replyStartSec": 176.8,
-        "replyEndSec": 233.6
+        "replyEndSec": 203.73,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "它们能和人们交流吗？",
@@ -105,8 +109,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Sure. A special feature of the robots is that they can speak like a relative or friend of their users with a particular voice or accent. With their company, their users can truly feel they're being taken care of by their loved ones. Besides, they can amuse people by telling jokes, singing songs and playing chess.",
-        "replyStartSec": 267.4,
-        "replyEndSec": 340.6
+        "replyStartSec": 267.43,
+        "replyEndSec": 292.29,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -122,8 +128,11 @@
         "references": [
           "Last Saturday."
         ],
-        "questionStartSec": 340.6,
-        "questionEndSec": 342.8
+        "questionStartSec": 340.42,
+        "questionEndSec": 343.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -137,8 +146,11 @@
         "references": [
           "Her uncle is an engineer."
         ],
-        "questionStartSec": 366.6,
-        "questionEndSec": 373.0
+        "questionStartSec": 371.18,
+        "questionEndSec": 373.28,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -157,8 +169,11 @@
         "references": [
           "The elderly who live alone and the injured who have to stay indoors."
         ],
-        "questionStartSec": 397.0,
-        "questionEndSec": 404.0
+        "questionStartSec": 401.8,
+        "questionEndSec": 404.16,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -173,8 +188,11 @@
         "references": [
           "Less than three days."
         ],
-        "questionStartSec": 427.8,
-        "questionEndSec": 440.0
+        "questionStartSec": 435.26,
+        "questionEndSec": 440.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -192,8 +210,11 @@
         "references": [
           "By telling jokes, singing songs and playing chess."
         ],
-        "questionStartSec": 463.7,
-        "questionEndSec": 472.0
+        "questionStartSec": 469.2,
+        "questionEndSec": 472.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

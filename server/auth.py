@@ -2105,3 +2105,90 @@ async def admin_ban_account(request: Request):
         )
         email_scheduled = True
     return _json({"ok": True, **res, "email_scheduled": email_scheduled})
+
+
+@router.get("/api/admin/spark/policy")
+async def admin_get_spark_policy(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    return _json({"ok": True, **get_store().list_builtin_spark_overrides(limit=200)})
+
+
+async def _admin_set_spark_policy_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict) or not isinstance(payload.get("restricted"), bool):
+        return _err("请提供布尔字段 restricted（true=仅白名单可用，false=默认全员开放）", 400)
+    store = get_store()
+    res = store.set_builtin_spark_restricted(bool(payload["restricted"]), actor="admin:api")
+    return _json({"ok": True, **res, **store.list_builtin_spark_overrides(limit=200)})
+
+
+@router.put("/api/admin/spark/policy")
+async def admin_put_spark_policy(request: Request):
+    return await _admin_set_spark_policy_impl(request)
+
+
+@router.post("/api/admin/spark/policy")
+async def admin_post_spark_policy(request: Request):
+    return await _admin_set_spark_policy_impl(request)
+
+
+async def _admin_set_spark_access_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    if "mode" in payload and "enabled" not in payload:
+        mode = str(payload.get("mode") or "").strip().lower()
+        if mode in ("on", "allow", "true", "1"):
+            enabled: Optional[bool] = True
+        elif mode in ("off", "deny", "false", "0"):
+            enabled = False
+        elif mode in ("default", "reset", "inherit", "null", "none"):
+            enabled = None
+        else:
+            return _err("mode 仅支持 on / off / default", 400)
+    elif "enabled" in payload:
+        raw_enabled = payload.get("enabled")
+        if raw_enabled is None:
+            enabled = None
+        elif isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        else:
+            return _err("enabled 必须是布尔值或 null", 400)
+    else:
+        return _err("请提供 enabled（true / false / null）或 mode（on / off / default）", 400)
+    try:
+        res = get_store().set_user_builtin_spark_access(
+            identifier=identifier,
+            enabled=enabled,
+            actor="admin:api",
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res})
+
+
+@router.post("/api/admin/account/spark-access")
+async def admin_post_account_spark_access(request: Request):
+    return await _admin_set_spark_access_impl(request)
+
+
+@router.put("/api/admin/account/spark-access")
+async def admin_put_account_spark_access(request: Request):
+    return await _admin_set_spark_access_impl(request)

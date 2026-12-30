@@ -76,7 +76,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Yes. The hotel is designed for guests to have fun with the giraffes. When I arrived at the hotel, I didn't see any giraffes, which was quite disappointing. But early next morning, I saw some giraffes making their way to the hotel. They put their necks into the hotel windows, looking for food. I fed them some tree leaves. It was a lot of fun. I wished they could have stayed longer. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
         "replyStartSec": 95.4,
-        "replyEndSec": 156.8
+        "replyEndSec": 125.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "长颈鹿在酒店停留了多久？",
@@ -95,7 +97,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Less than an hour each time. The giraffes lived in the nearby forest. They came to the hotel twice a day. One in early morning, the other at sunset.When they came, we rushed to the windows. The giraffes stayed with us only when we have food. Once, when I ran out of food to feed them, they immediately turned to other guests. So amusing! I'd like to go there again even if it is quite expensive.",
         "replyStartSec": 190.2,
-        "replyEndSec": 265.3
+        "replyEndSec": 226.61,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "这趟旅行你花了多少钱？",
@@ -114,7 +118,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "The total cost was around 10,000 dollars. Staying in the hotel was the most expensive part, but it's worth the money. I learned that part of the hotel charge went to a local fund for wildlife protection. The hotel rooms were fully booked all year round. That's why I made the booking one year in advance. You should go to the hotel at least once in your lifetime. (\"浪哥英语\"公众号首发，其他公众号均为转载)",
         "replyStartSec": 298.9,
-        "replyEndSec": 368.4
+        "replyEndSec": 327.95,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -130,8 +136,11 @@
         "references": [
           "Three times."
         ],
-        "questionStartSec": 368.4,
-        "questionEndSec": 380.4
+        "questionStartSec": 377.34,
+        "questionEndSec": 380.58,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -144,8 +153,11 @@
         "references": [
           "In 2019."
         ],
-        "questionStartSec": 403.9,
-        "questionEndSec": 411.5
+        "questionStartSec": 408.86,
+        "questionEndSec": 411.7,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -161,8 +173,11 @@
         "references": [
           "It's designed for guests to have fun with the giraffes."
         ],
-        "questionStartSec": 435.0,
-        "questionEndSec": 442.1
+        "questionStartSec": 439.76,
+        "questionEndSec": 442.32,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -178,8 +193,11 @@
         "references": [
           "They immediately turned to other guests."
         ],
-        "questionStartSec": 465.5,
-        "questionEndSec": 477.7
+        "questionStartSec": 472.82,
+        "questionEndSec": 477.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -198,8 +216,11 @@
         "references": [
           "Because the hotel rooms were fully booked all year round."
         ],
-        "questionStartSec": 501.1,
-        "questionEndSec": 512.0
+        "questionStartSec": 507.72,
+        "questionEndSec": 512.14,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

@@ -72,7 +72,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, it is an Internet system that allows students to submit their assignments and teachers to grade and make comments. Usually, the students read the descriptions and requirements of assignments on the system. And then they submit the assignments before the deadline.",
         "replyStartSec": 89.7,
-        "replyEndSec": 133.2
+        "replyEndSec": 110.61,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "作为老师，你是怎么使用这个系统的？",
@@ -97,7 +99,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "It was a bit difficult at the beginning, because it took a lot to get used to reading everything on the screen. But once you got in a habit of doing it with the computer, grading papers became much easier and quicker. If you want to make a comment, you can just type directly in the text and the students know, \"Oh, we'll hear the teacher's comment.\"",
         "replyStartSec": 167.5,
-        "replyEndSec": 219.9
+        "replyEndSec": 192.81,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "学生们喜欢这种提交作业的方式吗？",
@@ -125,7 +129,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, most of the students liked it, but for those students who were late to hand in their papers, they didn't like it. They wouldn't be able to submit their assignments because the system was closed.",
         "replyStartSec": 254.2,
-        "replyEndSec": 295.7
+        "replyEndSec": 268.41,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -143,8 +149,11 @@
           "In a summer school.",
           "He taught in a summer school."
         ],
-        "questionStartSec": 295.7,
-        "questionEndSec": 307.7
+        "questionStartSec": 304.28,
+        "questionEndSec": 307.78,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -159,8 +168,11 @@
           "Writing.",
           "He taught writing."
         ],
-        "questionStartSec": 332.0,
-        "questionEndSec": 337.7
+        "questionStartSec": 335.86,
+        "questionEndSec": 337.64,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -175,8 +187,11 @@
         "references": [
           "The descriptions and requirements of assignments."
         ],
-        "questionStartSec": 362.0,
-        "questionEndSec": 373.7
+        "questionStartSec": 368.9,
+        "questionEndSec": 373.96,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -192,8 +207,11 @@
           "Type directly in the text.",
           "They type directly in the text."
         ],
-        "questionStartSec": 397.9,
-        "questionEndSec": 406.5
+        "questionStartSec": 403.24,
+        "questionEndSec": 406.74,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -207,8 +225,11 @@
         "references": [
           "Because the system was closed."
         ],
-        "questionStartSec": 430.9,
-        "questionEndSec": 440.4
+        "questionStartSec": 436.68,
+        "questionEndSec": 440.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

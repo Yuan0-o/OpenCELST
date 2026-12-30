@@ -1212,13 +1212,20 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 widget.backgroundJobManager
                                     ?.untrackCancelledJob(failedJid);
                               }
-                              proError = e.message;
+                              final isSparkDenied =
+                                  e.code == 'builtin_spark_access_denied';
+                              if (!isSparkDenied) {
+                                proError = e.message;
+                              }
                               unawaited(widget.authController?.refreshMe());
                               setState(() {
                                 _generating = false;
                                 _aiProgress = null;
                               });
                               if (ctx.mounted) Navigator.pop(ctx);
+                              if (isSparkDenied && mounted) {
+                                CelstToast.show(context, e.message);
+                              }
                             } catch (e) {
                               if (token.isCancelled ||
                                   _genSeq != seq ||

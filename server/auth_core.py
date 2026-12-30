@@ -219,6 +219,20 @@ class ProRequiredError(AuthError):
         super().__init__(message, status_code=403, extra=merged)
 
 
+BUILTIN_SPARK_ACCESS_DENIED_MSG = (
+    "当前账号暂未开通内置 Spark 模型使用权限，请在「设置 · 高级设置」中配置自定义大模型接口"
+)
+
+
+class BuiltinSparkAccessDeniedError(AuthError):
+    def __init__(self, message: str = BUILTIN_SPARK_ACCESS_DENIED_MSG) -> None:
+        super().__init__(
+            message,
+            status_code=403,
+            extra={"code": "builtin_spark_access_denied"},
+        )
+
+
 # ---------------------------------------------------------------------------
 # 时间、限流、校验
 # ---------------------------------------------------------------------------
@@ -1238,13 +1252,6 @@ def _mail_asset_base() -> str:
     if raw.startswith("https://") or raw.startswith("http://"):
         return raw
     return MAIL_ASSET_BASE
-
-
-def _build_mail_copy_url(code: str) -> str:
-    clean = str(code or "").strip()
-    if not _MAIL_OTP_CODE_RE.match(clean):
-        return ""
-    return f"{_mail_asset_base()}/copy.html?code={clean}"
 
 
 def _mail_code_in_subject() -> bool:
@@ -3452,6 +3459,7 @@ class AccountStore:
                     avatar_version INTEGER NOT NULL DEFAULT 0,
                     pro_permanent INTEGER NOT NULL DEFAULT 0,
                     pro_expires_at INTEGER,
+                    builtin_spark_access INTEGER,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 );
@@ -3623,6 +3631,17 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN banned_by TEXT")
             if "ban_ip_hash" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN ban_ip_hash TEXT")
+            if "builtin_spark_access" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN builtin_spark_access INTEGER")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS system_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """
+            )
             pro_code_cols = {
                 str(r["name"])
                 for r in self._conn.execute("PRAGMA table_info(pro_redeem_codes)").fetchall()
@@ -4088,6 +4107,7 @@ class AccountStore:
             pro_status = "free"
             pub_exp = None
         quota = self.get_user_quota_summary(uid, is_pro=is_pro, current_ts=ts)
+        spark_allowed, spark_override, spark_restricted = self.resolve_builtin_spark_access(row)
         return {
             "user_id": uid,
             "username": username,
@@ -4107,6 +4127,9 @@ class AccountStore:
             "pro_permanent": is_permanent,
             "pro_expires_at": pub_exp,
             "pro_status": pro_status,
+            "builtin_spark_enabled": spark_allowed,
+            "builtin_spark_override": spark_override,
+            "builtin_spark_restricted": spark_restricted,
             "banned": bool(row["banned_at"]) if "banned_at" in (row.keys() if hasattr(row, "keys") else ()) else False,
             "ban_reason": (row["ban_reason"] if "ban_reason" in (row.keys() if hasattr(row, "keys") else ()) else None),
             "quota": quota,
@@ -6193,6 +6216,141 @@ class AccountStore:
             updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             assert updated is not None
             return updated
+
+    def is_builtin_spark_restricted(self) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM system_settings WHERE key = 'builtin_spark_restricted'"
+            ).fetchone()
+        if row is not None:
+            return str(row["value"]).strip().lower() in ("1", "true", "yes", "on")
+        return os.environ.get("BUILTIN_SPARK_RESTRICTED", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+
+    def set_builtin_spark_restricted(
+        self,
+        restricted: bool,
+        *,
+        actor: str = "admin",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        val = "1" if restricted else "0"
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO system_settings (key, value, updated_at)
+                VALUES ('builtin_spark_restricted', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (val, ts),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO security_audit_log (event_type, user_id, ip_hash, detail, created_at)
+                VALUES ('spark_policy_updated', NULL, NULL, ?, ?)
+                """,
+                (f"restricted={val} actor={actor}", ts),
+            )
+            self._conn.commit()
+        return {"restricted": bool(restricted), "updated_at": ts}
+
+    def resolve_builtin_spark_access(
+        self,
+        row: sqlite3.Row | dict[str, Any],
+    ) -> tuple[bool, Optional[bool], bool]:
+        keys = row.keys() if hasattr(row, "keys") else ()
+        raw = row["builtin_spark_access"] if "builtin_spark_access" in keys else None
+        override: Optional[bool] = None if raw is None else bool(int(raw))
+        restricted = self.is_builtin_spark_restricted()
+        allowed = (not restricted) if override is None else override
+        return allowed, override, restricted
+
+    def can_user_use_builtin_spark(self, user_id: str) -> bool:
+        user = self.get_user_row(user_id)
+        if not user:
+            return not self.is_builtin_spark_restricted()
+        return self.resolve_builtin_spark_access(user)[0]
+
+    def require_builtin_spark_access(self, user_id: str) -> None:
+        if not self.can_user_use_builtin_spark(user_id):
+            raise BuiltinSparkAccessDeniedError()
+
+    def set_user_builtin_spark_access(
+        self,
+        *,
+        identifier: str,
+        enabled: Optional[bool],
+        actor: str = "admin",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            user = self.find_user_by_identifier(identifier)
+            if not user:
+                raise AuthError("未找到指定用户", status_code=404)
+            uid = str(user["user_id"])
+            db_val: Optional[int] = None if enabled is None else (1 if enabled else 0)
+            self._conn.execute(
+                "UPDATE users SET builtin_spark_access = ?, updated_at = ? WHERE user_id = ?",
+                (db_val, ts, uid),
+            )
+            self._conn.execute(
+                """
+                INSERT INTO security_audit_log (event_type, user_id, ip_hash, detail, created_at)
+                VALUES ('spark_access_updated', ?, NULL, ?, ?)
+                """,
+                (uid, f"enabled={enabled} actor={actor}", ts),
+            )
+            self._conn.commit()
+            updated = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+            assert updated is not None
+        allowed, override, restricted = self.resolve_builtin_spark_access(updated)
+        return {
+            "user_id": uid,
+            "username": str(updated["username"]),
+            "email": updated["email"] or None,
+            "builtin_spark_enabled": allowed,
+            "builtin_spark_override": override,
+            "builtin_spark_restricted": restricted,
+        }
+
+    def list_builtin_spark_overrides(self, *, limit: int = 200) -> dict[str, Any]:
+        lim = max(1, min(int(limit or 200), 1000))
+        restricted = self.is_builtin_spark_restricted()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT user_id, username, email, builtin_spark_access, updated_at
+                FROM users
+                WHERE builtin_spark_access IS NOT NULL
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (lim,),
+            ).fetchall()
+        allowed_users: list[dict[str, Any]] = []
+        denied_users: list[dict[str, Any]] = []
+        for r in rows:
+            item = {
+                "user_id": str(r["user_id"]),
+                "username": str(r["username"]),
+                "email": r["email"] or None,
+                "updated_at": int(r["updated_at"]),
+            }
+            if int(r["builtin_spark_access"]) == 1:
+                allowed_users.append(item)
+            else:
+                denied_users.append(item)
+        return {
+            "restricted": restricted,
+            "allowed_users": allowed_users,
+            "denied_users": denied_users,
+        }
 
     def reserve_ai_paper_generation(
         self,

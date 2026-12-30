@@ -16,6 +16,7 @@ class CelstFlowConfig {
   final int partBReplyGapMs;
   final int partBAnsLeadPauseMs;
   final int partBAnsPlayCount;
+  final int partBAnsGapMs;
   final int partBAnsPrepSec;
   final int partBAnsRecordSec;
   final int partCSynopsisReadSec;
@@ -35,7 +36,8 @@ class CelstFlowConfig {
     this.partBReplyPlayCount = 2,
     this.partBReplyGapMs = 5000,
     this.partBAnsLeadPauseMs = 2700,
-    this.partBAnsPlayCount = 1,
+    this.partBAnsPlayCount = 2,
+    this.partBAnsGapMs = 5000,
     this.partBAnsPrepSec = 10,
     this.partBAnsRecordSec = 10,
     this.partCSynopsisReadSec = 15,
@@ -79,7 +81,9 @@ class CelstFlowConfig {
         partBAnsLeadPauseMs:
             _readInt(j, 'partBAnsLeadPauseMs', 2700, min: 0, max: 15000),
         partBAnsPlayCount:
-            _readInt(j, 'partBAnsPlayCount', 1, min: 1, max: 2),
+            _readInt(j, 'partBAnsPlayCount', 2, min: 1, max: 2),
+        partBAnsGapMs:
+            _readInt(j, 'partBAnsGapMs', 5000, min: 0, max: 15000),
         partBAnsPrepSec: _readInt(j, 'partBAnsPrepSec', 10, min: 3, max: 120),
         partBAnsRecordSec:
             _readInt(j, 'partBAnsRecordSec', 10, min: 3, max: 60),
@@ -105,6 +109,7 @@ class CelstFlowConfig {
         'partBReplyGapMs': partBReplyGapMs,
         'partBAnsLeadPauseMs': partBAnsLeadPauseMs,
         'partBAnsPlayCount': partBAnsPlayCount,
+        'partBAnsGapMs': partBAnsGapMs,
         'partBAnsPrepSec': partBAnsPrepSec,
         'partBAnsRecordSec': partBAnsRecordSec,
         'partCSynopsisReadSec': partCSynopsisReadSec,
@@ -179,7 +184,7 @@ class CelstPaper {
   }
 
   /// Resolves how many times a Part B three-question computer reply should be played.
-  /// Composite remote `partB.m4a` segments (>= 20s) already include both plays + pause.
+  /// Legacy unsplit remote `partB.m4a` segments (>= 42s) already include both plays + pause.
   int effectiveReplyPlayCount(RolePlayAskItem item) {
     if (item.replyPlayCount != null) {
       return item.replyPlayCount!.clamp(1, 2);
@@ -190,7 +195,7 @@ class CelstPaper {
     if (partB.audioUrls.isNotEmpty &&
         item.replyStartSec != null &&
         item.replyEndSec != null &&
-        (item.replyEndSec! - item.replyStartSec!) >= 20.0) {
+        (item.replyEndSec! - item.replyStartSec!) >= 42.0) {
       return 1;
     }
     return flow.partBReplyPlayCount.clamp(1, 2);
@@ -217,14 +222,38 @@ class CelstPaper {
     if (partB.audioUrls.isNotEmpty &&
         item.questionStartSec != null &&
         item.questionEndSec != null) {
-      return true;
+      if (item.questionPlayCount == 2) {
+        return false;
+      }
+      return (item.questionEndSec! - item.questionStartSec!) >= 9.0;
     }
     return false;
   }
 
-  /// Resolves how many times a Part B five-answer question should be played (default 1).
+  /// Resolves how many times a Part B five-answer question should be played (default 2).
   int effectiveQuestionPlayCount(RolePlayAnswerItem item) {
-    return (item.questionPlayCount ?? flow.partBAnsPlayCount).clamp(1, 2);
+    if (audioAssets[item.questionAudio]?.isNotEmpty == true) {
+      return 2;
+    }
+    if (item.questionPlayCount != null) {
+      return item.questionPlayCount!.clamp(1, 2);
+    }
+    if (partB.audioUrls.isNotEmpty &&
+        item.questionStartSec != null &&
+        item.questionEndSec != null &&
+        (item.questionEndSec! - item.questionStartSec!) >= 9.0) {
+      return 1;
+    }
+    return flow.partBAnsPlayCount <= 1 ? 2 : flow.partBAnsPlayCount.clamp(1, 2);
+  }
+
+  /// Resolves the pause in ms between repeated plays of a Part B five-answer question.
+  int effectiveQuestionGapMs(RolePlayAnswerItem item) {
+    final raw = item.questionGapMs ?? flow.partBAnsGapMs;
+    if (raw <= 0 || raw == 2700) {
+      return 5000;
+    }
+    return raw.clamp(500, 15000);
   }
 
   /// Unified Part A video source descriptor (supports explicit `videoSource`,
@@ -976,6 +1005,7 @@ class RolePlayAnswerItem {
   final List<String> keyPoints;
   final List<String> references;
   final int? questionPlayCount;
+  final int? questionGapMs;
   final bool? includesLeadIn;
   final double? questionStartSec;
   final double? questionEndSec;
@@ -988,6 +1018,7 @@ class RolePlayAnswerItem {
     this.keyPoints = const [],
     this.references = const [],
     this.questionPlayCount,
+    this.questionGapMs,
     this.includesLeadIn,
     this.questionStartSec,
     this.questionEndSec,
@@ -1008,6 +1039,7 @@ class RolePlayAnswerItem {
                 .toList() ??
             const [],
         questionPlayCount: (j['questionPlayCount'] as num?)?.toInt(),
+        questionGapMs: (j['questionGapMs'] as num?)?.toInt(),
         includesLeadIn: j['includesLeadIn'] as bool?,
         questionStartSec: (j['questionStartSec'] as num?)?.toDouble(),
         questionEndSec: (j['questionEndSec'] as num?)?.toDouble(),
@@ -1021,6 +1053,7 @@ class RolePlayAnswerItem {
         'keyPoints': keyPoints,
         'references': references,
         if (questionPlayCount != null) 'questionPlayCount': questionPlayCount,
+        if (questionGapMs != null) 'questionGapMs': questionGapMs,
         if (includesLeadIn != null) 'includesLeadIn': includesLeadIn,
         if (questionStartSec != null) 'questionStartSec': questionStartSec,
         if (questionEndSec != null) 'questionEndSec': questionEndSec,

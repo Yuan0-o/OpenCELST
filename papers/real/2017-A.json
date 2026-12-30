@@ -82,7 +82,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Well, work exchange is a great way to save money when you travel. You just work to get a free bed and some free food and you meet new people. For example, I worked on a farm this time in Australia. In exchange, the host there afforded me very nice accommodation and food, and I even made a good friend there, who was also on work exchange.",
         "replyStartSec": 84.4,
-        "replyEndSec": 140.4
+        "replyEndSec": 111.39,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你有很多空闲时间旅游吗？",
@@ -113,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Sure. In Australia, I had two days a week for travelling, while last year in India, I worked only three days a week. It really depends. How many hours you work is decided by the host.",
         "replyStartSec": 173.5,
-        "replyEndSec": 201.5
+        "replyEndSec": 186.61,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "游客能找到哪些工作呢？",
@@ -143,7 +147,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "There're jobs available in hostels, art galleries, local families and so on. It really depends on the host and the country. For example, in Australia, there're more jobs on farms than in hostels. In some countries, there're many job opportunities offered by local families. The parents of those families mostly want you to teach their kids English. But I guess a hostel job is the most popular one.",
         "replyStartSec": 234.5,
-        "replyEndSec": 306.6
+        "replyEndSec": 265.17,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -170,8 +176,11 @@
           "He spent the vacation in Australia.",
           "He spent his winter vacation in Australia."
         ],
-        "questionStartSec": 306.6,
-        "questionEndSec": 318.6
+        "questionStartSec": 315.66,
+        "questionEndSec": 318.82,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -196,8 +205,11 @@
           "Tom spent twenty days in Australia.",
           "关键字Twenty days"
         ],
-        "questionStartSec": 341.6,
-        "questionEndSec": 350.5
+        "questionStartSec": 347.16,
+        "questionEndSec": 350.74,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -226,8 +238,11 @@
           "Great accommodation and food.",
           "Very good accommodation and food."
         ],
-        "questionStartSec": 373.4,
-        "questionEndSec": 382.3
+        "questionStartSec": 378.86,
+        "questionEndSec": 382.56,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -253,8 +268,11 @@
           "It's the host that makes the decision on the working hours of the traveler.",
           "关键字host"
         ],
-        "questionStartSec": 405.3,
-        "questionEndSec": 415.7
+        "questionStartSec": 411.58,
+        "questionEndSec": 415.9,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -282,8 +300,11 @@
           "Teaching their kids English.",
           "Teaching their children English."
         ],
-        "questionStartSec": 438.6,
-        "questionEndSec": 448.9
+        "questionStartSec": 444.84,
+        "questionEndSec": 449.16,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

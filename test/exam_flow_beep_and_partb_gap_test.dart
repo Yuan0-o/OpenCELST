@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -20,6 +22,7 @@ class _FakeBoostedAudioPlayer extends BoostedAudioPlayer {
   final StreamController<void> _completeController =
       StreamController<void>.broadcast();
   final List<String> events;
+  final List<(double startSec, double? endSec)> segmentCalls = [];
   int playBeepCount = 0;
   int playUrlSegmentCount = 0;
   int stopCount = 0;
@@ -76,6 +79,7 @@ class _FakeBoostedAudioPlayer extends BoostedAudioPlayer {
     double? endSec,
   }) async {
     playUrlSegmentCount += 1;
+    segmentCalls.add((startSec, endSec));
     events.add('playUrlSegment:$playUrlSegmentCount');
     return const Duration(seconds: 3);
   }
@@ -425,7 +429,7 @@ void main() {
   );
 
   testWidgets(
-    'Part B five answers plays beep before recording',
+    'Part B five answers repeats question 2x with 5s gap and plays beep before recording',
     (tester) async {
       final events = <String>[];
       final player = _FakeBoostedAudioPlayer(events);
@@ -456,11 +460,30 @@ void main() {
       );
       await tester.pump();
 
-      // bAnsLead -> bAnsLeadGap -> bAnsListen -> bAnsPrep -> bAnsRecord
-      for (var i = 0; i < 3; i++) {
-        await tester.tap(find.byIcon(Icons.skip_next_rounded));
-        await tester.pump();
-      }
+      // bAnsLead -> bAnsLeadGap -> bAnsListen1 -> bAnsListenGap (must display 00:05 and wait full 5s)
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('听语音（计算机提问）'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('请准备再听一遍'), findsOneWidget);
+      expect(find.text('00:05'), findsOneWidget);
+
+      // After 3.2s real time, must STILL be in bAnsListenGap.
+      await _pumpRealTime(tester, const Duration(milliseconds: 3200));
+      expect(find.text('请准备再听一遍'), findsOneWidget);
+      expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsNothing);
+
+      // After the remaining ~2.1s (total ~5.3s), transitions automatically into bAnsListen2.
+      await _pumpRealTime(tester, const Duration(milliseconds: 2100));
+      expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsOneWidget);
+
+      // bAnsListen2 -> bAnsPrep (00:10) -> bAnsRecord
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
       expect(find.text('00:10'), findsOneWidget);
       events.clear();
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
@@ -478,6 +501,125 @@ void main() {
       expect(events.sublist(ansBeepIdx + 1, ansStartIdx), contains('stop'));
 
       await _unmount(tester, player, recorder);
+    },
+  );
+
+  testWidgets(
+    'Real paper 2023-A plays single-play Part B reply 2x and question 2x with 5s gaps',
+    (tester) async {
+      final raw = jsonDecode(File('assets/papers/2023-A.json').readAsStringSync())
+          as Map<String, dynamic>;
+      final paper = CelstPaper.fromJson(raw);
+      final firstReply = paper.partB.threeQuestions.first;
+      final firstQ = paper.partB.fiveAnswers.first;
+
+      final events = <String>[];
+      final player = _FakeBoostedAudioPlayer(events);
+      final recorder = _FakeDualTrackRecorder(events);
+      final cfg = ExamStartConfig(
+        candidateNo: '20260001',
+        candidateName: '考生',
+        practiceMode: true,
+        volume: 1.0,
+        recordVolume: 0.8,
+        paper: paper,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: ExamFlowScreen(
+            config: cfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            initialStage: ExamInitialStage.partBAsk,
+            audioPlayer: player,
+            recorder: recorder,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // bAskPrep (00:20) -> bAskRecord -> bAskReply1 -> bAskReplyGap (00:05) -> bAskReply2
+      expect(find.text('00:20'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      player.emitComplete();
+      await _pumpUntilBeepFinishes(tester, ticks: 26);
+
+      player.segmentCalls.clear();
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('计算机回答'), findsOneWidget);
+      expect(player.segmentCalls.length, 1);
+      expect(player.segmentCalls.last, (firstReply.replyStartSec, firstReply.replyEndSec));
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('请准备再听一遍'), findsOneWidget);
+      expect(find.text('00:05'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('计算机回答（第 2 遍）'), findsOneWidget);
+      expect(player.segmentCalls.length, 2);
+      expect(player.segmentCalls.last, (firstReply.replyStartSec, firstReply.replyEndSec));
+
+      await _unmount(tester, player, recorder);
+
+      // Now test Part B five answers on real paper 2023-A
+      final events2 = <String>[];
+      final player2 = _FakeBoostedAudioPlayer(events2);
+      final recorder2 = _FakeDualTrackRecorder(events2);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CelstColors.theme(),
+          home: ExamFlowScreen(
+            config: cfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            initialStage: ExamInitialStage.partBAns,
+            audioPlayer: player2,
+            recorder: recorder2,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Split real paper uses built-in lead-in: bAnsLead -> bAnsLeadGap -> bAnsListen1
+      expect(find.text('听语音（引导语）'), findsOneWidget);
+      expect(player2.segmentCalls, isEmpty);
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('五答 1/5 · 即将提问'), findsOneWidget);
+      expect(player2.segmentCalls, isEmpty);
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('听语音（计算机提问）'), findsOneWidget);
+      expect(player2.segmentCalls.length, 1);
+      expect(player2.segmentCalls.last, (firstQ.questionStartSec, firstQ.questionEndSec));
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('请准备再听一遍'), findsOneWidget);
+      expect(find.text('00:05'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsOneWidget);
+      expect(player2.segmentCalls.length, 2);
+      expect(player2.segmentCalls.last, (firstQ.questionStartSec, firstQ.questionEndSec));
+
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(find.text('00:10'), findsOneWidget);
+      expect(find.text('准备作答'), findsOneWidget);
+
+      await _unmount(tester, player2, recorder2);
     },
   );
 

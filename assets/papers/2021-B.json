@@ -77,7 +77,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It's all because I watched a film on tennis last week. It made tennis a very attractive sport. The film first traced the origin of tennis to Britain in the 19th century. At that time the gentlemen were in suit and the ladies in dress when playing tennis. They looked elegant and fashionable. You know my passion for fashion. So I lost my mind when the film continued to talk about clothing industry.",
         "replyStartSec": 80.6,
-        "replyEndSec": 145.6
+        "replyEndSec": 112.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：网球和服装业有什么关系？",
@@ -96,7 +98,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "According to the film, tennis supplied many original ideas for the designers in the clothing industry. Formerly the color of tennis wear had been restricted to white only. In the 1970s, more colors and styles were added to tennis wear. I fancied that I must look good in tennis wear. So I registered for the tennis training course.",
         "replyStartSec": 178.7,
-        "replyEndSec": 233.3
+        "replyEndSec": 204.59,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "：你为什么要放弃呢？",
@@ -113,7 +117,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Because there is a world of difference between playing tennis on the court and watching tennis in the film. In the film, tennis seemed an easy sport when the tennis stars played it. They looked handsome and smart in their tennis wear. But for me, playing tennis just means running here and there out of breath and missing the ball all the time. I don't look good at all on the tennis court. I must quit.",
         "replyStartSec": 266.7,
-        "replyEndSec": 342.3
+        "replyEndSec": 295.89,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -131,8 +137,11 @@
         "references": [
           "Because she just had her first tennis lesson."
         ],
-        "questionStartSec": 342.3,
-        "questionEndSec": 349.8
+        "questionStartSec": 347.38,
+        "questionEndSec": 349.94,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -146,8 +155,11 @@
         "references": [
           "$5.(Five dollars.)"
         ],
-        "questionStartSec": 373.3,
-        "questionEndSec": 384.0
+        "questionStartSec": 379.98,
+        "questionEndSec": 384.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -165,8 +177,11 @@
         "references": [
           "The gentlemen were in suit and the ladies in dress (when playing tennis)."
         ],
-        "questionStartSec": 407.5,
-        "questionEndSec": 419.8
+        "questionStartSec": 414.84,
+        "questionEndSec": 419.8,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -181,8 +196,11 @@
         "references": [
           "More colors and styles."
         ],
-        "questionStartSec": 443.3,
-        "questionEndSec": 453.9
+        "questionStartSec": 450.02,
+        "questionEndSec": 454.08,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -201,8 +219,11 @@
         "references": [
           "Running here and there out of breath and missing the ball all the time."
         ],
-        "questionStartSec": 477.4,
-        "questionEndSec": 485.8
+        "questionStartSec": 482.96,
+        "questionEndSec": 486.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

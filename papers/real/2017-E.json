@@ -79,7 +79,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It was in 2002 when I first came to China for a conference as a historian. I happened to attend a lecture about silk history. I learned the history about a lady in ancient China who devoted herself to silk production. I was deeply impressed. Then I began to focus on silk history and development.",
         "replyStartSec": 80.1,
-        "replyEndSec": 133.5
+        "replyEndSec": 105.73,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "中国丝绸是怎么传播到其他国家的？",
@@ -99,7 +101,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, the silk trade began in the early years of the 2nd century BC. A trade route linked to China was the outside world. Silk was transported from China to Italy and some other European countries. But silk production had remained a secret for about 3000 years. In about 300 AD, a group of Japanese obtained silkworms, and they also took four Chinese girls back to Japan to teach how to produce silk.",
         "replyStartSec": 166.8,
-        "replyEndSec": 239.3
+        "replyEndSec": 201.93,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "丝绸行业的现状怎么样？",
@@ -119,7 +123,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "The silk industry has been affected by man-made fibers, which are produced at lower cost and are generally stronger. Silk still ranks first in the high quality clothing market, though it has been largely replaced.",
         "replyStartSec": 272.4,
-        "replyEndSec": 314.5
+        "replyEndSec": 289.71,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -138,8 +144,11 @@
           "Went to Dr. Brown's lecture.",
           "I went to Dr. Brown's lecture yesterday."
         ],
-        "questionStartSec": 314.5,
-        "questionEndSec": 326.5
+        "questionStartSec": 324.8,
+        "questionEndSec": 326.68,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -156,8 +165,11 @@
           "In October.",
           "Dr. Brown's book will be published in October."
         ],
-        "questionStartSec": 349.5,
-        "questionEndSec": 357.6
+        "questionStartSec": 354.66,
+        "questionEndSec": 357.76,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -176,8 +188,11 @@
           "For a conference as a historian.",
           "Dr. Brown came to China in 2002 for a conference as a historian."
         ],
-        "questionStartSec": 380.7,
-        "questionEndSec": 390.1
+        "questionStartSec": 386.52,
+        "questionEndSec": 390.34,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -193,8 +208,11 @@
         "references": [
           "Learned how to produce silk."
         ],
-        "questionStartSec": 413.3,
-        "questionEndSec": 426.9
+        "questionStartSec": 421.38,
+        "questionEndSec": 427.16,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -211,8 +229,11 @@
         "references": [
           "They are produced at lower cost and are generally stronger."
         ],
-        "questionStartSec": 450.2,
-        "questionEndSec": 458.7
+        "questionStartSec": 455.58,
+        "questionEndSec": 458.82,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

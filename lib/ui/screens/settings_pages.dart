@@ -376,6 +376,13 @@ class AdvancedSettingsPage extends StatefulWidget {
   static const Key cfAccelSwitchKey = ValueKey('adv-cf-accel-switch');
   static const Key cfAccelProbeKey = ValueKey('adv-cf-accel-probe');
   static const Key cfAccelCustomIpKey = ValueKey('adv-cf-accel-custom-ip');
+  static const Key customApiSwitchKey = ValueKey('adv-custom-api-switch');
+  static const Key customApiExpandToggleKey =
+      ValueKey('adv-custom-api-expand-toggle');
+  static const Key customApiFetchButtonKey =
+      ValueKey('adv-custom-api-fetch-btn');
+  static const Key customApiRepickButtonKey =
+      ValueKey('adv-custom-api-repick-btn');
 
   static Key paperModelRowKey(String id) => ValueKey('adv-paper-model-$id');
   static Key gradingModelRowKey(String id) => ValueKey('adv-grading-model-$id');
@@ -389,6 +396,11 @@ class AdvancedSettingsPage extends StatefulWidget {
   final CfIpAccelerator? cfAccelerator;
   final bool isWeb;
   final bool? isAndroidOverride;
+  final Future<List<String>> Function({
+    required String baseUrl,
+    required String apiKey,
+    required String protocol,
+  })? fetchCustomModelsOverride;
 
   const AdvancedSettingsPage({
     super.key,
@@ -398,6 +410,7 @@ class AdvancedSettingsPage extends StatefulWidget {
     this.cfAccelerator,
     this.isWeb = kIsWeb,
     this.isAndroidOverride,
+    this.fetchCustomModelsOverride,
   });
 
   @override
@@ -411,11 +424,13 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
 
   List<BaseModelInfo> _catalog = BaseModelCatalog.builtinModels;
   BaseModelSettings _baseModels = const BaseModelSettings();
-  List<String> _fetchedCustomModels = const [];
+  List<String> _selectedCustomModels = const [];
+  List<String> _lastFetchedCustomModels = const [];
   String _customProtocol = 'openai';
   bool _fetchingModels = false;
   String? _fetchModelsError;
   bool _useCustom = false;
+  bool _customApiExpanded = false;
   bool _obscureKey = true;
   bool _loading = true;
   bool _saving = false;
@@ -575,8 +590,12 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     final cfg = results[0] as AssistantCustomLlm;
     final models = results[1] as BaseModelSettings;
     if (!mounted) return;
+    final hasConfiguredCustom = cfg.isActive &&
+        cfg.baseUrl.trim().isNotEmpty &&
+        cfg.apiKey.trim().isNotEmpty;
     setState(() {
       _useCustom = cfg.isActive;
+      _customApiExpanded = cfg.isActive && !hasConfiguredCustom;
       _customProtocol =
           (cfg.protocol == 'anthropic' || cfg.protocol == 'gemini')
               ? cfg.protocol
@@ -585,7 +604,8 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       _apiKeyCtrl.text = cfg.apiKey;
       _modelCtrl.text = cfg.model;
       _baseModels = models;
-      _fetchedCustomModels = List<String>.from(models.selectedCustomModels);
+      _selectedCustomModels = List<String>.from(models.selectedCustomModels);
+      _lastFetchedCustomModels = const [];
       _loading = false;
     });
     final baseUrl = widget.apiBaseUrl?.trim() ?? '';
@@ -623,7 +643,8 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       return;
     }
     final auth = widget.authController;
-    if (auth == null) {
+    final fetchOverride = widget.fetchCustomModelsOverride;
+    if (fetchOverride == null && auth == null) {
       setState(() => _fetchModelsError = '请先登录后再拉取模型列表');
       return;
     }
@@ -632,44 +653,35 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       _fetchModelsError = null;
     });
     try {
-      final svc = AssistantService(
-        auth,
-        clientFactory: createAuthHttpClient,
-      );
-      final list = await svc.fetchCustomModels(
-        baseUrl: url,
-        apiKey: key,
-        protocol: _customProtocol,
-      );
+      final list = fetchOverride != null
+          ? await fetchOverride(
+              baseUrl: url,
+              apiKey: key,
+              protocol: _customProtocol,
+            )
+          : await AssistantService(
+              auth!,
+              clientFactory: createAuthHttpClient,
+            ).fetchCustomModels(
+              baseUrl: url,
+              apiKey: key,
+              protocol: _customProtocol,
+            );
       if (!mounted) return;
-      final merged = <String>[
-        ...list,
-        for (final s in _baseModels.selectedCustomModels)
-          if (!list.contains(s)) s,
-      ];
-      final nextBase = _baseModels.setSelectedCustomModels(merged);
-      final defaultModel =
-          _modelCtrl.text.trim().isNotEmpty ? _modelCtrl.text.trim() : (merged.isNotEmpty ? merged.first : '');
-      if (_modelCtrl.text.trim().isEmpty && defaultModel.isNotEmpty) {
-        _modelCtrl.text = defaultModel;
+      final fetched = <String>[];
+      for (final raw in list) {
+        final name = raw.trim();
+        if (name.isNotEmpty && !fetched.contains(name)) {
+          fetched.add(name);
+        }
       }
       setState(() {
-        _fetchedCustomModels = merged;
-        _baseModels = nextBase;
         _fetchingModels = false;
-        _fetchModelsError = list.isEmpty ? '接口未返回可用模型' : null;
+        _lastFetchedCustomModels = fetched;
+        _fetchModelsError = fetched.isEmpty ? '接口未返回可用模型' : null;
       });
-      if (list.isNotEmpty) {
-        final cfg = AssistantCustomLlm(
-          enabled: _useCustom,
-          protocol: _customProtocol,
-          baseUrl: url,
-          apiKey: key,
-          model: defaultModel,
-        );
-        unawaited(cfg.save());
-        unawaited(nextBase.save());
-      }
+      if (fetched.isEmpty) return;
+      await _openFetchedModelsPicker(fetched);
     } on AssistantException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -683,6 +695,310 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
         _fetchModelsError = '网络请求失败，请检查地址与网络';
       });
     }
+  }
+
+  Future<void> _openFetchedModelsPicker(List<String> fetchedModels) async {
+    final chosen = await _showFetchedModelsPickerDialog(fetchedModels);
+    if (!mounted || chosen == null) return;
+    _applySelectedCustomModels(chosen, fetchedModels: fetchedModels);
+  }
+
+  Future<List<String>?> _showFetchedModelsPickerDialog(
+    List<String> fetchedModels,
+  ) async {
+    final initialPicked = fetchedModels
+        .where((m) => _selectedCustomModels.contains(m))
+        .toSet();
+    final picked = Set<String>.from(initialPicked);
+    var query = '';
+    return showDialog<List<String>>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final q = query.trim().toLowerCase();
+            final filtered = q.isEmpty
+                ? fetchedModels
+                : fetchedModels
+                    .where((m) => m.toLowerCase().contains(q))
+                    .toList(growable: false);
+            final allFilteredSelected = filtered.isNotEmpty &&
+                filtered.every((m) => picked.contains(m));
+            return CelstAlertDialog(
+              material: GlassMaterial.modal,
+              maxWidth: 420,
+              scrollable: false,
+              title: Text(
+                '选择要添加的模型',
+                style: IosText.headline(color: p.label),
+              ),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 380,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      autocorrect: false,
+                      style: IosText.subheadline(color: p.label),
+                      decoration: celstGlassInputDecoration(
+                        p,
+                        hintText: '搜索模型名称',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 18,
+                          color: p.secondaryLabel,
+                        ),
+                      ),
+                      onChanged: (v) => setDlg(() => query = v),
+                    ),
+                    const SizedBox(height: IosSpacing.s8),
+                    Row(
+                      children: [
+                        Text(
+                          '已选 ${picked.length} / ${fetchedModels.length}',
+                          style: IosText.caption1(color: p.secondaryLabel)
+                              .copyWith(
+                            fontFeatures: IosText.tabular,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (filtered.isNotEmpty)
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: InkWell(
+                              borderRadius:
+                                  BorderRadius.circular(IosRadius.capsule),
+                              splashFactory: NoSplash.splashFactory,
+                              highlightColor: Colors.transparent,
+                              onTap: () {
+                                triggerIosHaptic(selection: true);
+                                setDlg(() {
+                                  if (allFilteredSelected) {
+                                    picked.removeAll(filtered);
+                                  } else {
+                                    picked.addAll(filtered);
+                                  }
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: IosSpacing.s12,
+                                  vertical: IosSpacing.s4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.accentSoft,
+                                  borderRadius:
+                                      BorderRadius.circular(IosRadius.capsule),
+                                ),
+                                child: CelstOpticalText(
+                                  allFilteredSelected ? '取消全选' : '全选',
+                                  style: IosText.caption1(color: p.accent)
+                                      .copyWith(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (picked.isNotEmpty) ...[
+                          const SizedBox(width: IosSpacing.s8),
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: InkWell(
+                              borderRadius:
+                                  BorderRadius.circular(IosRadius.capsule),
+                              splashFactory: NoSplash.splashFactory,
+                              highlightColor: Colors.transparent,
+                              onTap: () {
+                                triggerIosHaptic(selection: true);
+                                setDlg(picked.clear);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: IosSpacing.s12,
+                                  vertical: IosSpacing.s4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.tertiaryFill,
+                                  borderRadius:
+                                      BorderRadius.circular(IosRadius.capsule),
+                                ),
+                                child: CelstOpticalText(
+                                  '清空',
+                                  style:
+                                      IosText.caption1(color: p.secondaryLabel)
+                                          .copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: IosSpacing.s8),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? Center(
+                              child: Text(
+                                '无匹配模型',
+                                style:
+                                    IosText.footnote(color: p.secondaryLabel),
+                              ),
+                            )
+                          : ListView.separated(
+                              physics: const BouncingScrollPhysics(),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) => Divider(
+                                height: 0.5,
+                                thickness: 0.5,
+                                color: p.separator,
+                              ),
+                              itemBuilder: (_, idx) {
+                                final m = filtered[idx];
+                                final selected = picked.contains(m);
+                                return InkWell(
+                                  splashFactory: NoSplash.splashFactory,
+                                  highlightColor: Colors.transparent,
+                                  onTap: () {
+                                    triggerIosHaptic(selection: true);
+                                    setDlg(() {
+                                      if (selected) {
+                                        picked.remove(m);
+                                      } else {
+                                        picked.add(m);
+                                      }
+                                    });
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: IosSpacing.s8,
+                                      vertical: IosSpacing.s12,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            m,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: IosText.subheadline(
+                                              color: selected
+                                                  ? p.accent
+                                                  : p.label,
+                                            ).copyWith(
+                                              fontWeight: selected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: IosSpacing.s8),
+                                        Icon(
+                                          selected
+                                              ? Icons.check_circle_rounded
+                                              : Icons
+                                                  .radio_button_unchecked_rounded,
+                                          size: 20,
+                                          color: selected
+                                              ? p.accent
+                                              : p.tertiaryLabel,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('取消'),
+                  onPressed: () => Navigator.of(ctx).pop(null),
+                ),
+                CelstAlertAction(
+                  label: Text(
+                    picked.isEmpty ? '确定' : '确定 (${picked.length})',
+                  ),
+                  isDefault: true,
+                  onPressed: (picked.isEmpty && initialPicked.isEmpty)
+                      ? null
+                      : () => Navigator.of(ctx).pop([
+                            for (final m in fetchedModels)
+                              if (picked.contains(m)) m,
+                          ]),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _applySelectedCustomModels(
+    List<String> chosen, {
+    required List<String> fetchedModels,
+  }) {
+    final currentDefault = _modelCtrl.text.trim();
+    if (chosen.isNotEmpty) {
+      if (currentDefault.isEmpty || !chosen.contains(currentDefault)) {
+        _modelCtrl.text = chosen.first;
+      }
+    } else if (fetchedModels.contains(currentDefault)) {
+      _modelCtrl.text = '';
+    }
+    final nextDefaultModel = _modelCtrl.text.trim();
+    final customList = <String>[
+      ...chosen,
+      if (nextDefaultModel.isNotEmpty && !chosen.contains(nextDefaultModel))
+        nextDefaultModel,
+    ];
+    final validIds = _useCustom
+        ? customList.map(BaseModelCatalog.customModelId).toSet()
+        : const <String>{};
+    final nextBase = _baseModels
+        .setSelectedCustomModels(chosen)
+        .pruneUnavailableCustomModels(validIds);
+    setState(() {
+      _selectedCustomModels = List<String>.from(chosen);
+      _baseModels = nextBase;
+    });
+    final url = _baseUrlCtrl.text.trim();
+    final key = _apiKeyCtrl.text.trim();
+    if (url.startsWith('https://') && key.isNotEmpty) {
+      final cfg = AssistantCustomLlm(
+        enabled: _useCustom,
+        protocol: _customProtocol,
+        baseUrl: url,
+        apiKey: key,
+        model: nextDefaultModel,
+      );
+      unawaited(cfg.save());
+    }
+    unawaited(nextBase.save());
+    CelstToast.show(
+      context,
+      chosen.isEmpty ? '已清空自定义模型列表' : '已添加 ${chosen.length} 个自定义模型',
+    );
+  }
+
+  void _setUseCustom(bool v) {
+    triggerIosHaptic(selection: true);
+    final nextBase = v
+        ? _baseModels
+        : _baseModels.pruneUnavailableCustomModels(const {});
+    setState(() {
+      _useCustom = v;
+      _customApiExpanded = v;
+      _baseModels = nextBase;
+    });
+    if (!v) unawaited(nextBase.save());
   }
 
   void _persistCustomConfigIfValid(String selectedId) {
@@ -1408,9 +1724,9 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     }
     setState(() => _saving = true);
     final mergedCustom = <String>[
-      ..._fetchedCustomModels,
+      ..._selectedCustomModels,
       if (_modelCtrl.text.trim().isNotEmpty &&
-          !_fetchedCustomModels.contains(_modelCtrl.text.trim()))
+          !_selectedCustomModels.contains(_modelCtrl.text.trim()))
         _modelCtrl.text.trim(),
     ];
     final validIds = _useCustom
@@ -1430,6 +1746,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     await updatedBase.save();
     if (!mounted) return;
     setState(() {
+      _selectedCustomModels = List<String>.from(mergedCustom);
       _baseModels = updatedBase;
       _saving = false;
     });
@@ -1452,14 +1769,263 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     setState(() {
       _baseModels = defaults;
       _useCustom = false;
+      _customApiExpanded = false;
       _customProtocol = 'openai';
-      _fetchedCustomModels = const [];
+      _selectedCustomModels = const [];
+      _lastFetchedCustomModels = const [];
       _fetchModelsError = null;
       _baseUrlCtrl.clear();
       _apiKeyCtrl.clear();
       _modelCtrl.clear();
     });
     CelstToast.show(context, '已恢复默认 Spark-X2.6-4B 模型配置');
+  }
+
+  Widget _buildCustomApiSection(CelstPalette p, String activeSubtitle) {
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final animDuration =
+        disableAnim ? Duration.zero : const Duration(milliseconds: 220);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            IosSpacing.s16,
+            0,
+            IosSpacing.s16,
+            IosSpacing.s8,
+          ),
+          child: Row(
+            children: [
+              Text(
+                '自定义大模型接口',
+                style: IosText.footnote(color: p.secondaryLabel)
+                    .copyWith(letterSpacing: 0.4),
+              ),
+              const Spacer(),
+              if (_useCustom)
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: InkWell(
+                    key: AdvancedSettingsPage.customApiExpandToggleKey,
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                    splashFactory: NoSplash.splashFactory,
+                    highlightColor: Colors.transparent,
+                    onTap: () {
+                      triggerIosHaptic(selection: true);
+                      setState(
+                        () => _customApiExpanded = !_customApiExpanded,
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: IosSpacing.s12,
+                        vertical: IosSpacing.s4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.accentSoft,
+                        borderRadius:
+                            BorderRadius.circular(IosRadius.capsule),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CelstOpticalText(
+                            _customApiExpanded ? '收起配置' : '展开配置',
+                            style: IosText.caption1(color: p.accent)
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(width: 2),
+                          AnimatedRotation(
+                            turns: _customApiExpanded ? 0.5 : 0.0,
+                            duration: animDuration,
+                            curve: Curves.easeOutCubic,
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 16,
+                              color: p.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        GlassSurface(
+          material: GlassMaterial.regular,
+          backdrop: false,
+          sheen: false,
+          elevated: false,
+          shape: CelstShape.squircle(
+            IosRadius.md,
+            side: BorderSide(
+              color: p.borderSubtle,
+              width: 0.6,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CelstGroupedRow(
+                icon: Icons.smart_toy_rounded,
+                iconBg: p.indigo,
+                title: '使用自定义大模型 API',
+                subtitle: activeSubtitle,
+                trailing: Switch.adaptive(
+                  key: AdvancedSettingsPage.customApiSwitchKey,
+                  value: _useCustom,
+                  onChanged: _setUseCustom,
+                ),
+                onTap: () {
+                  if (_useCustom) {
+                    triggerIosHaptic(selection: true);
+                    setState(() => _customApiExpanded = !_customApiExpanded);
+                  } else {
+                    _setUseCustom(true);
+                  }
+                },
+              ),
+              AnimatedSize(
+                duration: animDuration,
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: (_useCustom && _customApiExpanded)
+                    ? _buildCustomApiFormBody(p)
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCustomApiFormBody(CelstPalette p) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Divider(height: 0.5, thickness: 0.5, color: p.separator),
+        Padding(
+          padding: const EdgeInsets.all(IosSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '接口规范',
+                style: IosText.caption1(color: p.secondaryLabel),
+              ),
+              const SizedBox(height: IosSpacing.s8),
+              CelstSegmentedControl<String>(
+                segments: const [
+                  CelstSegment(value: 'openai', label: 'OpenAI'),
+                  CelstSegment(value: 'anthropic', label: 'Anthropic'),
+                  CelstSegment(value: 'gemini', label: 'Gemini'),
+                ],
+                value: _customProtocol,
+                onChanged: (v) {
+                  triggerIosHaptic(selection: true);
+                  setState(() => _customProtocol = v);
+                },
+              ),
+              const SizedBox(height: IosSpacing.s12),
+              TextField(
+                controller: _baseUrlCtrl,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                style: IosText.subheadline(color: p.label),
+                onChanged: (_) => setState(() {}),
+                decoration: celstGlassInputDecoration(
+                  p,
+                  labelText: '接口地址 (Base URL)',
+                  hintText: _customProtocol == 'anthropic'
+                      ? 'https://api.anthropic.com/v1'
+                      : (_customProtocol == 'gemini'
+                          ? 'https://generativelanguage.googleapis.com/v1beta'
+                          : 'https://api.example.com/v1'),
+                ),
+              ),
+              const SizedBox(height: IosSpacing.s12),
+              TextField(
+                controller: _apiKeyCtrl,
+                obscureText: _obscureKey,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: IosText.subheadline(color: p.label),
+                onChanged: (_) => setState(() {}),
+                decoration: celstGlassInputDecoration(
+                  p,
+                  labelText: 'API Key',
+                  hintText: 'sk-…',
+                  suffixIcon: IconButton(
+                    onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                    icon: Icon(
+                      _obscureKey
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      size: 19,
+                      color: p.secondaryLabel,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: IosSpacing.s12),
+              SizedBox(
+                height: IosSpacing.s44,
+                child: GlassButton(
+                  key: AdvancedSettingsPage.customApiFetchButtonKey,
+                  variant: GlassButtonVariant.glass,
+                  onPressed: _fetchingModels ? null : _fetchCustomModels,
+                  child: CelstOpticalText(
+                    _fetchingModels ? '拉取模型中...' : '自动拉取模型列表',
+                  ),
+                ),
+              ),
+              if (_lastFetchedCustomModels.isNotEmpty) ...[
+                const SizedBox(height: IosSpacing.s8),
+                SizedBox(
+                  height: IosSpacing.s44,
+                  child: GlassButton(
+                    key: AdvancedSettingsPage.customApiRepickButtonKey,
+                    variant: GlassButtonVariant.glass,
+                    onPressed: () => unawaited(
+                      _openFetchedModelsPicker(_lastFetchedCustomModels),
+                    ),
+                    child: CelstOpticalText(
+                      '选择已拉取模型（已选 ${_selectedCustomModels.length} / ${_lastFetchedCustomModels.length}）',
+                    ),
+                  ),
+                ),
+              ],
+              if (_fetchModelsError != null) ...[
+                const SizedBox(height: IosSpacing.s8),
+                Text(
+                  _fetchModelsError!,
+                  style: IosText.caption1(color: p.red),
+                ),
+              ],
+              const SizedBox(height: IosSpacing.s12),
+              TextField(
+                controller: _modelCtrl,
+                autocorrect: false,
+                style: IosText.subheadline(color: p.label),
+                onChanged: (_) => setState(() {}),
+                decoration: celstGlassInputDecoration(
+                  p,
+                  labelText: '当前默认模型名称 (Model)',
+                  hintText: '例如 deepseek-chat / gpt-4o-mini',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -1469,9 +2035,9 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
         _baseUrlCtrl.text.trim().startsWith('https://') &&
         _apiKeyCtrl.text.trim().isNotEmpty;
     final customList = <String>[
-      ..._fetchedCustomModels,
+      ..._selectedCustomModels,
       if (_modelCtrl.text.trim().isNotEmpty &&
-          !_fetchedCustomModels.contains(_modelCtrl.text.trim()))
+          !_selectedCustomModels.contains(_modelCtrl.text.trim()))
         _modelCtrl.text.trim(),
     ];
     final effectiveCatalog = BaseModelCatalog.mergeWithCustomModels(
@@ -1497,7 +2063,9 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
       effectiveCatalog,
     );
     final activeSubtitle = _useCustom
-        ? '自定义 ${_customProtocol.toUpperCase()} 接口'
+        ? (customList.isNotEmpty
+            ? '${_customProtocol.toUpperCase()} · 已选 ${customList.length} 个模型'
+            : '自定义 ${_customProtocol.toUpperCase()} 接口')
         : assistantLabel;
 
     return Scaffold(
@@ -1668,196 +2236,18 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                               onSelect: _selectAssistantModel,
                             ),
                             const SizedBox(height: IosSpacing.s24),
-                            CelstGroupedList(
-                              header: '自定义大模型接口',
-                              children: [
-                                CelstGroupedRow(
-                                  icon: Icons.smart_toy_rounded,
-                                  iconBg: p.indigo,
-                                  title: '使用自定义大模型 API',
-                                  subtitle: activeSubtitle,
-                                  trailing: Switch.adaptive(
-                                    value: _useCustom,
-                                    onChanged: (v) {
-                                      final nextBase = v
-                                          ? _baseModels
-                                          : _baseModels
-                                              .pruneUnavailableCustomModels(
-                                              const {},
-                                            );
-                                      setState(() {
-                                        _useCustom = v;
-                                        _baseModels = nextBase;
-                                      });
-                                      if (!v) unawaited(nextBase.save());
-                                    },
-                                  ),
-                                  onTap: () {
-                                    final v = !_useCustom;
-                                    final nextBase = v
-                                        ? _baseModels
-                                        : _baseModels
-                                            .pruneUnavailableCustomModels(
-                                            const {},
-                                          );
-                                    setState(() {
-                                      _useCustom = v;
-                                      _baseModels = nextBase;
-                                    });
-                                    if (!v) unawaited(nextBase.save());
-                                  },
+                            _buildCustomApiSection(p, activeSubtitle),
+                            const SizedBox(height: IosSpacing.s16),
+                            SizedBox(
+                              height: IosSpacing.s44,
+                              child: GlassButton(
+                                variant: GlassButtonVariant.filled,
+                                onPressed: _saving ? null : _save,
+                                child: CelstOpticalText(
+                                  _saving ? '保存中...' : '保存配置',
                                 ),
-                              ],
+                              ),
                             ),
-                            if (_useCustom) ...[
-                              const SizedBox(height: IosSpacing.s16),
-                              GlassSurface(
-                                material: GlassMaterial.regular,
-                                backdrop: false,
-                                sheen: false,
-                                elevated: false,
-                                shape: CelstShape.squircle(
-                                  IosRadius.md,
-                                  side: BorderSide(
-                                    color: p.borderSubtle,
-                                    width: 0.6,
-                                  ),
-                                ),
-                                padding: const EdgeInsets.all(IosSpacing.s16),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Text(
-                                      '接口规范',
-                                      style: IosText.caption1(
-                                        color: p.secondaryLabel,
-                                      ),
-                                    ),
-                                    const SizedBox(height: IosSpacing.s8),
-                                    CelstSegmentedControl<String>(
-                                      segments: const [
-                                        CelstSegment(
-                                          value: 'openai',
-                                          label: 'OpenAI',
-                                        ),
-                                        CelstSegment(
-                                          value: 'anthropic',
-                                          label: 'Anthropic',
-                                        ),
-                                        CelstSegment(
-                                          value: 'gemini',
-                                          label: 'Gemini',
-                                        ),
-                                      ],
-                                      value: _customProtocol,
-                                      onChanged: (v) {
-                                        triggerIosHaptic(selection: true);
-                                        setState(() => _customProtocol = v);
-                                      },
-                                    ),
-                                    const SizedBox(height: IosSpacing.s12),
-                                    TextField(
-                                      controller: _baseUrlCtrl,
-                                      keyboardType: TextInputType.url,
-                                      autocorrect: false,
-                                      style: IosText.subheadline(color: p.label),
-                                      onChanged: (_) => setState(() {}),
-                                      decoration: celstGlassInputDecoration(
-                                        p,
-                                        labelText: '接口地址 (Base URL)',
-                                        hintText: _customProtocol == 'anthropic'
-                                            ? 'https://api.anthropic.com/v1'
-                                            : (_customProtocol == 'gemini'
-                                                ? 'https://generativelanguage.googleapis.com/v1beta'
-                                                : 'https://api.example.com/v1'),
-                                      ),
-                                    ),
-                                    const SizedBox(height: IosSpacing.s12),
-                                    TextField(
-                                      controller: _apiKeyCtrl,
-                                      obscureText: _obscureKey,
-                                      autocorrect: false,
-                                      enableSuggestions: false,
-                                      style: IosText.subheadline(color: p.label),
-                                      onChanged: (_) => setState(() {}),
-                                      decoration: celstGlassInputDecoration(
-                                        p,
-                                        labelText: 'API Key',
-                                        hintText: 'sk-…',
-                                        suffixIcon: IconButton(
-                                          onPressed: () => setState(
-                                            () => _obscureKey = !_obscureKey,
-                                          ),
-                                          icon: Icon(
-                                            _obscureKey
-                                                ? Icons.visibility_outlined
-                                                : Icons.visibility_off_outlined,
-                                            size: 19,
-                                            color: p.secondaryLabel,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: IosSpacing.s12),
-                                    SizedBox(
-                                      height: IosSpacing.s44,
-                                      child: GlassButton(
-                                        variant: GlassButtonVariant.glass,
-                                        onPressed: _fetchingModels
-                                            ? null
-                                            : _fetchCustomModels,
-                                        child: CelstOpticalText(
-                                          _fetchingModels
-                                              ? '拉取模型中...'
-                                              : '自动拉取模型列表',
-                                        ),
-                                      ),
-                                    ),
-                                    if (_fetchModelsError != null) ...[
-                                      const SizedBox(height: IosSpacing.s8),
-                                      Text(
-                                        _fetchModelsError!,
-                                        style: IosText.caption1(color: p.red),
-                                      ),
-                                    ],
-                                    const SizedBox(height: IosSpacing.s12),
-                                    TextField(
-                                      controller: _modelCtrl,
-                                      autocorrect: false,
-                                      style: IosText.subheadline(color: p.label),
-                                      onChanged: (_) => setState(() {}),
-                                      decoration: celstGlassInputDecoration(
-                                        p,
-                                        labelText: '当前默认模型名称 (Model)',
-                                        hintText: '例如 deepseek-chat / gpt-4o-mini',
-                                      ),
-                                    ),
-                                    const SizedBox(height: IosSpacing.s16),
-                                    SizedBox(
-                                      height: IosSpacing.s44,
-                                      child: GlassButton(
-                                        variant: GlassButtonVariant.filled,
-                                        onPressed: _saving ? null : _save,
-                                        child: CelstOpticalText(
-                                          _saving ? '保存中...' : '保存配置',
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ] else ...[
-                              const SizedBox(height: IosSpacing.s16),
-                              SizedBox(
-                                height: IosSpacing.s44,
-                                child: GlassButton(
-                                  variant: GlassButtonVariant.filled,
-                                  onPressed: _saving ? null : _save,
-                                  child: const CelstOpticalText('保存配置'),
-                                ),
-                              ),
-                            ],
                             const SizedBox(height: IosSpacing.s12),
                             Center(
                               child: GlassButton(

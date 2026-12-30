@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Slow travel is a special way of traveling. Slow travelers stay for a long time at a place where they can shop and cook. That makes them feel at home. For example, I would rent a house or a holiday apartment in a place for one to six months and enjoy living there.",
         "replyStartSec": 86.5,
-        "replyEndSec": 132.2
+        "replyEndSec": 108.11,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "度假公寓容易找到吗？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Yes, it is pretty easy to find holiday apartments in some popular travel destinations. Those apartments are so well-equipped that travelers could just move in to start living. What's more, the apartments provide sheets, towels, washing machines, cookers, or even food.",
         "replyStartSec": 165.7,
-        "replyEndSec": 210.7
+        "replyEndSec": 187.03,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "关于慢旅行你最喜欢什么呢？",
@@ -111,7 +115,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "What I like most is that I could become part of the local life by going to the local cafe, talking to the local people or participating in some local activities. I really develop a connection with the places that I travel to and even make some long-time friends.",
         "replyStartSec": 244.2,
-        "replyEndSec": 267.9
+        "replyEndSec": 265.15,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -127,8 +133,11 @@
         "references": [
           "Last Friday."
         ],
-        "questionStartSec": 297.6,
-        "questionEndSec": 309.6
+        "questionStartSec": 306.98,
+        "questionEndSec": 309.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -142,8 +151,11 @@
         "references": [
           "For six months."
         ],
-        "questionStartSec": 333.2,
-        "questionEndSec": 341.9
+        "questionStartSec": 338.94,
+        "questionEndSec": 342.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -162,8 +174,11 @@
         "references": [
           "They can stay for a long time at a place where they can shop and cook."
         ],
-        "questionStartSec": 365.4,
-        "questionEndSec": 375.9
+        "questionStartSec": 371.96,
+        "questionEndSec": 376.08,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -183,8 +198,11 @@
         "references": [
           "They provide sheets, towels, washing machines, cookers, or even food."
         ],
-        "questionStartSec": 399.5,
-        "questionEndSec": 408.8
+        "questionStartSec": 405.58,
+        "questionEndSec": 409.04,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -204,8 +222,11 @@
         "references": [
           "By going to the local cafe, talking to the local people or participating in some local activities."
         ],
-        "questionStartSec": 432.4,
-        "questionEndSec": 444.9
+        "questionStartSec": 440.0,
+        "questionEndSec": 445.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

@@ -74,7 +74,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Evidence shows that students who love sports generally do well in their study. In a report published last month in the US, researchers have learned how sports affect children' s brains. They found that the more sports you do, the smarter you might become. But I think too much exercise can be harmful as well. We need to find a balance.",
         "replyStartSec": 84.4,
-        "replyEndSec": 139.7
+        "replyEndSec": 110.75,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "为什么运动能使我们更聪明？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, it's hard to explain. Basically, doing sports makes our brain cells more active, which leads to better brain function, such as memory, attention and reasoning. So doing sports doesn't just build muscles, it improves brain function as well. Sports lovers usually feel less anxious and stressful in class than those who don't love sports.",
         "replyStartSec": 173.0,
-        "replyEndSec": 235.5
+        "replyEndSec": 202.93,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "运动如何帮助提升我们的课堂表现？",
@@ -112,7 +116,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, the skills learned from doing sports can be applied to the classroom, too. For example, playing soccer requires quick movement and sharp concentration on the ball. In class, those skills can help us more easily grasp concepts and work through difficult problems.",
         "replyStartSec": 268.6,
-        "replyEndSec": 319.8
+        "replyEndSec": 290.27,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -128,8 +134,11 @@
         "references": [
           "He was going jogging."
         ],
-        "questionStartSec": 319.8,
-        "questionEndSec": 331.8
+        "questionStartSec": 330.1,
+        "questionEndSec": 332.04,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -146,8 +155,11 @@
           "He plays basketball twice a week.",
           "Twice a week."
         ],
-        "questionStartSec": 354.8,
-        "questionEndSec": 362.7
+        "questionStartSec": 359.8,
+        "questionEndSec": 362.9,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -166,8 +178,11 @@
         "references": [
           "The report tells us how sports affect children' s brains."
         ],
-        "questionStartSec": 385.7,
-        "questionEndSec": 396.2
+        "questionStartSec": 392.06,
+        "questionEndSec": 396.28,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -189,8 +204,11 @@
         "references": [
           "Sports lovers usually feel less anxious and stressful in class than those who don't love sports."
         ],
-        "questionStartSec": 419.1,
-        "questionEndSec": 431.9
+        "questionStartSec": 426.78,
+        "questionEndSec": 432.14,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -207,8 +225,11 @@
         "references": [
           "uick movement and sharp concentration on the ball."
         ],
-        "questionStartSec": 453.7,
-        "questionEndSec": 462.5
+        "questionStartSec": 459.12,
+        "questionEndSec": 462.72,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

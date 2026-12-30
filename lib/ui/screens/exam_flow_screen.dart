@@ -65,7 +65,9 @@ enum _Stage {
   bAnsPrompt,
   bAnsLead,
   bAnsLeadGap,
-  bAnsListen,
+  bAnsListen1,
+  bAnsListenGap,
+  bAnsListen2,
   bAnsPrep,
   bAnsRecord,
   // 13-19. Part C: Retelling
@@ -117,15 +119,17 @@ const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
 /// - Opening Welcome -> Part A Intro -> Watch Video -> Prep Prompt -> Prep (60s)
 ///   -> Listen Again Prompt -> 5s -> Listen Again -> Record Prompt -> 5s -> Beep & Record
 /// - Part B Intro -> Scenario Read (30s) -> Red 3-2-1 Overlay -> Dialogue (1x)
-///   -> Ask Prompt -> 3x [20s prep -> 10s beep & record -> Reply (2x with 5s gap)]
-///   -> Ans Prompt -> 5x [Lead-in -> 2.7s -> Question (1x) -> 10s prep -> 10s beep & record]
+///   -> Ask Prompt -> 3x [20s prep -> 10s beep & record -> Reply 1 -> 5s gap -> Reply 2]
+///   -> Ans Prompt -> 5x [[Lead-in -> 2.7s] -> Question 1 -> 5s gap -> Question 2 -> 10s prep -> 10s beep & record]
 /// - Part C Intro -> Synopsis Read (15s) -> Story 1 -> 5s -> Story 2 -> Prep (60s)
 ///   -> Retell Prompt -> 5s -> Beep & Record (120s, synopsis + keywords hidden during recording)
 /// - Batch upload & AI grading -> Score report
 ///
-/// Composite remote real-exam `partB.m4a` segments automatically play reply=1x and
-/// skip duplicate lead-in via [CelstPaper.effectiveReplyPlayCount] /
-/// [CelstPaper.effectiveQuestionIncludesLeadIn].
+/// Built-in real papers have split single-play segments (`replyPlayCount: 2`,
+/// `questionPlayCount: 2`, `includesLeadIn: false`, 5s gap), while legacy
+/// unsplit composite `partB.m4a` segments fall back via
+/// [CelstPaper.effectiveReplyPlayCount] / [CelstPaper.effectiveQuestionPlayCount]
+/// / [CelstPaper.effectiveQuestionIncludesLeadIn].
 ///
 /// Includes practice controls in the top bar: Pause/Resume, 0.8x-1.5x Speed,
 /// Skip Next, and playback Volume.
@@ -188,9 +192,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   DateTime? _lastSubtitleTick;
 
   // Pause, speed & unified virtual clock state
-  static const double kWelcomeIntroSpeedFactor = 1.02;
-  static const double kPartIntroSpeedFactor = 1.06;
-  static const double kOfficialPromptSpeedFactor = 1.08;
+  static const double kPromptOverallSpeedMultiplier = 1.03;
+  static const double kWelcomeIntroSpeedFactor =
+      1.02 * kPromptOverallSpeedMultiplier;
+  static const double kPartIntroSpeedFactor =
+      1.06 * kPromptOverallSpeedMultiplier;
+  static const double kOfficialPromptSpeedFactor =
+      1.08 * kPromptOverallSpeedMultiplier;
   bool _isPaused = false;
   double _playbackSpeed = 1.0;
 
@@ -275,7 +283,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _stage == _Stage.bAskReply2 ||
       _stage == _Stage.bAnsPrompt ||
       _stage == _Stage.bAnsLead ||
-      _stage == _Stage.bAnsListen ||
+      _stage == _Stage.bAnsListen1 ||
+      _stage == _Stage.bAnsListen2 ||
       _stage == _Stage.cIntro ||
       _stage == _Stage.cListen1 ||
       _stage == _Stage.cListen2 ||
@@ -286,7 +295,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     if (answers.isEmpty) return _Stage.cIntro;
     final safeIdx = index.clamp(0, answers.length - 1);
     return paper.effectiveQuestionIncludesLeadIn(answers[safeIdx])
-        ? _Stage.bAnsListen
+        ? _Stage.bAnsListen1
         : _Stage.bAnsLead;
   }
 
@@ -1350,7 +1359,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         );
       case _Stage.bAnsLeadGap:
         _startVirtualCountdown(paper.flow.partBAnsLeadPauseMs > 0 ? paper.flow.partBAnsLeadPauseMs : 2700);
-      case _Stage.bAnsListen:
+      case _Stage.bAnsListen1:
+      case _Stage.bAnsListen2:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
         unawaited(
           _playRemoteAudioSegment(
@@ -1362,6 +1372,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             fallbackMs: 6000,
           ),
         );
+      case _Stage.bAnsListenGap:
+        final ansItem = paper.partB.fiveAnswers[_bIndex];
+        _startVirtualCountdown(paper.effectiveQuestionGapMs(ansItem));
       case _Stage.bAnsPrep:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
         _startVirtualCountdown((ansItem.prepareSec > 0 ? ansItem.prepareSec : paper.flow.partBAnsPrepSec) * 1000);
@@ -1475,8 +1488,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           }
 
         // Part B: Intro -> ScenarioPrep(30s) -> Red 3-2-1 -> Dialogue(1x)
-        //         -> AskPrompt -> 3x(20s->10s->reply1->[2.7s->reply2])
-        //         -> AnsPrompt -> 5x([lead->2.7s]->listen(1x)->10s->10s)
+        //         -> AskPrompt -> 3x(20s->10s->reply1->[5s->reply2])
+        //         -> AnsPrompt -> 5x([lead->2.7s]->listen1->[5s->listen2]->10s->10s)
         case _Stage.bIntro:
           await _enterStage(_Stage.bScenarioPrep);
         case _Stage.bScenarioPrep:
@@ -1540,8 +1553,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.bAnsLead:
           await _enterStage(_Stage.bAnsLeadGap);
         case _Stage.bAnsLeadGap:
-          await _enterStage(_Stage.bAnsListen);
-        case _Stage.bAnsListen:
+          await _enterStage(_Stage.bAnsListen1);
+        case _Stage.bAnsListen1:
+          final ansItem = paper.partB.fiveAnswers[_bIndex];
+          if (paper.effectiveQuestionPlayCount(ansItem) >= 2) {
+            await _enterStage(_Stage.bAnsListenGap);
+          } else {
+            await _enterStage(_Stage.bAnsPrep);
+          }
+        case _Stage.bAnsListenGap:
+          await _enterStage(_Stage.bAnsListen2);
+        case _Stage.bAnsListen2:
           await _enterStage(_Stage.bAnsPrep);
         case _Stage.bAnsPrep:
           await _enterStage(_Stage.bAnsRecord);
@@ -1744,7 +1766,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _Stage.bAnsPrompt ||
       _Stage.bAnsLead ||
       _Stage.bAnsLeadGap ||
-      _Stage.bAnsListen ||
+      _Stage.bAnsListen1 ||
+      _Stage.bAnsListenGap ||
+      _Stage.bAnsListen2 ||
       _Stage.bAnsPrep ||
       _Stage.bAnsRecord =>
         2,
@@ -2058,10 +2082,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _Stage.bAnsPrompt => (ExamFooterState.listen, '听指令', 'Part B · 五答说明'),
       _Stage.bAnsLead => (ExamFooterState.listen, '听语音', '五答 ${_bIndex + 1}/$ansTotal · 引导语'),
       _Stage.bAnsLeadGap => (ExamFooterState.listen, '听语音', '五答 ${_bIndex + 1}/$ansTotal · 即将提问'),
-      _Stage.bAnsListen => (
+      _Stage.bAnsListen1 => (
           ExamFooterState.listen,
           _waitingForMedia ? '加载中' : '听语音',
           '五答 ${_bIndex + 1}/$ansTotal · 计算机提问',
+        ),
+      _Stage.bAnsListenGap => (
+          ExamFooterState.prep,
+          '准备时间',
+          '五答 ${_bIndex + 1}/$ansTotal · 即将再听一遍提问',
+        ),
+      _Stage.bAnsListen2 => (
+          ExamFooterState.listen,
+          _waitingForMedia ? '加载中' : '听语音',
+          '五答 ${_bIndex + 1}/$ansTotal · 计算机提问（第 2 遍）',
         ),
       _Stage.bAnsPrep => (ExamFooterState.prep, '准备时间', '五答 ${_bIndex + 1}/$ansTotal · 准备回答'),
       _Stage.bAnsRecord => (
@@ -3112,7 +3146,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           Icons.headphones_rounded,
           p.accent,
         ),
-      _Stage.bAnsListen => ('听语音（计算机提问）', Icons.headphones_rounded, p.accent),
+      _Stage.bAnsListen1 => ('听语音（计算机提问）', Icons.headphones_rounded, p.accent),
+      _Stage.bAnsListenGap => ('请准备再听一遍', Icons.schedule_rounded, p.orange),
+      _Stage.bAnsListen2 => ('听语音（计算机提问 · 第 2 遍）', Icons.headphones_rounded, p.accent),
       _Stage.bAnsPrep => ('准备作答', Icons.schedule_rounded, p.orange),
       _ => (
           _micReady ? '作答录音中' : '开启麦克风...',

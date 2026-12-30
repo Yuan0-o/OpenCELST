@@ -78,6 +78,8 @@ class UserAccount {
   final bool proPermanent;
   final int? proExpiresAt;
   final String proStatus;
+  final bool builtinSparkEnabled;
+  final bool builtinSparkRestricted;
   final AccountQuota quota;
   final int createdAt;
 
@@ -100,6 +102,8 @@ class UserAccount {
     this.proPermanent = false,
     this.proExpiresAt,
     this.proStatus = 'free',
+    this.builtinSparkEnabled = true,
+    this.builtinSparkRestricted = false,
     this.quota = const AccountQuota(),
     required this.createdAt,
   });
@@ -177,6 +181,8 @@ class UserAccount {
       proPermanent: proPerm,
       proExpiresAt: (json['pro_expires_at'] as num?)?.toInt(),
       proStatus: resolvedStatus,
+      builtinSparkEnabled: json['builtin_spark_enabled'] != false,
+      builtinSparkRestricted: json['builtin_spark_restricted'] == true,
       quota: AccountQuota.fromJson(quotaMap),
       createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
     );
@@ -201,6 +207,8 @@ class UserAccount {
         'pro_permanent': proPermanent,
         'pro_expires_at': proExpiresAt,
         'pro_status': proStatus,
+        'builtin_spark_enabled': builtinSparkEnabled,
+        'builtin_spark_restricted': builtinSparkRestricted,
         'quota': quota.toJson(),
         'created_at': createdAt,
       };

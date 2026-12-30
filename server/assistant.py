@@ -41,8 +41,6 @@ MAX_MESSAGE_CHARS = 4000
 MAX_CONTEXT_CHARS = 6000
 RATE_LIMIT_PER_MIN = 20
 
-_PLACEHOLDER_HOSTS = assistant_search.PLACEHOLDER_HOSTS
-
 ASSISTANT_SYSTEM_PROMPT = (
     "你是 OpenCELST 的专属学习助手「Aure」，服务于广东高考英语听说考试（CELST）备考的学生。\n"
     "性格：温柔、耐心、聪明、真诚，像一位可靠又懂你的学习伙伴，先共情再给清晰可执行的建议；"
@@ -107,14 +105,6 @@ def _should_silent_search(query: str) -> bool:
 
 def _extract_search_query(raw_text: str) -> str:
     return assistant_search.extract_search_query(raw_text)
-
-
-def _is_placeholder_url(url: str) -> bool:
-    return assistant_search.is_placeholder_url(url)
-
-
-def _strip_html_tags(raw: str) -> str:
-    return assistant_search.strip_html_tags(raw)
 
 
 async def _silent_web_search(query: str, *, max_results: int = 5) -> list[dict[str, str]]:
@@ -345,9 +335,9 @@ def _is_known_text_only_model(model: str) -> bool:
         return True
     if any(hint in m for hint in _MULTIMODAL_MODEL_HINTS):
         return False
-    if m in ("lite", "spark_lite", "spark-x2.6-4b", "deepseek-chat", "deepseek-reasoner"):
+    if m in ("spark-x2.6-4b", "deepseek-chat", "deepseek-reasoner"):
         return True
-    if m.startswith(("spark-x2", "spark-lite", "spark-4", "spark-3", "deepseek-")):
+    if m.startswith(("spark-x2", "spark-4", "spark-3", "deepseek-")):
         return True
     return False
 
@@ -490,7 +480,13 @@ async def _describe_image_with_spark_ws(
     for cred_idx, (app_id, api_key, api_secret) in enumerate(creds, 1):
         for domain in ("imagev3", "image"):
             try:
-                signed_url = llm_failover._build_signed_ws_url_safe(ws_url, api_key, api_secret)
+                parsed_ws = urlparse(ws_url)
+                signed_url = xf_proxy.build_xf_signed_url(
+                    parsed_ws.netloc or "spark-api.cn-huabei-1.xf-yun.com",
+                    parsed_ws.path or "/v2.1/image",
+                    api_key,
+                    api_secret,
+                )
                 payload = {
                     "header": {"app_id": app_id, "uid": "opencelst"},
                     "parameter": {
@@ -550,41 +546,6 @@ async def _describe_image_with_spark_ws(
                 log.warning("spark image ws domain=%s cred#%d error=%s", domain, cred_idx, type(exc).__name__)
                 continue
     return None
-
-
-async def _describe_images_with_vision_spec(
-    spec: llm_failover.ProviderSpec,
-    images: Sequence[Mapping[str, Any]],
-    user_text: str,
-) -> Optional[str]:
-    if not images or not spec.base_url or not spec.api_key:
-        return None
-    url = spec.base_url.rstrip("/")
-    if not url.endswith("/chat/completions"):
-        url += "/chat/completions"
-    prompt = (
-        "请准确、客观地描述用户提供的图片内容，并逐字转录图中所有可见的中英文文字、题目、选项或表格数据。"
-        + (f"\n用户提问：{user_text}" if user_text else "")
-    )
-    msgs = [{"role": "user", "content": prompt, "images": list(images)}]
-    parts: list[str] = []
-    try:
-        async for chunk in _stream_openai_compat(
-            url=url,
-            api_key=spec.api_key,
-            model=spec.model,
-            system_text="你是精准的视觉解析与 OCR 助手，只报告图片中真实可见的内容，绝不编造。",
-            messages=msgs,
-            extra_headers=spec.extra_headers,
-            max_tokens=spec.max_tokens or 2048,
-            temperature=0.2,
-            disable_thinking=spec.disable_thinking,
-        ):
-            parts.append(chunk)
-    except Exception:
-        return None
-    joined = "".join(parts).strip()
-    return joined or None
 
 
 def _is_public_host(host: str) -> bool:
@@ -1206,6 +1167,23 @@ async def assistant_chat(body: ChatBody, request: Request):
             iter([_sse({"error": "消息不能为空"})]),
             media_type="text/event-stream",
             status_code=400,
+        )
+
+    is_custom = bool(body.custom and body.custom.enabled and body.custom.base_url.strip())
+    if llm_failover.uses_builtin_spark(
+        model_id=body.model,
+        custom_llm_active=is_custom,
+        capability="assistant",
+    ) and not auth.get_store().can_user_use_builtin_spark(uid):
+        return StreamingResponse(
+            iter([
+                _sse({
+                    "error": auth.core.BUILTIN_SPARK_ACCESS_DENIED_MSG,
+                    "code": "builtin_spark_access_denied",
+                })
+            ]),
+            media_type="text/event-stream",
+            status_code=403,
         )
 
     req_id = (body.request_id or "").strip()[:120]

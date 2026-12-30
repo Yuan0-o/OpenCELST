@@ -75,7 +75,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Usually, I tell jokes. To get close to my audience, I catch up with the latest news in society and I put them in my jokes. I think the audience loves this kind of jokes most. Sometimes I make fun of some famous people and pop stars.",
         "replyStartSec": 101.8,
-        "replyEndSec": 145.2
+        "replyEndSec": 122.39,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你是怎么成为一名喜剧演员的？",
@@ -93,7 +95,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, my father was once a comedian. I watched to show since I was a little boy. I learned some skills from him and then I took a two-year course in comedian training center when I was sixteen. After that, I began to perform everywhere in the country.",
         "replyStartSec": 179.4,
-        "replyEndSec": 223.1
+        "replyEndSec": 200.27,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你有什么成功的秘诀吗？",
@@ -113,7 +117,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "There are no secrets to success. It takes a lot of effort. You have to work harder than anyone else. It doesn't happen by itself. A good comedian should read a lot so as to create more jokes. If you don't update your jokes, you'll soon lose your audience.",
         "replyStartSec": 257.4,
-        "replyEndSec": 316.7
+        "replyEndSec": 281.95,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -129,8 +135,11 @@
         "references": [
           "One hour."
         ],
-        "questionStartSec": 316.7,
-        "questionEndSec": 328.7
+        "questionStartSec": 326.7,
+        "questionEndSec": 328.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -145,8 +154,11 @@
           "It reduces stress.",
           "Because it reduces stress."
         ],
-        "questionStartSec": 352.9,
-        "questionEndSec": 360.7
+        "questionStartSec": 357.86,
+        "questionEndSec": 360.62,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -165,8 +177,11 @@
           "Jokes about the latest news in society.",
           "They like jokes about the latest news in society most."
         ],
-        "questionStartSec": 385.0,
-        "questionEndSec": 395.1
+        "questionStartSec": 391.02,
+        "questionEndSec": 395.22,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -182,8 +197,11 @@
           "Two years.",
           "He studied two years."
         ],
-        "questionStartSec": 419.3,
-        "questionEndSec": 429.9
+        "questionStartSec": 425.6,
+        "questionEndSec": 430.1,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -200,8 +218,11 @@
           "To create more jokes.",
           "In order to create more jokes."
         ],
-        "questionStartSec": 454.1,
-        "questionEndSec": 462.0
+        "questionStartSec": 459.16,
+        "questionEndSec": 462.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

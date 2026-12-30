@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Yes. I visited the laboratories, the professors' offices and the university library. The laboratories are all bigger than our classrooms. There are many instruments that I don't know the names of. The library is quite big. The librarian told me that it covers about 5, 000 square meters and it has 5 million books in it.",
         "replyStartSec": 102.02,
-        "replyEndSec": 158.13
+        "replyEndSec": 129.11,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "除了看书，学生们在图书馆还能做什么？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Lots of things to do. Students and teachers often meet for research clubs and open lectures. All college students love these activities. They especially love to stay in the Internet café in the southern corner of the library, because they can enjoy coffee while working on their computers.",
         "replyStartSec": 195.12,
-        "replyEndSec": 241.82
+        "replyEndSec": 217.55,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你在开放日参观的感觉如何？",
@@ -110,7 +114,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Pretty good. The best part is that I went to meet some professors in their offices. I have thought they would be very serious and have no sense of humor. Actually, they were so nice and patient. I asked them a lot of questions and they answered all of them.",
         "replyStartSec": 278.74,
-        "replyEndSec": 324.39
+        "replyEndSec": 300.87,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -129,8 +135,11 @@
         "references": [
           "She got the highest score in her biology test."
         ],
-        "questionStartSec": 343.16,
-        "questionEndSec": 345.34
+        "questionStartSec": 343.04,
+        "questionEndSec": 345.36,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -145,8 +154,11 @@
           "A doctor.",
           "She wants to be a doctor."
         ],
-        "questionStartSec": 371.81,
-        "questionEndSec": 377.54
+        "questionStartSec": 375.4,
+        "questionEndSec": 377.76,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -165,8 +177,11 @@
         "references": [
           "The library covers about 5,000 square meters and has 5 million books."
         ],
-        "questionStartSec": 404.27,
-        "questionEndSec": 411.36
+        "questionStartSec": 408.58,
+        "questionEndSec": 411.56,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -184,8 +199,11 @@
         "references": [
           "Because they can enjoy coffee while working on their computers."
         ],
-        "questionStartSec": 438.18,
-        "questionEndSec": 447.48
+        "questionStartSec": 443.58,
+        "questionEndSec": 447.7,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -199,8 +217,11 @@
         "references": [
           "They were so nice and patient."
         ],
-        "questionStartSec": 474.22,
-        "questionEndSec": 484.93
+        "questionStartSec": 480.36,
+        "questionEndSec": 485.18,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

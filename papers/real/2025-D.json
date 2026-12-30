@@ -73,7 +73,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It all started when she helped one of her former students with his online clothing business. He invited my grandma to be his model. It was quite a success. The student then encouraged my grandma to get some professional training in modeling. She took the advice, but the only training program she could find was for young people. She had no choice but to train with them.",
         "replyStartSec": 91.1,
-        "replyEndSec": 152.6
+        "replyEndSec": 120.51,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "跟年轻人一起训练她感觉如何？",
@@ -92,7 +94,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "She was quite comfortable with that. She believed she was just as capable. She kept her silver hair the way it was, and that turned out to be a shining point. In fact, her silver hair caught the attention of a famous fashion designer. He invited my grandma to model for many fashion shows. So, she got more experience in walking the stage. Now, she's even giving modeling lessons.",
         "replyStartSec": 186.2,
-        "replyEndSec": 253.9
+        "replyEndSec": 218.75,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "她的学员也是老年人吗？",
@@ -112,7 +116,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Yes, those elderly people love to learn modeling because they think modeling is good exercise. My grandma has been giving them regular training. She even formed a model team with them. Last year, the team was invited to perform in a community event to celebrate Mother's Day. The team did a good job and became very popular.",
         "replyStartSec": 287.4,
-        "replyEndSec": 361.4
+        "replyEndSec": 313.67,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -128,8 +134,11 @@
         "references": [
           "There are 22 models in the show."
         ],
-        "questionStartSec": 361.4,
-        "questionEndSec": 363.8
+        "questionStartSec": 361.26,
+        "questionEndSec": 364.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -148,8 +157,11 @@
           "Mary's grandma taught dancing at the art school.",
           "Dancing."
         ],
-        "questionStartSec": 387.8,
-        "questionEndSec": 397.8
+        "questionStartSec": 394.16,
+        "questionEndSec": 397.96,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -170,8 +182,11 @@
         "references": [
           "The student encouraged Mary's grandma to get some professional training in modeling."
         ],
-        "questionStartSec": 421.8,
-        "questionEndSec": 431.3
+        "questionStartSec": 427.84,
+        "questionEndSec": 431.54,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -189,8 +204,11 @@
           "Mary's grandma's silver hair.",
           "The silver hair of Mary's grandma."
         ],
-        "questionStartSec": 454.9,
-        "questionEndSec": 465.2
+        "questionStartSec": 461.3,
+        "questionEndSec": 465.42,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -206,8 +224,11 @@
         "references": [
           "Because they think modeling is good exercise."
         ],
-        "questionStartSec": 488.9,
-        "questionEndSec": 498.1
+        "questionStartSec": 494.72,
+        "questionEndSec": 498.28,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

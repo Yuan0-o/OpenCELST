@@ -323,77 +323,17 @@ class CliFailoverTest(unittest.TestCase):
         self.assertEqual(provider, "openrouter:openai/gpt-5-mini")
         self.assertEqual(parsed["manifest"]["id"], "t-or")
 
-    def test_call_spark_ws_sync_retries_swapped_key_secret_on_http_401(self):
-        import base64
-        import sys
-        import types
-        from urllib.parse import parse_qs, urlparse
-
-        seen_keys = []
-
-        class _InvalidStatus(Exception):
-            def __init__(self, msg, status_code, body):
-                super().__init__(msg)
-                self.response = types.SimpleNamespace(status_code=status_code, body=body)
-
-        class _OkWS:
-            def __init__(self):
-                self._frames = [
-                    json.dumps({
-                        "header": {"code": 0, "status": 2},
-                        "payload": {"choices": {"status": 2, "text": [{"content": '{"ok": true}'}]}},
-                    })
-                ]
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *_):
-                return False
-
-            async def send(self, _msg):
-                return None
-
-            def __aiter__(self):
-                return self
-
-            async def __anext__(self):
-                if not self._frames:
-                    raise StopAsyncIteration
-                return self._frames.pop(0)
-
-        def _extract_ak(url):
-            auth_b64 = parse_qs(urlparse(url).query)["authorization"][0]
-            decoded = base64.b64decode(auth_b64).decode("utf-8")
-            marker = 'api_key="'
-            s = decoded.index(marker) + len(marker)
-            return decoded[s:decoded.index('"', s)]
-
-        def fake_connect(url, **_kwargs):
-            ak = _extract_ak(url)
-            seen_keys.append(ak)
-            if ak == "firstWrongKey":
-                raise _InvalidStatus(
-                    "server rejected WebSocket connection: HTTP 401",
-                    401,
-                    b'{"message":"fail to retrieve credential"}',
-                )
-            return _OkWS()
-
-        with mock.patch.dict(sys.modules, {"websockets": types.SimpleNamespace(connect=fake_connect)}):
-            out = apg.call_spark_ws_sync(
-                "wss://spark-api.xf-yun.com/v1.1/chat",
-                "app1",
-                "firstWrongKey",
-                "secondRightKey",
-                "lite",
-                "校园环保",
-                "t-swap",
-                timeout=10,
-            )
-
-        self.assertEqual(out, '{"ok": true}')
-        self.assertEqual(seen_keys, ["firstWrongKey", "secondRightKey"])
+    def test_spark_lite_ws_sync_removed(self):
+        self.assertFalse(hasattr(apg, "call_spark_ws_sync"))
+        self.assertFalse(hasattr(apg, "DEFAULT_SPARK_WS_URL"))
+        self.assertFalse(hasattr(apg, "DEFAULT_SPARK_LITE_BASE_URL"))
+        env = {
+            "XF_APP_ID": "a",
+            "XF_API_KEY": "k",
+            "XF_API_SECRET": "s",
+            "SPARK_API_PASSWORD": "legacy-password",
+        }
+        self.assertEqual(apg.resolve_cli_providers(env), [])
 
 
 if __name__ == "__main__":

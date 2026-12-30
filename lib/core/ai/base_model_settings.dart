@@ -183,13 +183,6 @@ class BaseModelCatalog {
       seen.add(builtin.id);
     }
     for (final item in remote) {
-      final low = item.id.trim().toLowerCase();
-      if (low == 'spark_lite' ||
-          low == 'spark-lite' ||
-          low == 'lite' ||
-          low == 'sparklite') {
-        continue;
-      }
       if (item.id.isNotEmpty && seen.add(item.id)) {
         result.add(item);
       }
@@ -345,22 +338,13 @@ class BaseModelSettings {
       };
 
   factory BaseModelSettings.fromJson(Map<String, dynamic> json) {
-    final paperRaw = (json['paper_model_id'] ?? '').toString();
-    final assistantRaw = (json['assistant_model_id'] ?? '').toString();
-    String migrateLite(String id) {
-      final low = id.toLowerCase();
-      if (low == 'spark_lite' || low == 'spark-lite' || low == 'lite' || low == 'sparklite') {
-        return BaseModelCatalog.sparkId;
-      }
-      return id;
-    }
-    final paperId = migrateLite(_normId(paperRaw));
-    final assistantId = migrateLite(_normId(assistantRaw));
+    final paperId = _normId((json['paper_model_id'] ?? '').toString());
+    final assistantId = _normId((json['assistant_model_id'] ?? '').toString());
     final rawWeights = json['grading_weights'];
     final parsedWeights = <String, num>{};
     if (rawWeights is Map) {
       for (final entry in rawWeights.entries) {
-        final key = migrateLite(_normId(entry.key.toString()));
+        final key = _normId(entry.key.toString());
         final val = entry.value;
         if (key.isEmpty) continue;
         if (val is num && val.isFinite && val > 0) {

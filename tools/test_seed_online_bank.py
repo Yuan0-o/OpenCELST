@@ -119,7 +119,7 @@ class SeedOnlineBankTests(unittest.TestCase):
             self.assertNotIn("schemaVersion", manifest)
             self.assertNotIn("isModule", manifest)
             self.assertEqual(manifest["flow"], sob.DEFAULT_FLOW)
-            self.assertEqual(len(manifest["flow"]), 18)
+            self.assertEqual(len(manifest["flow"]), 19)
 
             pa = manifest["partA"]
             wc_a = sob._count_english_words(pa["text"])
@@ -140,7 +140,8 @@ class SeedOnlineBankTests(unittest.TestCase):
                 self.assertEqual(q["replyGapMs"], 5000)
                 self.assertNotIn("referenceQuestions", q)
             for q in pb["fiveAnswers"]:
-                self.assertEqual(q["questionPlayCount"], 1)
+                self.assertEqual(q["questionPlayCount"], 2)
+                self.assertEqual(q["questionGapMs"], 5000)
                 self.assertFalse(q["includesLeadIn"])
                 self.assertNotIn("referenceAnswers", q)
 

@@ -71,7 +71,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It was planned to raise money for the students from poor families in our school. For me, running the race is a chance to prove that I am a person with a strong will. You know, I like running. But I usually can't do long-distance running. It's a big challenge, so I have to do a lot of training.",
         "replyStartSec": 91.2,
-        "replyEndSec": 144.4
+        "replyEndSec": 116.57,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你为比赛准备了多长时间？",
@@ -90,7 +92,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "I have been practicing running for six months. I can run five kilometers more easily now than six months ago. However, when I want to run another five kilometers, it is not that easy. So I am sort of nervous. You know, I failed to reach the finish line in the race last year.",
         "replyStartSec": 177.9,
-        "replyEndSec": 232.0
+        "replyEndSec": 203.73,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "长跑对你有哪些益处？",
@@ -108,7 +112,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Well, long-distance running keeps me healthy and makes me feel energetic. It also helps me make friends. I am a member of a running club where we share our training and running experience.",
         "replyStartSec": 265.5,
-        "replyEndSec": 307.4
+        "replyEndSec": 280.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -124,8 +130,11 @@
         "references": [
           "This coming Saturday."
         ],
-        "questionStartSec": 307.4,
-        "questionEndSec": 319.4
+        "questionStartSec": 316.66,
+        "questionEndSec": 319.54,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -141,8 +150,11 @@
           "More than 500 students and teachers.",
           "Over 500 students and teachers will participate in the race."
         ],
-        "questionStartSec": 343.0,
-        "questionEndSec": 353.7
+        "questionStartSec": 349.74,
+        "questionEndSec": 353.68,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -158,8 +170,11 @@
         "references": [
           "He wants to prove that he is a person with a strong will."
         ],
-        "questionStartSec": 377.2,
-        "questionEndSec": 387.9
+        "questionStartSec": 383.84,
+        "questionEndSec": 387.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -174,8 +189,11 @@
         "references": [
           "He did not reach the finish line."
         ],
-        "questionStartSec": 411.4,
-        "questionEndSec": 420.5
+        "questionStartSec": 417.32,
+        "questionEndSec": 420.68,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -191,8 +209,11 @@
         "references": [
           "They share their training and running experience."
         ],
-        "questionStartSec": 444.0,
-        "questionEndSec": 452.8
+        "questionStartSec": 449.72,
+        "questionEndSec": 453.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

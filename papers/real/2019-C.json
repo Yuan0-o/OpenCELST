@@ -77,7 +77,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "It was a challenging process. For me, the most difficult part was the speech that every candidate had to make to the whole school. You know, I am not good at speaking in public. I spent a whole week preparing for it. It turned out to be a great success.",
         "replyStartSec": 84.8,
-        "replyEndSec": 131.9
+        "replyEndSec": 106.83,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "为什么你想当学生会主席？",
@@ -97,7 +99,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "I think it's a great opportunity for me to learn to be a leader. You know, if one wants to succeed in his future work, leadership is very important. What's more, I want to make the student union and organization providing more support for the students.",
         "replyStartSec": 165.7,
-        "replyEndSec": 209.9
+        "replyEndSec": 186.31,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你打算如何改进学生会的工作？",
@@ -118,7 +122,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "I am going to reorganize the departments of the student union because there is no clear division of work among the departments. Also, the student union should carry out more interesting activities.",
         "replyStartSec": 243.4,
-        "replyEndSec": 289.2
+        "replyEndSec": 259.71,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -135,8 +141,11 @@
         "references": [
           "t the beginning of last term."
         ],
-        "questionStartSec": 289.2,
-        "questionEndSec": 301.2
+        "questionStartSec": 297.84,
+        "questionEndSec": 301.4,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -150,8 +159,11 @@
         "references": [
           "There were three members."
         ],
-        "questionStartSec": 324.7,
-        "questionEndSec": 333.9
+        "questionStartSec": 330.72,
+        "questionEndSec": 334.12,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -166,8 +178,11 @@
         "references": [
           "It turned out to be a great success."
         ],
-        "questionStartSec": 357.4,
-        "questionEndSec": 367.5
+        "questionStartSec": 363.78,
+        "questionEndSec": 367.74,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -180,8 +195,11 @@
         "references": [
           "Leadership."
         ],
-        "questionStartSec": 391.1,
-        "questionEndSec": 400.8
+        "questionStartSec": 397.34,
+        "questionEndSec": 400.8,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -198,8 +216,11 @@
         "references": [
           "Because there is no clear division of work among the departments."
         ],
-        "questionStartSec": 424.4,
-        "questionEndSec": 436.8
+        "questionStartSec": 431.88,
+        "questionEndSec": 437.0,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

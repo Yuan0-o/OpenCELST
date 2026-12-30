@@ -137,16 +137,6 @@ def _extract_pptx_text(path: Path, max_chars: int) -> str:
         return ""
 
 
-def _col_letters_to_index(ref: str) -> int:
-    m = re.match(r"^([A-Za-z]+)", ref or "")
-    if not m:
-        return -1
-    idx = 0
-    for ch in m.group(1).upper():
-        idx = idx * 26 + (ord(ch) - ord("A") + 1)
-    return idx - 1
-
-
 def _extract_xlsx_text(path: Path, max_chars: int) -> str:
     try:
         with zipfile.ZipFile(path, "r") as zf:

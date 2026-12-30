@@ -75,7 +75,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "This may sound a little bit strange, but I did immediately feel at home. I felt save to walk on the streets. I found Chinese people friendly and supportive. With the help of my Chinese friends, I settled myself into life in Beijing very soon. Now, I have no problem speaking Chinese, but it was a huge challenge to me when I first arrived.",
         "replyStartSec": 84.9,
-        "replyEndSec": 140.8
+        "replyEndSec": 111.53,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你来这里之前学过中文吗？",
@@ -95,7 +97,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Haha, it was really a funny story. Back in my country, my neighbour from China had taught me Chinese for years before I came here. I thought I could speak good Chinese. However, when I arrived in Beijing, the local people didn't understand me at all. It turned out that what I learned was not putonghua, but a dialect. I then had to learn putonghua from the very beginning.",
         "replyStartSec": 174.6,
-        "replyEndSec": 235.7
+        "replyEndSec": 203.91,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你能跟我多说点你在北京的生活吗？",
@@ -115,7 +119,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "OK. As you know, I've made videos and posted them on social media. And now, I have five million followers. They are interested in my happy life in China. I think my experiences could help more people, east or west, to have better understanding of this great nation. I've planned to continue my study here and get a master's degree in Chinese history.",
         "replyStartSec": 269.6,
-        "replyEndSec": 343.4
+        "replyEndSec": 297.63,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -130,8 +136,11 @@
         "references": [
           "On Thursday."
         ],
-        "questionStartSec": 343.4,
-        "questionEndSec": 350.4
+        "questionStartSec": 348.22,
+        "questionEndSec": 350.62,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -146,8 +155,11 @@
         "references": [
           "For over three years."
         ],
-        "questionStartSec": 374.2,
-        "questionEndSec": 382.3
+        "questionStartSec": 379.62,
+        "questionEndSec": 382.54,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -161,8 +173,11 @@
         "references": [
           "Friendly and supportive."
         ],
-        "questionStartSec": 406.2,
-        "questionEndSec": 414.3
+        "questionStartSec": 411.6,
+        "questionEndSec": 414.5,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -176,8 +191,11 @@
         "references": [
           "His neighbour from China."
         ],
-        "questionStartSec": 438.0,
-        "questionEndSec": 446.6
+        "questionStartSec": 443.64,
+        "questionEndSec": 446.84,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -198,8 +216,11 @@
         "references": [
           "He has planned to continue his study in Beijing and get a master's degree in Chinese history."
         ],
-        "questionStartSec": 470.4,
-        "questionEndSec": 477.5
+        "questionStartSec": 475.3,
+        "questionEndSec": 477.72,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

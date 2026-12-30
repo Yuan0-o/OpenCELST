@@ -76,7 +76,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "I am not sure. Someone told me that there were sixty-four perfomances indoors and outdoors at the festival. It was impossible for me to see them all as I could only stay in Wuzhen for the weekend. I chose to watch two traditional operas and one contemporary drama. The two days were filled with unforgettable experiences and fun memories.",
         "replyStartSec": 90.0,
-        "replyEndSec": 148.6
+        "replyEndSec": 117.73,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你最难忘的经历是什么？",
@@ -94,7 +96,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Well, I would say the street acting. It happened when I was wandering about in the lively town to kill time for the next show. As I walked past a tea house, a young lady invited me to act out a role in their street play. I hesitated at first, but quickly agreed to give it a try. This street play involved some interations with viewers. When the performing ended, everyone laughed.",
         "replyStartSec": 182.4,
-        "replyEndSec": 247.1
+        "replyEndSec": 213.47,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你觉得你的表演怎么样？",
@@ -112,7 +116,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "I think I did a good job. Both the viewers and other performers in the play thought highly of my performing. This acting experience made me reconsider my career choice. In the past, I wanted to be a doctor. But now, I am wondering if I am suitable for a theatre job, like a performer or a director.",
         "replyStartSec": 280.9,
-        "replyEndSec": 348.1
+        "replyEndSec": 305.65,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -127,8 +133,11 @@
         "references": [
           "This morning."
         ],
-        "questionStartSec": 348.1,
-        "questionEndSec": 359.1
+        "questionStartSec": 354.96,
+        "questionEndSec": 359.38,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -143,8 +152,11 @@
         "references": [
           "More than one hundred."
         ],
-        "questionStartSec": 382.9,
-        "questionEndSec": 390.9
+        "questionStartSec": 388.26,
+        "questionEndSec": 391.14,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -162,8 +174,11 @@
         "references": [
           "Two traditional operas and one contemporary drama."
         ],
-        "questionStartSec": 414.8,
-        "questionEndSec": 422.3
+        "questionStartSec": 419.88,
+        "questionEndSec": 422.5,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -179,8 +194,11 @@
         "references": [
           "To act out a role in their street play."
         ],
-        "questionStartSec": 446.1,
-        "questionEndSec": 455.2
+        "questionStartSec": 452.02,
+        "questionEndSec": 455.48,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -195,8 +213,11 @@
         "references": [
           "Her acting experience in Wuzhen."
         ],
-        "questionStartSec": 479.0,
-        "questionEndSec": 488.7
+        "questionStartSec": 485.24,
+        "questionEndSec": 488.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

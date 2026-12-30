@@ -3262,7 +3262,8 @@ Welcome to CELST.
           'partBReplyPlayCount': 2,
           'partBReplyGapMs': 5000,
           'partBAnsLeadPauseMs': 2700,
-          'partBAnsPlayCount': 1,
+          'partBAnsPlayCount': 2,
+          'partBAnsGapMs': 5000,
           'partCInterPlayGapSec': 5,
         },
         'prompts': {
@@ -3370,16 +3371,94 @@ Welcome to CELST.
         6500,
       );
       expect(imported.partB.dialoguePlayCount, 1);
+      expect(imported.flow.partBAnsPlayCount, 2);
+      expect(imported.flow.partBAnsGapMs, 5000);
       expect(imported.effectiveReplyPlayCount(imported.partB.threeQuestions.first), 2);
       expect(imported.effectiveQuestionIncludesLeadIn(imported.partB.fiveAnswers.first), isFalse);
-      expect(imported.effectiveQuestionPlayCount(imported.partB.fiveAnswers.first), 1);
+      expect(imported.effectiveQuestionPlayCount(imported.partB.fiveAnswers.first), 2);
+      expect(imported.effectiveQuestionGapMs(imported.partB.fiveAnswers.first), 5000);
+      expect(
+        imported.effectiveQuestionGapMs(
+          const RolePlayAnswerItem(
+            questionAudio: 'media/partB/question1.mp3',
+            questionEn: 'Why?',
+            questionGapMs: 2700,
+          ),
+        ),
+        5000,
+      );
+      expect(
+        imported.effectiveQuestionGapMs(
+          const RolePlayAnswerItem(
+            questionAudio: 'media/partB/question1.mp3',
+            questionEn: 'Why?',
+            questionGapMs: 0,
+          ),
+        ),
+        5000,
+      );
+      expect(
+        imported.effectiveQuestionGapMs(
+          const RolePlayAnswerItem(
+            questionAudio: 'media/partB/question1.mp3',
+            questionEn: 'Why?',
+            questionGapMs: 6500,
+          ),
+        ),
+        6500,
+      );
 
-      // Composite remote real paper should play reply 1x and treat lead-in as included
+      // Legacy online-bank ZIP with partBAnsPlayCount=1 and item questionPlayCount=1
+      // must still play twice for local audio assets.
+      final legacyManifest = Map<String, dynamic>.from(manifest)
+        ..['flow'] = {
+          'partAPrepSec': 60,
+          'partBReplyPlayCount': 2,
+          'partBReplyGapMs': 5000,
+          'partBAnsLeadPauseMs': 2700,
+          'partBAnsPlayCount': 1,
+          'partCInterPlayGapSec': 5,
+        }
+        ..['partB'] = {
+          ...(manifest['partB'] as Map<String, dynamic>),
+          'fiveAnswers': List.generate(
+            5,
+            (i) => {
+              'questionAudio': 'media/partB/question${i + 1}.mp3',
+              'questionEn': 'Question ${i + 1}?',
+              'questionPlayCount': 1,
+            },
+          ),
+        };
+      final legacyPaper = CelstPaper.fromJson(
+        legacyManifest,
+        audioAssets: imported.audioAssets,
+      );
+      expect(legacyPaper.effectiveQuestionPlayCount(legacyPaper.partB.fiveAnswers.first), 2);
+      expect(legacyPaper.effectiveQuestionGapMs(legacyPaper.partB.fiveAnswers.first), 5000);
+
+      // Split real paper plays both reply and question 2x with 5s gap and uses built-in lead-in
       final realJson = jsonDecode(File('papers/real/2023-A.json').readAsStringSync()) as Map<String, dynamic>;
       final realPaper = CelstPaper.fromJson(realJson);
-      expect(realPaper.effectiveReplyPlayCount(realPaper.partB.threeQuestions.first), 1);
-      expect(realPaper.effectiveQuestionIncludesLeadIn(realPaper.partB.fiveAnswers.first), isTrue);
-      expect(realPaper.effectiveQuestionPlayCount(realPaper.partB.fiveAnswers.first), 1);
+      final realReply = realPaper.partB.threeQuestions.first;
+      final realQ = realPaper.partB.fiveAnswers.first;
+      expect(realPaper.effectiveReplyPlayCount(realReply), 2);
+      expect(realPaper.effectiveReplyGapMs(realReply), 5000);
+      expect(realReply.replyEndSec! - realReply.replyStartSec!, inInclusiveRange(10.0, 42.0));
+      expect(realPaper.effectiveQuestionIncludesLeadIn(realQ), isFalse);
+      expect(realPaper.effectiveQuestionPlayCount(realQ), 2);
+      expect(realPaper.effectiveQuestionGapMs(realQ), 5000);
+      expect(realQ.questionEndSec! - realQ.questionStartSec!, inInclusiveRange(1.2, 7.5));
+
+      // Legacy unsplit remote composite 5A segment still skips duplicate lead-in and plays 1x
+      const legacyCompositeQ = RolePlayAnswerItem(
+        questionAudio: 'audio/partB_q1.mp3',
+        questionEn: 'How many times has Tom read the novel?',
+        questionStartSec: 368.4,
+        questionEndSec: 380.4,
+      );
+      expect(realPaper.effectiveQuestionIncludesLeadIn(legacyCompositeQ), isTrue);
+      expect(realPaper.effectiveQuestionPlayCount(legacyCompositeQ), 1);
 
       // Missing custom prompt file rejected
       final badArchive = Archive();

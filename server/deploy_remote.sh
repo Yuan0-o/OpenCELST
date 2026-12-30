@@ -1326,8 +1326,6 @@ diag = {
     "has_SPARK_APPID": bool(str(env.get("SPARK_APPID", "") or "").strip()),
     "has_SPARK_API_KEY": bool(spark_key_clean),
     "spark_key_is_ak": spark_key_clean.lower().startswith("ak-"),
-    "has_SPARK_API_SECRET": bool(str(env.get("SPARK_API_SECRET", "") or "").strip()),
-    "has_SPARK_API_PASSWORD": bool(str(env.get("SPARK_API_PASSWORD", "") or "").strip()),
     "has_XF_APP_ID": bool(str(env.get("XF_APP_ID", "") or "").strip()),
     "has_XF_APPID": bool(str(env.get("XF_APPID", "") or "").strip()),
     "has_XF_API_KEY": bool(raw_xf_key),
@@ -1362,11 +1360,8 @@ diag = {
         if (k.startswith("XF_") or k.startswith("SPARK_") or k.startswith("IFLYTEK_"))
         and str(v or "").strip()
     ),
-    "spark_protocol": str(env.get("SPARK_PROTOCOL", "") or "").strip().lower(),
-    "spark_ws_domain": str(env.get("SPARK_WS_DOMAIN", "") or "").strip(),
     "spark_model": str(env.get("SPARK_MODEL", "") or "").strip(),
     "spark_base_host": _netloc(env.get("SPARK_BASE_URL", "")),
-    "spark_allow_legacy_maas": str(env.get("SPARK_ALLOW_LEGACY_MAAS", "") or "").strip().lower() in ("1", "true", "yes", "on"),
     "xf_cred_count": len(xf_creds),
     "llm_base_host": _netloc(env.get("LLM_BASE_URL", "")),
     "resolved_chain": [
@@ -1376,7 +1371,6 @@ diag = {
                 "kind": s.kind,
                 "model": s.model,
                 "host": _netloc(s.base_url),
-                "has_app_id": bool(s.app_id),
             }
             for s in grp
         ]
@@ -1452,6 +1446,7 @@ def _cleanup_generated(paper_ids):
 
 try:
     store.set_user_pro(identifier=uid, add_days=1)
+    store.set_user_builtin_spark_access(identifier=uid, enabled=True, actor="ci:verify")
     token = store.create_session(uid, ttl_sec=600)
 
     # Live end-to-end scoring verification: /api/xf/ise -> /api/xf/iat -> /api/grade-open

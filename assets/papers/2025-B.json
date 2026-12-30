@@ -82,7 +82,9 @@
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Perhaps because I was born into a family of lion dancers. My father and my uncles often practiced lion dance in the backyard when I was little. I enjoyed watching them practice. When they danced, it seemed as if we had a lovely lion in the house. I gradually grew interested in lion dancing. Then I asked my father to teach me, but he didn't agree.",
         "replyStartSec": 93.4,
-        "replyEndSec": 156.6
+        "replyEndSec": 123.57,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你爸爸为什么拒绝教你？",
@@ -109,7 +111,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Because he was afraid that I was too little to handle lion dancing. But I didn't give up. I kept doing physical training every day. One year later, my father changed his mind because he saw I was really determined and strong enough. He started to teach me some lion-dancing skills. I learned quickly. Soon I gave my first show at a traditional celebration in our village.",
         "replyStartSec": 190.9,
-        "replyEndSec": 256.7
+        "replyEndSec": 221.97,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "你的第一次表演怎么样？",
@@ -130,7 +134,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "I think it went well. Some girls in the village found my performance cool and attractive. They started to learn lion dance with me. We added elements of modern dance to our lion dance to make it more interesting. We had so much fun that we formed a team. It was the first girls' lion-dance team in the village.",
         "replyStartSec": 291.6,
-        "replyEndSec": 368.4
+        "replyEndSec": 317.03,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -146,8 +152,11 @@
         "references": [
           "At the city theatre."
         ],
-        "questionStartSec": 368.4,
-        "questionEndSec": 371.9
+        "questionStartSec": 368.3,
+        "questionEndSec": 372.02,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -161,8 +170,11 @@
         "references": [
           "A month ago."
         ],
-        "questionStartSec": 396.8,
-        "questionEndSec": 408.9
+        "questionStartSec": 404.28,
+        "questionEndSec": 408.78,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -177,8 +189,11 @@
         "references": [
           "Mary's father and uncles."
         ],
-        "questionStartSec": 432.7,
-        "questionEndSec": 441.8
+        "questionStartSec": 438.82,
+        "questionEndSec": 441.92,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -196,8 +211,11 @@
         "references": [
           "Because he saw Mary was really determined and strong enough."
         ],
-        "questionStartSec": 466.0,
-        "questionEndSec": 476.1
+        "questionStartSec": 472.46,
+        "questionEndSec": 476.3,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -212,8 +230,11 @@
         "references": [
           "Elements of modern dance."
         ],
-        "questionStartSec": 499.9,
-        "questionEndSec": 510.9
+        "questionStartSec": 506.86,
+        "questionEndSec": 510.86,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },

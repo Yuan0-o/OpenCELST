@@ -69,8 +69,10 @@
         ],
         "computerReplyAudio": "audio/partB_reply1.mp3",
         "computerReplyTranscript": "Some studies showed that people are more productive when they are wearing casual clothes. Employees also like the casual wear, because they don't need to buy many clothes especially for work. Actually, people started to wear casual clothes on Fridays in the 1990s. Today, employees in many companies can wear casual clothes on most weekdays.",
-        "replyStartSec": 88.4,
-        "replyEndSec": 140.9
+        "replyStartSec": 88.41,
+        "replyEndSec": 113.29,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "那意味着我可以穿任何衣服吗？",
@@ -88,7 +90,9 @@
         "computerReplyAudio": "audio/partB_reply2.mp3",
         "computerReplyTranscript": "Not exactly. For example, if you need to do a business presentation or attend a formal meeting, you need to dress formally. Generally speaking, some types of clothes are not considered suitable at work places. Sandals, sports wear, vests and shorts are clothes that are usually too casual for the office.",
         "replyStartSec": 174.4,
-        "replyEndSec": 224.6
+        "replyEndSec": 198.05,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       },
       {
         "promptZh": "我怎么知道在我的公司该穿什么？",
@@ -106,7 +110,9 @@
         "computerReplyAudio": "audio/partB_reply3.mp3",
         "computerReplyTranscript": "Usually, many companies have rules and regulations about dress code. You may check your company handbook for detailed information. You can ask some senior employees in your company for some tips. That would be most helpful.",
         "replyStartSec": 258.1,
-        "replyEndSec": 302.2
+        "replyEndSec": 274.71,
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
@@ -124,8 +130,11 @@
         "references": [
           "He came back last Friday."
         ],
-        "questionStartSec": 302.2,
-        "questionEndSec": 314.2
+        "questionStartSec": 311.76,
+        "questionEndSec": 314.22,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q2.mp3",
@@ -139,8 +148,11 @@
         "references": [
           "It was for a trade company."
         ],
-        "questionStartSec": 337.6,
-        "questionEndSec": 348.0
+        "questionStartSec": 344.1,
+        "questionEndSec": 348.16,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q3.mp3",
@@ -161,8 +173,11 @@
         "references": [
           "People are more productive and they don't have to buy many clothes especially for work."
         ],
-        "questionStartSec": 371.5,
-        "questionEndSec": 382.6
+        "questionStartSec": 378.42,
+        "questionEndSec": 382.82,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q4.mp3",
@@ -180,8 +195,11 @@
         "references": [
           "When doing a business presentation or attending a formal meeting."
         ],
-        "questionStartSec": 406.2,
-        "questionEndSec": 414.0
+        "questionStartSec": 411.46,
+        "questionEndSec": 414.22,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       },
       {
         "questionAudio": "audio/partB_q5.mp3",
@@ -195,8 +213,11 @@
         "references": [
           "Senior employees."
         ],
-        "questionStartSec": 437.7,
-        "questionEndSec": 448.6
+        "questionStartSec": 444.54,
+        "questionEndSec": 448.88,
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },
