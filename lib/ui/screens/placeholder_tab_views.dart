@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../theme/celst_theme.dart';
 import '../widgets/tab_hero_card.dart';
 import 'account_tab_view.dart';
 
