@@ -14,7 +14,7 @@
   <a href="https://opencelst.cv/download">下载客户端</a>
 </p>
 
-**OpenCELST**（包名 / Bundle ID **`cv.opencelst.app`**）是一个面向广东高考英语听说考试（CELST）考生的开源人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。本项目为独立运作的**非公益项目**，不属于免费公益服务：云端服务器、语音评测与大模型 API 调用、带宽及持续维护均存在实际运行成本，OpenCELST Premium 服务用于支持系统稳定运转与长期维护（官方亦会不定时发放兑换码活动）。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / MacOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
+**OpenCELST**是一个面向广东高考英语听说考试考生的，开源的人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。本项目为独立运作的**非公益项目**，不属于免费公益服务：云端服务器、语音评测与大模型 API 调用、带宽及持续维护均存在实际运行成本，OpenCELST Premium 服务用于支持系统稳定运转与长期维护（官方亦会不定时发放兑换码活动）。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / MacOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
 ---
 
@@ -22,8 +22,8 @@
 
 - **全真 CELST 机考与前卫优雅的响应式界面**
   - 自适应桌面横屏与手机竖屏布局，兼顾大屏沉浸与移动单手操作体验。
-  - **首页选卷与 AI 出卷**：支持按年份筛选并下拉「选择试题」（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-D`；在线题库 20 套整卷 + 60 套专项模块与内置真题严格分离，不计入板块真题数量）、严格导入符合规范的 `.zip` 试卷包（支持全卷与 `part_a` / `part_b` / `part_c` 专项包），以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**均衡轮询 `Vimeo / Europeana / Coverr` 并支持 `Pexels / Pixabay / Wikimedia Commons` 自动降级抓取高清横屏 Part A 视频直链，VPS 零视频存储/转码**，并据画面编写 95～115 词字幕；AI 生卷成功后自动选中并显示在首页，点击「稍后再说」亦会保留选中）。
-  - **板块特训、Aure 助手与历史成绩分析**：首页内置 Part A / B / C 专项特训入口（真题库与「更多在线资源」分离）；**Aure** AI 助手支持多会话、图片/文档附件与实时网页检索；内置纯净浏览器支持 **必应 / 百度 / Google / DuckDuckGo** 四个搜索引擎；历史成绩页提供趋势图、成绩分布饼图（三列右对齐单行百分比）与诊断报告。
+  - **首页选卷与 AI 出卷**：支持按年份筛选并下拉「选择试题」（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-D`；在线题库多套整卷 + 多套专项模块特训题目）、严格导入符合规范的 `.zip` 试卷包（支持全卷与 `part_a` / `part_b` / `part_c` 专项包），以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**均衡轮询 `Vimeo / Europeana / Coverr` 并支持 `Pexels / Pixabay / Wikimedia Commons` 自动降级抓取高清横屏 Part A 视频直链，VPS 零视频存储/转码**，并据画面编写 95～115 词字幕；AI 生卷成功后自动选中并显示在首页）。
+  - **板块特训、Aure 助手与历史成绩分析**：首页内置 Part A / B / C 专项特训入口（真题库与「更多在线资源」分离）；**Aure** AI 助手支持多会话、图片/文档附件与实时网页检索；内置纯净浏览器支持 **必应（国内版+国际版） / Google / DuckDuckGo** 四个搜索引擎；历史成绩页提供趋势图、成绩分布饼图（三列右对齐单行百分比）与诊断报告。
   - **独立设备试音页与防自动锁屏**：进入后自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（可点击「跳过试音」直接进入考试）。试音、正式考试与自由练习全流程均启用跨平台屏幕常亮（Web Screen Wake Lock API + 原生平台常亮通道），防止自动锁屏。
   - **完整机考流程（1:1 还原广东高考英语听说考试）**：开场导语（`assets/audio/exam_intro.mp3`，Part B/C 停顿与 A/B 一致）→ **Part A 模仿朗读（20 分**：题型说明 → 看视频原声 → 准备指令 + 60 秒练读 → 再听指令 + 5 秒倒计时 + 原声 → 录音指令 + 5 秒倒计时 + 滴声消音跟读录音）→ **Part B 角色扮演（16 分**：题型说明 → 30 秒情景阅读 + 叠加红色大数字 3-2-1 → 对话 1 遍 → 三问说明 → 3×[20 秒准备 + 滴声 10 秒提问 + 电脑回答 2 遍（间隔 5 秒）] → 五答说明 → 5×[引导语 + 2.7 秒停顿 + 提问 1 遍 + 10 秒准备 + 滴声 10 秒作答]）→ **Part C 故事复述（24 分**：题型说明 → 15 秒看梗概与关键词 → 故事第 1 遍 → 5 秒倒计时 → 故事第 2 遍 → 60 秒准备 → 复述指令 + 5 秒倒计时 + 滴声 120 秒复述；录音阶段自动隐藏梗概与关键词）。
 - **考后统一批量评分与诊断成绩单**
@@ -39,7 +39,7 @@
 - **标准化题库包 `.zip` 与 AI 出卷体系**
   - 单文件 `.zip`（根目录 `manifest.json` + `media/` 媒体目录），支持全卷（`full`）与专项（`part_a` / `part_b` / `part_c`），Part A 支持内嵌 `media/partA/video.mp4` 或外链 `partA.videoSource`（`clip_playlist` / `single_stream` / `youtube_embed` / `vimeo_embed`），Python 与 Rust 原生校验器共用同一套契约，三端内存中直接解压导入（详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md) 与 [`docs/VIDEO_STREAMING_ARCHITECTURE.md`](docs/VIDEO_STREAMING_ARCHITECTURE.md)）。
 - **全平台云端自动构建与发布**
-  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**MacOS Universal DMG**（`OpenCELST-MacOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。所有安装包入口（官网下载页、API 与客户端自动更新）优先走国内镜像（Cloudflare R2 / VPS 镜像），并以 GitHub Releases 作为自动回退。正式稳定版通过推送版本标签或手动选择 `stable` 渠道单独发布为正式 Release。
+  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**MacOS Universal DMG**（`OpenCELST-MacOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。所有安装包入口（官网下载页、API 与客户端自动更新）优先走国内镜像（Cloudflare R2），并以 GitHub Releases 作为自动回退。正式稳定版通过推送版本标签或手动选择 `stable` 渠道单独发布为正式 Release。
 
 ---
 
