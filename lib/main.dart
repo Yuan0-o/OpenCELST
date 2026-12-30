@@ -400,7 +400,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
-        if (!kIsWeb) {
+        final inTestBinding = WidgetsBinding.instance.runtimeType
+            .toString()
+            .contains('TestWidgetsFlutterBinding');
+        if (!kIsWeb && !inTestBinding) {
           unawaited(
             CfIpAccelerator.shared.warmupIfNeeded(apiBaseUrl: apiBase),
           );
