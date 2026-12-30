@@ -13,7 +13,8 @@ extension type _JsWakeLock(JSObject _) implements JSObject {
 }
 
 extension _JsNavigatorWakeLock on web.Navigator {
-  external _JsWakeLock? get wakeLock;
+  @JS('wakeLock')
+  external _JsWakeLock? get ocWakeLock;
 }
 
 /// Web Screen Wake Lock API implementation with visibilitychange & gesture recovery.
@@ -69,7 +70,7 @@ class ScreenWakelock {
     }
     _JsWakeLock? wakeLock;
     try {
-      wakeLock = web.window.navigator.wakeLock;
+      wakeLock = web.window.navigator.ocWakeLock;
     } catch (_) {
       return;
     }

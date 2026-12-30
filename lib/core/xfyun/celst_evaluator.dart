@@ -616,7 +616,7 @@ class CelstEvaluator {
     final backendBase = _backendBaseUrl;
 
     // 1) Production backend proxy FIRST (supports built-in + custom LLM + weighted ensemble)
-    if (grade == null && backendBase.isNotEmpty) {
+    if (backendBase.isNotEmpty) {
       final token = _backendToken;
       try {
         final decoded = await _postBackendJson(
