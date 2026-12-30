@@ -1486,7 +1486,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && inputs.skip_apple && needs.build-apple.result == 'skipped' && needs.publish-release.result == 'skipped')
       )
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     concurrency:
       group: deploy-vps
       cancel-in-progress: false
@@ -1933,21 +1933,27 @@ jobs:
               bank_data = json.loads(body_bank)
               assert bank_data.get("ok") is True, f"online bank {_kind} ok!=True: {bank_data!r}"
               bank_items = bank_data.get("items") or []
-              assert len(bank_items) >= 4, f"online bank {_kind} expected >=4 items, got {len(bank_items)}"
+              assert len(bank_items) >= 20, f"online bank {_kind} expected >=20 items, got {len(bank_items)}"
               for _bi in bank_items:
                   _bu = str(_bi.get("url") or "")
                   assert _bu.lower().endswith(".zip"), f"online bank {_kind} item missing .zip suffix: {_bi!r}"
               bank_counts[_kind] = len(bank_items)
               if _kind in ("full", "part_a") and bank_items:
                   sample_dl_urls.append(str(bank_items[0].get("url") or ""))
-          st_exlist, _hdr_exlist, body_exlist = fetch("https://api.opencelst.cv/api/exercises?page=1&page_size=60")
-          assert st_exlist == 200, f"exercises list status={st_exlist}"
-          exlist_data = json.loads(body_exlist)
-          assert exlist_data.get("ok") is True, f"exercises list ok!=True: {exlist_data!r}"
-          ex_all_items = [it for grp in (exlist_data.get("groups") or []) for it in (grp.get("items") or [])]
+          ex_all_items = []
+          _ex_page = 1
+          while True:
+              st_exlist, _hdr_exlist, body_exlist = fetch(f"https://api.opencelst.cv/api/exercises?page={_ex_page}&page_size=60")
+              assert st_exlist == 200, f"exercises list page={_ex_page} status={st_exlist}"
+              exlist_data = json.loads(body_exlist)
+              assert exlist_data.get("ok") is True, f"exercises list page={_ex_page} ok!=True: {exlist_data!r}"
+              ex_all_items.extend(it for grp in (exlist_data.get("groups") or []) for it in (grp.get("items") or []))
+              if _ex_page >= int(exlist_data.get("totalPages") or 1):
+                  break
+              _ex_page += 1
           ex_sec_counts = {s: sum(1 for it in ex_all_items if str(it.get("section") or "") == s) for s in ("all", "part_a", "part_b", "part_c")}
           for _sec, _cnt in ex_sec_counts.items():
-              assert _cnt >= 4, f"exercises section={_sec} expected >=4 items, got {_cnt}"
+              assert _cnt >= 20, f"exercises section={_sec} expected >=20 items, got {_cnt}"
           stale_ci = [str(it.get("id") or "") for it in ex_all_items if str(it.get("id") or "").startswith("ci-verify-")]
           stale_old = [str(it.get("id") or "") for it in ex_all_items if str(it.get("id") or "").startswith("online-2026-12-29-")]
           assert not stale_ci, f"stale ci-verify-* items in /api/exercises: {stale_ci[:10]}"

@@ -396,7 +396,7 @@ class ExerciseCatalog:
 
         for kind in ("full", "part_a", "part_b", "part_c"):
             try:
-                items = bank_manager.list_items(kind=kind, shuffle=False, limit=50)
+                items = bank_manager.list_items(kind=kind, shuffle=False, limit=100)
             except Exception:
                 items = []
             for it in items:

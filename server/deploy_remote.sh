@@ -985,7 +985,7 @@ run_as_api_user() {
   fi
 }
 
-echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
+echo "=== [D0] Seed & Verify Online Question Bank (20 full + 60 module ZIPs) ==="
 (
   cd "${REPO_DIR}"
   mkdir -p "${REPO_DIR}/server/data/online_bank" "${REPO_DIR}/server/generated_papers"
@@ -996,7 +996,7 @@ echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
 
   RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v3.json"
   if [ ! -f "${RESET_STAMP}" ]; then
-    echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 16 latest-format ZIPs ..."
+    echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 80 latest-format ZIPs ..."
     run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
       --apply \
       --allow-unconfigured \
@@ -1006,6 +1006,7 @@ echo "=== [D0] Seed & Verify Online Question Bank (4 full + 12 module ZIPs) ==="
     run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
       --out-dir "${REPO_DIR}/server/data/online_bank" \
       --force \
+      --concurrency 2 \
       --sync-catalog \
       --catalog-dir "${REPO_DIR}/server/data"
     run_as_api_user "${PY_AIGEN_BIN}" - "${RESET_STAMP}" "${REPO_DIR}/server/data" <<'PY_STAMP'
@@ -1041,6 +1042,7 @@ PY_STAMP
   else
     run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
       --out-dir "${REPO_DIR}/server/data/online_bank" \
+      --concurrency 2 \
       --sync-catalog \
       --catalog-dir "${REPO_DIR}/server/data" || echo "[warn] seed_online_bank returned non-zero (continuing)"
   fi
@@ -1053,10 +1055,10 @@ PY_STAMP
 import json, urllib.request
 base = "http://127.0.0.1:8000"
 expected_prefixes = {
-    "full": {f"bank-00{i}" for i in range(1, 5)},
-    "part_a": {f"bank-00{i}-part_a" for i in range(1, 5)},
-    "part_b": {f"bank-00{i}-part_b" for i in range(1, 5)},
-    "part_c": {f"bank-00{i}-part_c" for i in range(1, 5)},
+    "full": {f"bank-{i:03d}" for i in range(1, 21)},
+    "part_a": {f"bank-{i:03d}-part_a" for i in range(1, 21)},
+    "part_b": {f"bank-{i:03d}-part_b" for i in range(1, 21)},
+    "part_c": {f"bank-{i:03d}-part_c" for i in range(1, 21)},
 }
 for kind in ("full", "part_a", "part_b", "part_c"):
     with urllib.request.urlopen(f"{base}/api/papers/online-bank?kind={kind}&shuffle=0&limit=50", timeout=10) as r:
@@ -1065,19 +1067,25 @@ for kind in ("full", "part_a", "part_b", "part_c"):
     ids = {str(x.get("id") or "") for x in items}
     missing = sorted(expected_prefixes[kind] - ids)
     print(f"[online-bank] kind={kind} count={len(items)} missing={missing}", flush=True)
-    assert len(items) >= 4, f"online-bank kind={kind} expected >=4 items, got {len(items)}"
+    assert len(items) >= 20, f"online-bank kind={kind} expected >=20 items, got {len(items)}"
     assert not missing, f"online-bank kind={kind} missing expected bank IDs: {missing}"
 
-with urllib.request.urlopen(f"{base}/api/exercises?page=1&page_size=60", timeout=10) as r:
-    ex = json.loads(r.read())
-all_items = [it for grp in (ex.get("groups") or []) for it in (grp.get("items") or [])]
+all_items = []
+page = 1
+while True:
+    with urllib.request.urlopen(f"{base}/api/exercises?page={page}&page_size=60", timeout=10) as r:
+        ex = json.loads(r.read())
+    all_items.extend(it for grp in (ex.get("groups") or []) for it in (grp.get("items") or []))
+    if page >= int(ex.get("totalPages") or 1):
+        break
+    page += 1
 sec_counts = {s: sum(1 for it in all_items if str(it.get("section") or "") == s) for s in ("all", "part_a", "part_b", "part_c")}
 r2_count = sum(1 for it in all_items if str(it.get("storage") or "") == "r2")
 local_count = sum(1 for it in all_items if str(it.get("storage") or "") == "local")
 stale_old = [str(it.get("id") or "") for it in all_items if str(it.get("id") or "").startswith("online-2026-12-29-")]
 print(f"[exercises verify] total={len(all_items)} sections={sec_counts} r2={r2_count} local={local_count} stale_old={len(stale_old)}", flush=True)
 for sec, cnt in sec_counts.items():
-    assert cnt >= 4, f"/api/exercises section={sec} expected >=4 items, got {cnt}"
+    assert cnt >= 20, f"/api/exercises section={sec} expected >=20 items, got {cnt}"
 assert not stale_old, f"stale online-2026-12-29-* items still present: {stale_old[:10]}"
 PY
 )

@@ -136,9 +136,9 @@ def concat_with_silence(parts, dst, tmpdir):
          "-af", LOUDNORM_FILTER, "-ac", "1", "-ar", "24000", "-b:a", "64k", dst])
 
 
-async def build_audio(manifest, dialogue_lines, out_root, tmpdir, section="full"):
+async def build_audio(manifest, dialogue_lines, out_root, tmpdir, section="full", skip_part_a_audio=False):
     part_a_voice = resolve_part_a_voice()
-    include_a = section in ("full", "part_a")
+    include_a = section in ("full", "part_a") and not skip_part_a_audio
     include_b = section in ("full", "part_b")
     include_c = section in ("full", "part_c")
 
@@ -251,6 +251,11 @@ def main():
         choices=("full", "part_a", "part_b", "part_c"),
         help="打包板块：full（全卷，默认）| part_a | part_b | part_c",
     )
+    ap.add_argument(
+        "--skip-part-a-audio",
+        action="store_true",
+        help="跳过合成 Part A 音频（供已独立合成 media/partA/audio.mp3 的流水线复用）",
+    )
     args = ap.parse_args()
 
     with open(os.path.join(args.in_dir, "manifest.json"), encoding="utf-8") as f:
@@ -273,7 +278,14 @@ def main():
         os.makedirs(out_root, exist_ok=True)
         print(f"正在为 {manifest['id']} ({args.section}) 合成配音……", flush=True)
         built_files, total_ops = asyncio.run(
-            build_audio(manifest, dialogue_lines, out_root, tmpdir, section=args.section)
+            build_audio(
+                manifest,
+                dialogue_lines,
+                out_root,
+                tmpdir,
+                section=args.section,
+                skip_part_a_audio=bool(args.skip_part_a_audio),
+            )
         )
 
         zip_path = os.path.join(args.papers_dir, f"{manifest['id']}.zip")

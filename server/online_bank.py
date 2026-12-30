@@ -240,7 +240,7 @@ class OnlineBankManager:
                 )
         if shuffle and len(out) > 1:
             random.shuffle(out)
-        return out[: max(1, min(50, int(limit)))]
+        return out[: max(1, min(100, int(limit)))]
 
     def get_public_response(
         self,

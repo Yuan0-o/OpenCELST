@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Seed the persistent VPS online question bank (`server/data/online_bank/`).
 
-Creates 4 real, non-builtin-48 Guangdong-CELST-standard full `.zip` exams AND
-12 real section-only `.zip` packages (4 `part_a`, 4 `part_b`, 4 `part_c`), using:
+Creates 20 real, non-builtin-48 Guangdong-CELST-standard full `.zip` exams AND
+60 real section-only `.zip` packages (20 `part_a`, 20 `part_b`, 20 `part_c`), using:
   - Latest unified `.zip` manifest format (`docs/PAPER_PACK_SPEC.md`)
   - Real Edge-TTS Neural English audio via `tools/tts_packager.py` & `server/part_a_video.py`
   - Distinct 1-to-1 bound online HD landscape video playlists (with Wikimedia Tier 3 fallback)
@@ -77,562 +77,7 @@ def _count_english_words(text: str) -> int:
     return len(_WORD_RE.findall(text or ""))
 
 
-SEED_SPECS: list[dict[str, Any]] = [
-    {
-        "id": "bank-001",
-        "title": "校园太阳能温室",
-        "topic": "校园太阳能温室",
-        "difficulty": "basic",
-        "difficulty_label": "基础入门",
-        "video_query": "greenhouse plants sunlight garden",
-        "partA": {
-            "text": (
-                "On the sunny rooftop of our school, students built a small solar-powered greenhouse last spring. "
-                "Clear glass panels let warm sunlight enter during the day and keep the air inside gentle and steady. "
-                "Simple sensors measure the heat and soil moisture every ten minutes, sending alerts to a tablet in the science lab. "
-                "When the room gets too warm, quiet fans open small vents automatically so fresh breeze can flow through. "
-                "Every Friday afternoon, club members water the tomatoes, herbs, and lettuce together before sharing the harvest with the school canteen. "
-                "The project teaches practical green energy skills in a joyful way."
-            ),
-            "highlightSentence": (
-                "On the sunny rooftop of our school, students built a small solar-powered greenhouse last spring."
-            ),
-        },
-        "partB": {
-            "scenarioZh": (
-                "角色：你是李华。\n"
-                "任务：(1) 与来访的交换生 Mary 谈论校园太阳能温室社团的话题；\n"
-                "(2) 根据谈话内容回答另一朋友的提问。"
-            ),
-            "vocabLabel": "参考词汇",
-            "vocabHints": [
-                "solar panel（太阳能电池板）",
-                "moisture sensor（湿度传感器）",
-                "canteen（食堂）",
-            ],
-            "dialogue": [
-                {"speaker": "M", "text": "Hi Mary! Welcome to our school rooftop greenhouse. We started this project to grow fresh vegetables using clean solar energy."},
-                {"speaker": "F", "text": "That sounds amazing! When did your club finish building it?"},
-                {"speaker": "M", "text": "We designed it in February and finished building it last April. Our physics teacher helped us install the solar panels on the south wall."},
-                {"speaker": "F", "text": "Do you have to water the plants by hand every day?"},
-                {"speaker": "M", "text": "Not every day. Soil sensors check the moisture every ten minutes, and a small pump runs in the morning."},
-                {"speaker": "M", "text": "We only visit on Friday afternoons to inspect the leaves and share ripe vegetables with the school canteen."},
-            ],
-            "threeQuestions": [
-                {
-                    "promptZh": "你们在温室里主要种什么蔬菜？",
-                    "keyPoints": ["vegetables", "mainly grow", "greenhouse"],
-                    "references": [
-                        "What vegetables do you mainly grow in the greenhouse?",
-                        "Which kinds of vegetables are grown in the greenhouse?",
-                    ],
-                    "computerReplyTranscript": "We mainly grow tomatoes, lettuce, and some fresh herbs.",
-                },
-                {
-                    "promptZh": "这个温室项目每个月需要多少电费？",
-                    "keyPoints": ["how much", "electricity", "cost", "each month"],
-                    "references": [
-                        "How much electricity does the greenhouse cost each month?",
-                        "How much do you pay for electricity every month?",
-                    ],
-                    "computerReplyTranscript": "Almost nothing, because the rooftop solar panels supply all the power.",
-                },
-                {
-                    "promptZh": "新生怎样才能加入温室社团？",
-                    "keyPoints": ["how", "new students", "join", "club"],
-                    "references": [
-                        "How can new students join the greenhouse club?",
-                        "What should new students do to become club members?",
-                    ],
-                    "computerReplyTranscript": "They can sign up at the science lab every Tuesday after school.",
-                },
-            ],
-            "fiveAnswers": [
-                {
-                    "questionEn": "When did the club finish building the greenhouse?",
-                    "keyPoints": ["last April"],
-                    "references": ["Last April.", "The club finished building it last April."],
-                },
-                {
-                    "questionEn": "Who helped install the solar panels?",
-                    "keyPoints": ["physics teacher"],
-                    "references": ["Their physics teacher.", "Their physics teacher helped install them."],
-                },
-                {
-                    "questionEn": "How often do the soil sensors check moisture?",
-                    "keyPoints": ["every ten minutes"],
-                    "references": ["Every ten minutes.", "They check moisture every ten minutes."],
-                },
-                {
-                    "questionEn": "When do club members visit the rooftop to inspect the leaves?",
-                    "keyPoints": ["Friday afternoons"],
-                    "references": ["On Friday afternoons.", "They visit every Friday afternoon."],
-                },
-                {
-                    "questionEn": "Where does the club share the harvested vegetables?",
-                    "keyPoints": ["school canteen"],
-                    "references": ["With the school canteen.", "They share them with the school canteen."],
-                },
-            ],
-        },
-        "partC": {
-            "storyHintZh": "梗概：林涛把旧花盆改成太阳能育苗箱，暴雨夜及时抢救电路后在科技节获奖。",
-            "keywords": [
-                {"en": "balcony", "zh": "阳台"},
-                {"en": "solar panel", "zh": "太阳能板"},
-                {"en": "rainstorm", "zh": "暴雨"},
-                {"en": "waterproof tape", "zh": "防水胶带"},
-                {"en": "first prize", "zh": "一等奖"},
-            ],
-            "storyTranscript": (
-                "Last autumn, Lin Tao noticed several unused plastic pots sitting quietly behind his family's small balcony. "
-                "Inspired by a lively biology lesson on green energy, he decided to build a tiny solar seedling box for the school science fair. "
-                "He ordered a lightweight solar panel online and carefully connected it to a quiet cooling fan and a soft warm LED strip. "
-                "Every morning before school, he checked the damp soil and recorded how fast the young sprouts lifted toward the light. "
-                "During the first week, the seedlings grew stronger and greener than he had ever expected. "
-                "However, on a windy Friday evening, a sudden rainstorm swept across the entire city. "
-                "Lin Tao hurried home from the public library and was shocked to see rainwater dripping right beside the battery box. "
-                "Instead of giving up in panic, he carried the wooden tray indoors, dried every wet wire patiently with a hairdryer, and sealed the loose corners tightly with waterproof tape. "
-                "He tested the fan again and felt relieved when it began spinning smoothly. "
-                "Two weeks later, his healthy seedlings stood tall beside neat charts. "
-                "At the science fair, judges warmly praised his creative recycling plan and calm problem-solving, awarding him first prize."
-            ),
-            "keyPoints": [
-                "Lin Tao used unused plastic pots on his balcony to build a solar seedling box.",
-                "He connected a solar panel to a quiet cooling fan and a warm LED strip.",
-                "He checked the soil daily and watched the seedlings grow fast in the first week.",
-                "A sudden Friday rainstorm caused water to drip near the battery box.",
-                "He moved the tray indoors, dried the wires with a hairdryer, and sealed the corners with waterproof tape.",
-                "Judges praised his recycling idea and problem-solving and gave him first prize.",
-            ],
-            "sampleAnswer": (
-                "Last autumn, Lin Tao turned several old plastic pots from his balcony into a small solar seedling box for his school science fair. "
-                "He connected a solar panel to a quiet fan and an LED strip, and checked the plants every morning. "
-                "The seedlings grew quickly during the first week. "
-                "One Friday evening, however, a sudden rainstorm hit the city, and rainwater began dripping near the battery box. "
-                "Lin Tao rushed home from the library, moved the box inside, dried every wire with a hairdryer, and sealed the corners with waterproof tape. "
-                "Two weeks later, his seedlings looked healthy and strong. "
-                "Impressed by his creativity and calm problem-solving, the science fair judges awarded him first prize."
-            ),
-        },
-    },
-    {
-        "id": "bank-002",
-        "title": "滨海红树林步道修复",
-        "topic": "滨海红树林步道修复",
-        "difficulty": "standard",
-        "difficulty_label": "标准实战",
-        "video_query": "mangrove forest coastline nature boardwalk",
-        "partA": {
-            "text": (
-                "Along the southern coast, wooden boardwalks wind gently above quiet mangrove wetlands. "
-                "For years, strong summer typhoons damaged loose planks and pushed plastic waste deep into the tangled roots. "
-                "Last winter, local engineers joined hands with high school volunteers to restore a two-kilometer section carefully. "
-                "They lifted every recycled beam by hand so heavy machines would never disturb the mudflats or young crabs below. "
-                "Small signs along the route explain how mangrove forests absorb carbon and shelter migratory birds each season. "
-                "Today, families walk here at sunset to breathe salty air and admire living coastal protection."
-            ),
-            "highlightSentence": (
-                "Last winter, local engineers joined hands with high school volunteers to restore a two-kilometer section carefully."
-            ),
-        },
-        "partB": {
-            "scenarioZh": (
-                "角色：你是社区生态志愿者陈晨。\n"
-                "任务：(1) 与记者 Emma 谈论红树林步道修复工程的话题；\n"
-                "(2) 根据谈话内容回答另一朋友的提问。"
-            ),
-            "vocabLabel": "参考词汇",
-            "vocabHints": [
-                "mangrove（红树林）",
-                "mudflat（泥滩）",
-                "driftwood（浮木）",
-            ],
-            "dialogue": [
-                {"speaker": "M", "text": "Good morning, Emma. This new mangrove boardwalk officially reopened to the public last Saturday."},
-                {"speaker": "F", "text": "It looks really sturdy! Why did the team avoid using heavy construction trucks?"},
-                {"speaker": "M", "text": "Heavy trucks would crush the soft mudflats and disturb thousands of small crabs and baby fish living between the roots."},
-                {"speaker": "F", "text": "How long did the restoration take from start to finish?"},
-                {"speaker": "M", "text": "It took roughly four months. More than sixty student volunteers helped collect driftwood and fasten recycled wooden boards every weekend."},
-            ],
-            "threeQuestions": [
-                {
-                    "promptZh": "这些回收木板能抵御强台风吗？",
-                    "keyPoints": ["recycled wooden boards", "resist", "strong typhoons"],
-                    "references": [
-                        "Can these recycled wooden boards resist strong typhoons?",
-                        "Are the recycled boards strong enough to stand typhoons?",
-                    ],
-                    "computerReplyTranscript": "Yes, they are bolted tightly to raised concrete pillars designed for high tides.",
-                },
-                {
-                    "promptZh": "游客在步道上应该遵守哪些规定？",
-                    "keyPoints": ["rules", "visitors", "follow", "boardwalk"],
-                    "references": [
-                        "What rules should visitors follow on the boardwalk?",
-                        "What should tourists pay attention to on the wooden path?",
-                    ],
-                    "computerReplyTranscript": "Please stay on the wooden path and never drop litter into the wetland.",
-                },
-                {
-                    "promptZh": "今年秋季还会举办观鸟活动吗？",
-                    "keyPoints": ["bird-watching", "activities", "this autumn"],
-                    "references": [
-                        "Will there be any bird-watching activities this autumn?",
-                        "Are you planning to hold bird-watching events this autumn?",
-                    ],
-                    "computerReplyTranscript": "Yes, free guided tours start every Sunday morning in October.",
-                },
-            ],
-            "fiveAnswers": [
-                {
-                    "questionEn": "When did the mangrove boardwalk reopen to the public?",
-                    "keyPoints": ["last Saturday"],
-                    "references": ["Last Saturday.", "It reopened last Saturday."],
-                },
-                {
-                    "questionEn": "Why did the team avoid heavy construction trucks?",
-                    "keyPoints": ["protect mudflats", "crabs", "baby fish"],
-                    "references": [
-                        "To protect the mudflats, crabs, and baby fish.",
-                        "Because heavy trucks would crush the mudflats and disturb small crabs and baby fish.",
-                    ],
-                },
-                {
-                    "questionEn": "How long did the restoration project take?",
-                    "keyPoints": ["four months"],
-                    "references": ["Roughly four months.", "It took about four months."],
-                },
-                {
-                    "questionEn": "How many student volunteers participated?",
-                    "keyPoints": ["more than sixty"],
-                    "references": ["More than sixty.", "Over sixty student volunteers participated."],
-                },
-                {
-                    "questionEn": "What did volunteers collect every weekend?",
-                    "keyPoints": ["driftwood"],
-                    "references": ["Driftwood.", "They collected driftwood every weekend."],
-                },
-            ],
-        },
-        "partC": {
-            "storyHintZh": "梗概：周宁台风后号召邻里与退休渔民清理红树林废网，一月后拍到回归的珍稀白鹭。",
-            "keywords": [
-                {"en": "sunrise", "zh": "日出"},
-                {"en": "fishing nets", "zh": "渔网"},
-                {"en": "retired fishermen", "zh": "退休渔民"},
-                {"en": "low tide", "zh": "退潮"},
-                {"en": "white herons", "zh": "白鹭"},
-            ],
-            "storyTranscript": (
-                "Zhou Ning loved taking sunrise photos near the quiet mangrove bay just outside her coastal hometown. "
-                "The bright morning after a fierce summer typhoon, she walked down to the water expecting calm waves and soft golden light. "
-                "Instead, she stopped in shock when she noticed torn fishing nets tangled tightly around dozens of young mangrove trees. "
-                "Plastic bottles and broken ropes also floated beside the roots, blocking fresh seawater from moving freely. "
-                "Without hesitation, she took clear pictures, posted them in a local community chat group, and warmly invited neighbors to join a weekend cleanup. "
-                "Early the next Sunday, twenty residents arrived wearing rubber boots and thick gloves, including two kind retired fishermen who brought sharp cutting tools. "
-                "Working steadily together at low tide, the team untied every trapped branch and filled fifteen large sacks with coastal waste. "
-                "One month later, Zhou Ning returned with her camera at dawn to check the shoreline. "
-                "The green leaves looked fresh and lively again. "
-                "To her great delight, a graceful flock of rare white herons had settled quietly among the branches, rewarding her effort with the most meaningful sunrise photo she had ever captured."
-            ),
-            "keyPoints": [
-                "Zhou Ning liked taking sunrise photos near the mangrove bay.",
-                "After a fierce typhoon, she found torn fishing nets and plastic waste trapped on young trees.",
-                "She posted clear photos in a community group and invited neighbors to clean up.",
-                "Twenty residents, including two retired fishermen with tools, arrived on Sunday.",
-                "At low tide, they freed trapped branches and filled fifteen sacks with waste.",
-                "A month later, rare white herons returned and she took a meaningful photo.",
-            ],
-            "sampleAnswer": (
-                "Zhou Ning often photographed sunrises near the mangrove bay outside her hometown. "
-                "After a strong typhoon, she was shocked to find torn fishing nets and trash tangled around young mangrove trees. "
-                "She immediately posted photos in a neighborhood chat group to organize a cleanup. "
-                "The following Sunday morning, twenty residents turned up in boots and gloves, along with two retired fishermen carrying cutting tools. "
-                "At low tide, they freed every trapped branch and collected fifteen sacks of waste. "
-                "When Zhou Ning returned a month later at dawn, the trees had recovered and rare white herons were resting in the branches, giving her the most meaningful photo of her life."
-            ),
-        },
-    },
-    {
-        "id": "bank-003",
-        "title": "深夜社区图书漂流",
-        "topic": "深夜社区图书漂流",
-        "difficulty": "advanced",
-        "difficulty_label": "进阶突破",
-        "video_query": "cozy library books reading evening light",
-        "partA": {
-            "text": (
-                "Hidden beside a quiet subway exit, an old telephone booth has been transformed into a round-the-clock community book exchange. "
-                "Rather than locking its glass door at nine o'clock, neighborhood volunteers fitted it with motion-activated warm lights and neat cedar shelves. "
-                "Commuters finishing late shifts often pause beneath the glowing roof to borrow a novel or leave behind a well-loved travel journal. "
-                "Inside the front cover of each volume, previous readers tuck brief handwritten notes recommending quiet cafes or favorite chapters. "
-                "Although no deposit or barcode scanner exists, almost ninety-five percent of borrowed books steadily find their way back. "
-                "Trust turns a tiny corner into a shared living room."
-            ),
-            "highlightSentence": (
-                "Although no deposit or barcode scanner exists, almost ninety-five percent of borrowed books steadily find their way back."
-            ),
-        },
-        "partB": {
-            "scenarioZh": (
-                "角色：你是夜间图书角发起人周明。\n"
-                "任务：(1) 接受电台主持人 Grace 的电话采访，谈论深夜社区图书漂流的话题；\n"
-                "(2) 根据谈话内容回答另一朋友的提问。"
-            ),
-            "vocabLabel": "参考词汇",
-            "vocabHints": [
-                "book exchange（图书漂流角）",
-                "registration system（登记系统）",
-                "delivery rider（外卖骑手）",
-            ],
-            "dialogue": [
-                {"speaker": "M", "text": "Thanks for having me, Grace. We turned the empty booth near Line 4 into a 24-hour book exchange about eight months ago."},
-                {"speaker": "F", "text": "Were you ever worried that books might disappear without a registration system?"},
-                {"speaker": "M", "text": "At first, yes. During the opening week twelve books vanished, so we added a friendly chalk note asking borrowers to treat each copy like a neighbor's gift. Surprisingly, over ninety percent came back within three weeks."},
-                {"speaker": "F", "text": "What kinds of readers usually stop by after midnight?"},
-                {"speaker": "M", "text": "Mostly hospital nurses, delivery riders, and university students walking home after late library sessions. They really appreciate the soft yellow light."},
-            ],
-            "threeQuestions": [
-                {
-                    "promptZh": "社区居民可以捐赠哪些类型的旧书？",
-                    "keyPoints": ["types", "used books", "residents", "donate"],
-                    "references": [
-                        "What types of used books can residents donate?",
-                        "What kinds of old books are accepted from local residents?",
-                    ],
-                    "computerReplyTranscript": "Novels, history books, and clean children's stories are always welcome, while outdated textbooks are politely declined.",
-                },
-                {
-                    "promptZh": "遇到雨雪天气，图书角怎么防潮？",
-                    "keyPoints": ["protect", "books", "damp weather", "rain"],
-                    "references": [
-                        "How do you protect the books from damp weather?",
-                        "What measures do you take to keep the books dry on rainy days?",
-                    ],
-                    "computerReplyTranscript": "We sealed the door edges with rubber strips and check the shelves every Wednesday.",
-                },
-                {
-                    "promptZh": "你们打算把这种模式推广到其他地铁站吗？",
-                    "keyPoints": ["plan", "expand", "other subway stations"],
-                    "references": [
-                        "Do you plan to expand this model to other subway stations?",
-                        "Will you build similar book booths at more subway stations?",
-                    ],
-                    "computerReplyTranscript": "Yes, two neighboring districts have already asked to build similar booths next spring.",
-                },
-            ],
-            "fiveAnswers": [
-                {
-                    "questionEn": "How long ago did the 24-hour book exchange open?",
-                    "keyPoints": ["eight months ago"],
-                    "references": ["About eight months ago.", "It opened about eight months ago."],
-                },
-                {
-                    "questionEn": "How many books went missing during the opening week?",
-                    "keyPoints": ["twelve books"],
-                    "references": ["Twelve books.", "Twelve books vanished during the opening week."],
-                },
-                {
-                    "questionEn": "What percentage of books returned within three weeks?",
-                    "keyPoints": ["over ninety percent"],
-                    "references": ["Over ninety percent.", "More than ninety percent returned."],
-                },
-                {
-                    "questionEn": "Who mostly visits the booth after midnight?",
-                    "keyPoints": ["hospital nurses", "delivery riders", "university students"],
-                    "references": [
-                        "Hospital nurses, delivery riders, and university students.",
-                        "Mostly nurses, delivery riders, and students.",
-                    ],
-                },
-                {
-                    "questionEn": "What note did they add to encourage borrowers to return books?",
-                    "keyPoints": ["chalk note", "neighbor's gift"],
-                    "references": [
-                        "A chalk note asking them to treat each copy like a neighbor's gift.",
-                        "They asked borrowers to treat every book like a gift from a neighbor.",
-                    ],
-                },
-            ],
-        },
-        "partC": {
-            "storyHintZh": "梗概：林溪深夜在社区图书亭发现匿名鼓励便签，互写两月后才知对方竟是夜班保安爷爷。",
-            "keywords": [
-                {"en": "book booth", "zh": "图书亭"},
-                {"en": "sticky note", "zh": "便签纸"},
-                {"en": "persistence", "zh": "坚持"},
-                {"en": "jasmine tea", "zh": "茉莉花茶"},
-                {"en": "security guard", "zh": "保安"},
-            ],
-            "storyTranscript": (
-                "While preparing for her tough graduate entrance exam, Lin Xi walked home from the city library after eleven every chilly night. "
-                "Her favorite tiny habit was pausing beneath the glowing community book booth beside the subway exit. "
-                "One foggy Tuesday, she borrowed a worn collection of essays and discovered a pale yellow sticky note tucked inside chapter three. "
-                "Written neatly in pencil, the short message read: Take a slow breath, because quiet persistence always pays off. "
-                "Feeling deeply warmed after a discouraging mock test, Lin Xi wrote a cheerful thank-you reply inside the book when returning it the next week. "
-                "Over the following two months, the strangers exchanged gentle notes about exam stress, ginger soup, and frosty mornings without ever crossing paths. "
-                "Sometimes the mysterious friend even drew tiny smiling stars beside encouraging words. "
-                "On the evening after her final exam, Lin Xi placed a small tin of jasmine tea and a handwritten farewell card on the wooden shelf. "
-                "As she turned to leave, an elderly night-shift security guard stepped out from the shadows holding a familiar wooden pencil. "
-                "Smiling softly, he thanked her for brightening his quiet, lonely winters."
-            ),
-            "keyPoints": [
-                "Lin Xi visited the community book booth late at night while preparing for her exam.",
-                "She discovered an encouraging pencil note on a yellow sticky note inside a borrowed book.",
-                "She replied inside the book, starting two months of anonymous encouraging notes.",
-                "After her final exam, she left a tin of jasmine tea and a farewell card on the shelf.",
-                "An elderly night-shift security guard holding a familiar pencil appeared and thanked her.",
-            ],
-            "sampleAnswer": (
-                "Every night after leaving the library during her exam preparation, Lin Xi stopped at a glowing book booth near the subway exit. "
-                "One Tuesday, she found a yellow sticky note inside a borrowed essay collection encouraging her to stay patient and persistent. "
-                "Touched by the message, she left a thank-you reply the next week. "
-                "For two months, she and the unknown writer exchanged warm notes about exam pressure and winter mornings without meeting. "
-                "After finishing her final exam, Lin Xi left a tin of jasmine tea and a farewell card on the shelf. "
-                "Just then, an elderly night-shift security guard appeared holding a familiar pencil and thanked her for warming his lonely winters."
-            ),
-        },
-    },
-    {
-        "id": "bank-004",
-        "title": "传统窑炉陶艺保护",
-        "topic": "传统窑炉陶艺保护",
-        "difficulty": "challenge",
-        "difficulty_label": "极限挑战",
-        "video_query": "pottery ceramic wheel artisan workshop",
-        "partA": {
-            "text": (
-                "Nestled in a misty valley of northern Guangdong, a century-old dragon kiln still breathes faint wood smoke before dawn. "
-                "Unlike computerized electric ovens that maintain identical temperatures effortlessly, wood-fired ceramics depend entirely on subtle changes in wind direction and flame color. "
-                "Master potters listen carefully to the crackling pine logs and adjust brick vents every hour for three sleepless nights. "
-                "When the kiln finally cools, ash drifting naturally across each clay bowl produces unexpected jade and amber glazes that machines can never replicate. "
-                "Today, young industrial designers collaborate with elderly artisans to catalog firing rhythms digitally while preserving the unpredictable warmth of handmade craft."
-            ),
-            "highlightSentence": (
-                "When the kiln finally cools, ash drifting naturally across each clay bowl produces unexpected jade and amber glazes that machines can never replicate."
-            ),
-        },
-        "partB": {
-            "scenarioZh": (
-                "角色：你是传统陶瓷研究员沈远。\n"
-                "任务：(1) 与国际纪录片导演 Sophia 探讨龙窑数字化保护的话题；\n"
-                "(2) 根据谈话内容回答另一朋友的提问。"
-            ),
-            "vocabLabel": "参考词汇",
-            "vocabHints": [
-                "dragon kiln（龙窑）",
-                "ash glaze（柴烧灰釉）",
-                "chamber（窑室）",
-            ],
-            "dialogue": [
-                {"speaker": "M", "text": "Welcome to the dragon kiln, Sophia. Firing this brick tunnel once requires nearly four tons of pine wood and seventy-two hours of nonstop teamwork."},
-                {"speaker": "F", "text": "Seventy-two hours? That sounds exhausting. What role do the digital heat sensors play if masters still read the flames by eye?"},
-                {"speaker": "M", "text": "The sensors never replace judgment. Instead, they record subtle temperature curves at six different chambers so apprentices can review exactly how wind shifts affected the ash glaze after the kiln cools."},
-                {"speaker": "F", "text": "Wait, if younger artists can study those charts, why did the last firing still lose nearly twenty percent of its bowls?"},
-                {"speaker": "M", "text": "That's the paradox of wood firing. Unexpected humidity lowered the draft in the upper chamber, yet that very slight drop gave the surviving teacups an extraordinarily rare olive sheen."},
-            ],
-            "threeQuestions": [
-                {
-                    "promptZh": "这些陶艺学徒通常需要学习多少年才能独立控火？",
-                    "keyPoints": ["how many years", "apprentices", "manage fire", "independently"],
-                    "references": [
-                        "How many years do apprentices usually need before managing the fire independently?",
-                        "How long does it take an apprentice to control the kiln fire alone?",
-                    ],
-                    "computerReplyTranscript": "At least five to six years, because seasonal humidity changes the kiln's behavior dramatically.",
-                },
-                {
-                    "promptZh": "纪录片团队能否在下次开窑前进入现场拍摄？",
-                    "keyPoints": ["documentary crew", "film inside", "before kiln opens"],
-                    "references": [
-                        "Can the documentary crew film inside before the kiln opens next time?",
-                        "Are we allowed to film inside before the next opening of the kiln?",
-                    ],
-                    "computerReplyTranscript": "Yes, as long as everyone stays behind the safety line when temperatures exceed sixty degrees.",
-                },
-                {
-                    "promptZh": "你们如何确保柴烧产生的烟雾符合现代环保标准？",
-                    "keyPoints": ["wood smoke", "environmental standards"],
-                    "references": [
-                        "How do you ensure the wood smoke meets modern environmental standards?",
-                        "What do you do to keep the smoke within environmental limits?",
-                    ],
-                    "computerReplyTranscript": "We installed multi-stage smoke scrubbers at the chimney base and only burn certified deadwood pine.",
-                },
-            ],
-            "fiveAnswers": [
-                {
-                    "questionEn": "How much pine wood is needed for a single firing?",
-                    "keyPoints": ["nearly four tons"],
-                    "references": ["Nearly four tons.", "It requires almost four tons of pine wood."],
-                },
-                {
-                    "questionEn": "How many chambers do the digital sensors monitor?",
-                    "keyPoints": ["six chambers"],
-                    "references": ["Six different chambers.", "They monitor six chambers."],
-                },
-                {
-                    "questionEn": "Why did the sensors NOT replace the masters' judgment?",
-                    "keyPoints": ["record temperature curves", "apprentices review"],
-                    "references": [
-                        "They only record temperature curves for apprentices to review afterward.",
-                        "Because they are only used to record data for apprentices to study later.",
-                    ],
-                },
-                {
-                    "questionEn": "What percentage of bowls were lost in the last firing?",
-                    "keyPoints": ["nearly twenty percent"],
-                    "references": ["Nearly twenty percent.", "Almost twenty percent of the bowls were lost."],
-                },
-                {
-                    "questionEn": "What caused the drop in draft in the upper chamber?",
-                    "keyPoints": ["unexpected humidity"],
-                    "references": ["Unexpected humidity.", "Unexpected humidity lowered the draft."],
-                },
-            ],
-        },
-        "partC": {
-            "storyHintZh": "梗概：林澈用电脑曲线复制祖父的柴烧茶盏却屡败，停电夜烧后悟出手艺与温度记录的关系。",
-            "keywords": [
-                {"en": "dragon kiln", "zh": "龙窑"},
-                {"en": "temperature charts", "zh": "温度曲线"},
-                {"en": "sleet storm", "zh": "冻雨"},
-                {"en": "pine splints", "zh": "松木柴"},
-                {"en": "amber", "zh": "琥珀色"},
-            ],
-            "storyTranscript": (
-                "After graduating from a prestigious design academy in Shanghai, Lin Che returned to his misty mountain village hoping to modernize his grandfather's fragile dragon kiln. "
-                "Convinced that precise math could finally eliminate wasted bowls, he spent six exhausting months drafting strict hourly temperature charts and installing electronic alarms across every chamber. "
-                "Yet every experimental firing turned out strangely lifeless: the glazes looked smooth and identical, lacking the luminous depth that collectors deeply cherished. "
-                "Frustrated and puzzled, Lin Che swallowed his pride and invited his elderly grandfather to supervise one final winter firing. "
-                "Halfway through the second freezing night, a sudden sleet storm knocked out the village power grid, silencing every digital monitor and warning bell in an instant. "
-                "Rather than halting the firing and losing hundreds of clay cups, the old master calmly handed Lin Che a handful of dry pine splints, telling him to judge heat by the glow between bricks and the sharp scent of wood smoke. "
-                "By dawn, relying strictly on ear and eye, they pulled the glowing embers just in time. "
-                "Three days later, the cooled chambers revealed bowls shimmering with rare silver and deep amber hues. "
-                "From that morning on, Lin Che treated his sensors as quiet diaries rather than strict commands."
-            ),
-            "keyPoints": [
-                "Lin Che returned from Shanghai to modernize his grandfather's dragon kiln with strict temperature charts.",
-                "His computer-controlled firings looked smooth but lifeless, lacking deep natural glazes.",
-                "He asked his grandfather to supervise one last winter firing.",
-                "A winter sleet storm knocked out electricity and silenced all digital monitors.",
-                "His grandfather taught him to judge heat by brick glow, sound, and smoke scent using pine splints.",
-                "The cooled kiln yielded rich silver and amber bowls, teaching him to treat sensors as diaries rather than commands.",
-            ],
-            "sampleAnswer": (
-                "After graduating in Shanghai, Lin Che returned home hoping to upgrade his grandfather's traditional dragon kiln with hourly temperature charts and electronic alarms. "
-                "However, his precisely controlled bowls looked dull and lacked natural depth. "
-                "He finally invited his grandfather to guide one last winter firing. "
-                "During the second night, a sudden sleet storm cut off village electricity and shut down every monitor. "
-                "Instead of stopping, his grandfather gave him dry pine splints and taught him to sense the heat through flame color, sound, and smoke smell. "
-                "Three days later, they opened the kiln to discover bowls gleaming with rare silver and amber glazes. "
-                "Since then, Lin Che has used sensors as quiet records rather than strict orders."
-            ),
-        },
-    },
-]
-
+from online_bank_specs import SEED_SPECS  # noqa: E402,F401
 
 def _build_dialogue_transcript(dialogue_lines: list[dict[str, str]]) -> str:
     rows = []
@@ -832,6 +277,7 @@ async def _pick_unique_video(
     preferred_provider: str | None = None,
 ) -> dict[str, Any]:
     picked: list[dict[str, Any]] = []
+    embed_fallback: list[dict[str, Any]] = []
     acc_dur = 0.0
     max_clips = part_a_video.PARTA_MAX_PLAYLIST_CLIPS
     primary_source = ""
@@ -847,6 +293,9 @@ async def _pick_unique_video(
                 continue
             nc = _normalize_picked_clip(raw)
             if not nc["url"] or nc["url"] in used_urls:
+                continue
+            if nc.get("kind") == "vimeo_embed":
+                embed_fallback.append(nc)
                 continue
             normalized.append(nc)
         # Prefer HD landscape, >=45s single clips, then longest duration across all active providers (incl. Coverr).
@@ -926,6 +375,19 @@ async def _pick_unique_video(
                     _consume_candidates(list(wiki_clips or []), "wikimedia")
                 except Exception as exc:
                     print(f"[seed_online_bank] wikimedia broad fallback warning ({kw}): {exc}", flush=True)
+
+    if not picked and embed_fallback:
+        embed_fallback.sort(
+            key=lambda c: (
+                0 if _is_preferred_hd_landscape(c) else 1,
+                0 if float(c.get("duration_sec") or 0.0) >= 45.0 else 1,
+                -float(c.get("duration_sec") or 0.0),
+            )
+        )
+        chosen_emb = embed_fallback[0]
+        used_urls.add(chosen_emb["url"])
+        picked.append(chosen_emb)
+        primary_source = str(chosen_emb.get("source") or "vimeo")
 
     if not picked:
         return {
@@ -1016,6 +478,7 @@ async def _run_tts_pack(work_dir: Path, staged_dir: Path, topic: str) -> Path:
         str(staged_dir),
         "--section",
         "full",
+        "--skip-part-a-audio",
     ]
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -1064,7 +527,12 @@ def _extract_part_zip(full_zip: Path, section: str, spec: dict[str, Any], out_zi
         raise RuntimeError(f"validate_pack failed for module {out_zip}: {errs}")
 
 
-async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
+async def seed_bank(
+    out_dir: Path,
+    *,
+    force: bool = False,
+    concurrency: int = 1,
+) -> dict[str, Any]:
     bank = online_bank.OnlineBankManager(out_dir)
     existing_manifest = bank._load_manifest_locked() if not force else {"version": 1, "items": []}
     existing_by_id = {
@@ -1078,9 +546,20 @@ async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
         if item.get("video_url")
     }
 
-    final_items: list[dict[str, Any]] = []
     configured_providers = part_a_video.configured_stock_providers()
+    entries_by_index: dict[int, list[dict[str, Any]]] = {}
+    pending_jobs: list[tuple[int, dict[str, Any], dict[str, Any], Path, dict[str, Path]]] = []
 
+    def _flush_manifest() -> dict[str, Any]:
+        ordered: list[dict[str, Any]] = []
+        for i in sorted(entries_by_index.keys()):
+            ordered.extend(entries_by_index[i])
+        out_m = {"version": 1, "items": ordered}
+        bank.save_manifest(out_m)
+        return out_m
+
+    # Phase 1: Skip up-to-date items and pre-pick unique videos sequentially for deterministic
+    # preferred_provider rotation and strict 1-to-1 video URL deduplication.
     for idx, spec in enumerate(SEED_SPECS):
         sid = spec["id"]
         full_fn = f"{sid}.zip"
@@ -1094,15 +573,16 @@ async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
         all_exist = (
             not force
             and _is_pack_up_to_date(full_zip, "full")
-            and all(_is_pack_up_to_date(p, sec) for sec, p in part_files.items())
+            and all(_is_pack_up_to_date(pp, sec) for sec, pp in part_files.items())
             and sid in existing_by_id
             and all(f"{sid}-{sec}" in existing_by_id for sec in part_files)
         )
         if all_exist:
             print(f"[seed_online_bank] skip existing {sid}", flush=True)
-            final_items.append(existing_by_id[sid])
-            for sec in ("part_a", "part_b", "part_c"):
-                final_items.append(existing_by_id[f"{sid}-{sec}"])
+            entries_by_index[idx] = [
+                existing_by_id[sid],
+                *(existing_by_index.get(idx, []) if False else [existing_by_id[f"{sid}-{sec}"] for sec in ("part_a", "part_b", "part_c")]),
+            ]
             continue
 
         print(f"[seed_online_bank] building {sid} ({spec['topic']}) ...", flush=True)
@@ -1115,111 +595,136 @@ async def seed_bank(out_dir: Path, *, force: bool = False) -> dict[str, Any]:
             )
         else:
             prefetched = await _pick_unique_video(spec["video_query"], used_video_urls)
-        with tempfile.TemporaryDirectory(prefix=f"oc-bank-{sid}-") as tmp:
-            tpath = Path(tmp)
-            work_dir = tpath / "work"
-            staged_dir = tpath / "staged"
-            work_dir.mkdir(parents=True, exist_ok=True)
-            staged_dir.mkdir(parents=True, exist_ok=True)
+        pending_jobs.append((idx, spec, prefetched, full_zip, part_files))
 
-            manifest = _make_manifest(spec, section="full")
-            pa_dir = tpath / "partA"
-            pa_meta = await part_a_video.build_part_a_audio_and_playlist(
-                part_a_text=spec["partA"]["text"],
-                out_dir=pa_dir,
-                prefetched=prefetched,
-            )
-            dur_sec = int(round(float(pa_meta["duration_sec"])))
-            manifest["partA"]["videoSource"] = pa_meta["video_source"]
-            manifest["partA"]["subtitles"] = pa_meta["subtitles"]
-            manifest["partA"]["recordSec"] = dur_sec
-            manifest["partA"]["durationSec"] = dur_sec
-            manifest["partA"].pop("videoAsset", None)
-            manifest["partA"].pop("videoUrl", None)
+    # Phase 2: Build audio + ZIP packages with bounded concurrency and incremental manifest saves.
+    eff_concurrency = max(1, int(concurrency))
+    sem = asyncio.Semaphore(eff_concurrency)
+    save_lock = asyncio.Lock()
 
-            (work_dir / "manifest.json").write_text(
-                json.dumps(manifest, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            (work_dir / "dialogue_lines.json").write_text(
-                json.dumps(_build_dialogue_lines(spec), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            staged_full = await _run_tts_pack(work_dir, staged_dir, spec["topic"])
+    async def _build_one(
+        idx: int,
+        spec: dict[str, Any],
+        prefetched: dict[str, Any],
+        full_zip: Path,
+        part_files: dict[str, Path],
+    ) -> None:
+        sid = spec["id"]
+        full_fn = full_zip.name
+        async with sem:
+            with tempfile.TemporaryDirectory(prefix=f"oc-bank-{sid}-") as tmp:
+                tpath = Path(tmp)
+                work_dir = tpath / "work"
+                staged_dir = tpath / "staged"
+                work_dir.mkdir(parents=True, exist_ok=True)
+                staged_dir.mkdir(parents=True, exist_ok=True)
 
-            full_zip.parent.mkdir(parents=True, exist_ok=True)
-            tmp_full = full_zip.with_suffix(".zip.tmp")
-            srt_text = lightweight_tts.format_srt(pa_meta.get("subtitles") or [])
-            with zipfile.ZipFile(staged_full, "r") as zin, zipfile.ZipFile(
-                tmp_full, "w", compression=zipfile.ZIP_DEFLATED
-            ) as zout:
-                for info in zin.infolist():
-                    if info.filename in (
-                        "manifest.json",
-                        "media/partA/audio.mp3",
-                        "media/partA/subtitles.srt",
-                    ):
-                        continue
-                    zout.writestr(info, zin.read(info.filename))
-                zout.writestr(
-                    "manifest.json",
-                    json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                manifest = _make_manifest(spec, section="full")
+                pa_dir = tpath / "partA"
+                pa_meta = await part_a_video.build_part_a_audio_and_playlist(
+                    part_a_text=spec["partA"]["text"],
+                    out_dir=pa_dir,
+                    prefetched=prefetched,
                 )
-                zout.write(pa_meta["audio_path"], arcname="media/partA/audio.mp3")
-                if srt_text.strip():
-                    zout.writestr("media/partA/subtitles.srt", srt_text.encode("utf-8"))
-            os.replace(tmp_full, full_zip)
+                dur_sec = int(round(float(pa_meta["duration_sec"])))
+                manifest["partA"]["videoSource"] = pa_meta["video_source"]
+                manifest["partA"]["subtitles"] = pa_meta["subtitles"]
+                manifest["partA"]["recordSec"] = dur_sec
+                manifest["partA"]["durationSec"] = dur_sec
+                manifest["partA"].pop("videoAsset", None)
+                manifest["partA"].pop("videoUrl", None)
 
-            errs = validate_pack.validate(str(full_zip))
-            if errs:
-                raise RuntimeError(f"validate_pack failed for {full_zip}: {errs}")
+                (work_dir / "manifest.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                (work_dir / "dialogue_lines.json").write_text(
+                    json.dumps(_build_dialogue_lines(spec), ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                staged_full = await _run_tts_pack(work_dir, staged_dir, spec["topic"])
 
-            for sec, ppath in part_files.items():
-                _extract_part_zip(full_zip, sec, spec, ppath)
+                full_zip.parent.mkdir(parents=True, exist_ok=True)
+                tmp_full = full_zip.with_suffix(".zip.tmp")
+                srt_text = lightweight_tts.format_srt(pa_meta.get("subtitles") or [])
+                with zipfile.ZipFile(staged_full, "r") as zin, zipfile.ZipFile(
+                    tmp_full, "w", compression=zipfile.ZIP_DEFLATED
+                ) as zout:
+                    for info in zin.infolist():
+                        if info.filename in (
+                            "manifest.json",
+                            "media/partA/audio.mp3",
+                            "media/partA/subtitles.srt",
+                        ):
+                            continue
+                        zout.writestr(info, zin.read(info.filename))
+                    zout.writestr(
+                        "manifest.json",
+                        json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                    )
+                    zout.write(pa_meta["audio_path"], arcname="media/partA/audio.mp3")
+                    if srt_text.strip():
+                        zout.writestr("media/partA/subtitles.srt", srt_text.encode("utf-8"))
+                os.replace(tmp_full, full_zip)
 
-        today_str = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime("%Y-%m-%d")
-        base_meta = {
-            "topic": spec["topic"],
-            "difficulty": spec["difficulty"],
-            "difficulty_label": spec["difficulty_label"],
-            "source_label": prefetched["source_label"],
-            "created_at": today_str,
-        }
-        video_meta_fields = {
-            "poster_url": prefetched["poster_url"],
-            "video_url": prefetched["video_url"],
-            "hasPartAVideo": bool(prefetched["video_url"]),
-        }
-        final_items.append({
-            "id": sid,
-            "title": spec["title"],
-            "kind": "full",
-            "section": "all",
-            "filename": full_fn,
-            **base_meta,
-            **video_meta_fields,
-        })
-        for sec, label in (("part_a", "Part A"), ("part_b", "Part B"), ("part_c", "Part C")):
-            extra = (
-                video_meta_fields
-                if sec == "part_a"
-                else {"poster_url": "", "video_url": "", "hasPartAVideo": False}
-            )
-            final_items.append({
-                "id": f"{sid}-{sec}",
-                "title": f"{spec['topic']} · {label}",
-                "kind": sec,
-                "section": sec,
-                "filename": f"{sid}-{sec}.zip",
+                errs = validate_pack.validate(str(full_zip))
+                if errs:
+                    raise RuntimeError(f"validate_pack failed for {full_zip}: {errs}")
+
+                for sec, ppath in part_files.items():
+                    _extract_part_zip(full_zip, sec, spec, ppath)
+
+            today_str = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime("%Y-%m-%d")
+            base_meta = {
+                "topic": spec["topic"],
+                "difficulty": spec["difficulty"],
+                "difficulty_label": spec["difficulty_label"],
+                "source_label": prefetched["source_label"],
+                "created_at": today_str,
+            }
+            video_meta_fields = {
+                "poster_url": prefetched["poster_url"],
+                "video_url": prefetched["video_url"],
+                "hasPartAVideo": bool(prefetched["video_url"]),
+            }
+            spec_entries = [{
+                "id": sid,
+                "title": spec["title"],
+                "kind": "full",
+                "section": "all",
+                "filename": full_fn,
                 **base_meta,
-                **extra,
-            })
+                **video_meta_fields,
+            }]
+            for sec, label in (("part_a", "Part A"), ("part_b", "Part B"), ("part_c", "Part C")):
+                extra = (
+                    video_meta_fields
+                    if sec == "part_a"
+                    else {"poster_url": "", "video_url": "", "hasPartAVideo": False}
+                )
+                spec_entries.append({
+                    "id": f"{sid}-{sec}",
+                    "title": f"{spec['topic']} · {label}",
+                    "kind": sec,
+                    "section": sec,
+                    "filename": f"{sid}-{sec}.zip",
+                    **base_meta,
+                    **extra,
+                })
+            async with save_lock:
+                entries_by_index[idx] = spec_entries
+                _flush_manifest()
 
-    out_manifest = {"version": 1, "items": final_items}
-    bank.save_manifest(out_manifest)
-    print(f"[seed_online_bank] done: {len(final_items)} total bank entries in {out_dir}", flush=True)
+    if pending_jobs:
+        if eff_concurrency == 1:
+            for job in pending_jobs:
+                await _build_one(*job)
+        else:
+            await asyncio.gather(*(_build_one(*job) for job in pending_jobs))
+
+    out_manifest = _flush_manifest()
+    print(f"[seed_online_bank] done: {len(out_manifest['items'])} total bank entries in {out_dir}", flush=True)
     return out_manifest
-
 
 def sync_bank_to_catalog(
     out_dir: Path,
@@ -1241,7 +746,7 @@ def sync_bank_to_catalog(
 
     for kind in ("full", "part_a", "part_b", "part_c"):
         section = "all" if kind == "full" else kind
-        items = bank.list_items(kind=kind, shuffle=False, limit=50)
+        items = bank.list_items(kind=kind, shuffle=False, limit=100)
         for it in items:
             pid = str(it.get("id") or "").strip()
             fn = str(it.get("filename") or "").strip()
@@ -1258,6 +763,8 @@ def sync_bank_to_catalog(
                 or force_r2_upload
                 or (r2_ready and not str(existing.get("r2Key") or "").strip())
                 or int(existing.get("sizeBytes") or 0) != file_size
+                or str(existing.get("videoUrl") or "") != str(it.get("videoUrl") or "")
+                or str(existing.get("sourceLabel") or "") != str(it.get("sourceLabel") or "")
             )
             if needs_register:
                 entry = catalog.register_paper(
@@ -1306,6 +813,12 @@ def main() -> int:
     )
     parser.add_argument("--force", action="store_true", help="Rebuild all seeded ZIPs")
     parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="Concurrent exam build workers (default: 1).",
+    )
+    parser.add_argument(
         "--sync-catalog",
         action="store_true",
         help="Register/upgrade all seeded bank items into ExerciseCatalog (and R2 if configured).",
@@ -1317,7 +830,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     out_dir = Path(args.out_dir).resolve()
-    asyncio.run(seed_bank(out_dir, force=args.force))
+    asyncio.run(seed_bank(out_dir, force=args.force, concurrency=args.concurrency))
     if args.sync_catalog:
         catalog_dir = Path(args.catalog_dir).resolve() if args.catalog_dir else out_dir.parent
         sync_bank_to_catalog(out_dir, catalog_dir, force_r2_upload=args.force)

@@ -72,14 +72,47 @@ def _write_valid_full_zip(zip_path: Path, spec: dict, *, legacy: bool = False) -
 
 class SeedOnlineBankTests(unittest.TestCase):
     def test_seed_specs_invariants(self) -> None:
-        self.assertEqual(len(sob.SEED_SPECS), 4)
+        from collections import Counter
+
+        self.assertEqual(len(sob.SEED_SPECS), 20)
         ids = [s["id"] for s in sob.SEED_SPECS]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(
-            {s["difficulty"] for s in sob.SEED_SPECS},
-            {"basic", "standard", "advanced", "challenge"},
+            Counter(s["difficulty"] for s in sob.SEED_SPECS),
+            {"basic": 5, "standard": 5, "advanced": 5, "challenge": 5},
         )
+        topics = [s["topic"] for s in sob.SEED_SPECS]
+        self.assertEqual(len(topics), len(set(topics)))
+        queries = [s["video_query"] for s in sob.SEED_SPECS]
+        self.assertEqual(len(queries), len(set(queries)))
+
+        cov_bin = REPO_ROOT / "assets" / "fonts" / "core_coverage.bin"
+        cps = None
+        if cov_bin.is_file():
+            import check_font_coverage as cfc
+
+            cps = cfc.load_coverage_bitmap(cov_bin)
+
         for s in sob.SEED_SPECS:
+            if cps is not None:
+                missing_chars: list[str] = []
+
+                def _walk(obj: object) -> None:
+                    if isinstance(obj, str):
+                        for ch in obj:
+                            cp = ord(ch)
+                            if cp > 0x7F and cp not in cps and ch not in ("\n", "\r", "\t"):
+                                missing_chars.append(f"{ch}({hex(cp)})")
+                    elif isinstance(obj, dict):
+                        for v in obj.values():
+                            _walk(v)
+                    elif isinstance(obj, list):
+                        for v in obj:
+                            _walk(v)
+
+                _walk(s)
+                self.assertEqual(missing_chars, [], msg=f"{s['id']} missing glyphs: {missing_chars}")
+
             manifest = sob._make_manifest(s, section="full")
             dlg = sob._build_dialogue_lines(s)
             self.assertEqual(apg.check(manifest, dlg), [], msg=s["id"])
@@ -306,8 +339,8 @@ class SeedOnlineBankTests(unittest.TestCase):
                 mock.patch.object(sob, "_run_tts_pack", side_effect=_fake_tts_pack),
             ):
                 manifest1 = asyncio.run(sob.seed_bank(out_dir, force=False))
-                self.assertEqual(len(manifest1["items"]), 16)
-                self.assertEqual(calls["tts"], 4)
+                self.assertEqual(len(manifest1["items"]), 80)
+                self.assertEqual(calls["tts"], 20)
 
                 # Verify SRT was written into full & part_a ZIPs
                 with zipfile.ZipFile(out_dir / "full" / "bank-001.zip", "r") as z:
@@ -317,8 +350,8 @@ class SeedOnlineBankTests(unittest.TestCase):
 
                 # Second run without force skips all existing up-to-date entries
                 manifest2 = asyncio.run(sob.seed_bank(out_dir, force=False))
-                self.assertEqual(len(manifest2["items"]), 16)
-                self.assertEqual(calls["tts"], 4)
+                self.assertEqual(len(manifest2["items"]), 80)
+                self.assertEqual(calls["tts"], 20)
 
     def test_sync_bank_to_catalog_upgrades_local_to_r2_and_is_idempotent(self) -> None:
         class _FakeR2:
@@ -378,20 +411,20 @@ class SeedOnlineBankTests(unittest.TestCase):
 
             r2_off = _FakeR2(configured=False)
             s1 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_off)
-            self.assertEqual(s1, {"total": 16, "synced": 16, "r2_count": 0, "local_count": 16, "r2_configured": False})
+            self.assertEqual(s1, {"total": 80, "synced": 80, "r2_count": 0, "local_count": 80, "r2_configured": False})
 
             r2_on = _FakeR2(configured=True)
             s2 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_on)
-            self.assertEqual(s2, {"total": 16, "synced": 16, "r2_count": 16, "local_count": 0, "r2_configured": True})
-            self.assertEqual(len(r2_on.uploaded), 16)
+            self.assertEqual(s2, {"total": 80, "synced": 80, "r2_count": 80, "local_count": 0, "r2_configured": True})
+            self.assertEqual(len(r2_on.uploaded), 80)
             self.assertTrue(any(k.endswith("bank-001.zip") for k in r2_on.uploaded))
             for sec in ("part_a", "part_b", "part_c"):
                 self.assertTrue(any(k.endswith(f"bank-001-{sec}.zip") for k in r2_on.uploaded))
 
             # Repeat call without force is idempotent (0 re-uploads)
             s3 = sob.sync_bank_to_catalog(out_dir, data_dir, r2_client=r2_on)
-            self.assertEqual(s3, {"total": 16, "synced": 0, "r2_count": 16, "local_count": 0, "r2_configured": True})
-            self.assertEqual(len(r2_on.uploaded), 16)
+            self.assertEqual(s3, {"total": 80, "synced": 0, "r2_count": 80, "local_count": 0, "r2_configured": True})
+            self.assertEqual(len(r2_on.uploaded), 80)
 
     def test_seed_bank_rotates_preferred_provider_and_pick_falls_back(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -434,9 +467,13 @@ class SeedOnlineBankTests(unittest.TestCase):
                 mock.patch.object(sob.part_a_video, "build_part_a_audio_and_playlist", side_effect=_fake_part_a),
                 mock.patch.object(sob, "_run_tts_pack", side_effect=_fake_tts_pack),
             ):
-                asyncio.run(sob.seed_bank(out_dir, force=True))
+                manifest_c = asyncio.run(sob.seed_bank(out_dir, force=True, concurrency=2))
 
-            self.assertEqual(seen_prefs, ["vimeo", "europeana", "coverr", "vimeo"])
+            self.assertEqual(len(manifest_c["items"]), 80)
+            self.assertEqual(seen_prefs, [["vimeo", "europeana", "coverr"][i % 3] for i in range(20)])
+            full_video_urls = [it["video_url"] for it in manifest_c["items"] if it["kind"] == "full"]
+            self.assertEqual(len(full_video_urls), 20)
+            self.assertEqual(len(set(full_video_urls)), 20)
 
         calls: list[str | None] = []
 
@@ -465,6 +502,69 @@ class SeedOnlineBankTests(unittest.TestCase):
         self.assertEqual(calls, ["coverr", None])
         self.assertEqual(picked["video_source"], "stock_playlist")
         self.assertEqual(len(picked["clips"]), 2)
+
+    def test_pick_unique_video_skips_vimeo_embed_when_direct_mp4_available(self) -> None:
+        async def _resolve_prefer_direct(query, count=8, min_duration=20.0, preferred_provider=None):
+            if preferred_provider == "vimeo":
+                return {
+                    "source": "vimeo",
+                    "clips": [
+                        {
+                            "url": "https://player.vimeo.com/video/555?dnt=1",
+                            "embedUrl": "https://player.vimeo.com/video/555?dnt=1",
+                            "kind": "vimeo_embed",
+                            "provider": "vimeo",
+                            "durationSec": 62,
+                            "width": 1920,
+                            "height": 1080,
+                        }
+                    ],
+                }
+            return {
+                "source": "coverr",
+                "clips": [
+                    {
+                        "url": "https://cdn.coverr.co/videos/direct-60/1080p.mp4",
+                        "kind": "video",
+                        "provider": "coverr",
+                        "durationSec": 60,
+                        "width": 1920,
+                        "height": 1080,
+                    }
+                ],
+            }
+
+        with (
+            mock.patch.object(sob.video_resolver, "resolve_stock_clips", side_effect=_resolve_prefer_direct),
+            mock.patch.object(sob.part_a_video, "_fetch_wikimedia_video_candidates", return_value=[]),
+        ):
+            picked = asyncio.run(sob._pick_unique_video("ocean", set(), preferred_provider="vimeo"))
+        self.assertEqual(picked["video_source"], "coverr")
+        self.assertEqual(picked["clips"][0]["kind"], "video")
+
+        async def _resolve_only_embed(query, count=8, min_duration=20.0, preferred_provider=None):
+            return {
+                "source": "vimeo",
+                "clips": [
+                    {
+                        "url": "https://player.vimeo.com/video/777?dnt=1",
+                        "embedUrl": "https://player.vimeo.com/video/777?dnt=1",
+                        "kind": "vimeo_embed",
+                        "provider": "vimeo",
+                        "durationSec": 64,
+                        "width": 1920,
+                        "height": 1080,
+                    }
+                ],
+            }
+
+        with (
+            mock.patch.object(sob.video_resolver, "resolve_stock_clips", side_effect=_resolve_only_embed),
+            mock.patch.object(sob.part_a_video, "_fetch_wikimedia_video_candidates", return_value=[]),
+        ):
+            picked_emb = asyncio.run(sob._pick_unique_video("ocean", set(), preferred_provider="vimeo"))
+        self.assertEqual(picked_emb["video_source"], "vimeo")
+        self.assertEqual(picked_emb["clips"][0]["kind"], "vimeo_embed")
 
 
 if __name__ == "__main__":
