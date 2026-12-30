@@ -477,13 +477,15 @@ void main() {
         );
         expect(find.text('Shizuku 自动更新'), findsOneWidget);
 
-        await tester.tap(find.byKey(AdvancedSettingsPage.shizukuSwitchKey));
-        await tester.pumpAndSettle();
         expect(androidMgr.shizukuEnabled, isFalse);
 
         await tester.tap(find.byKey(AdvancedSettingsPage.shizukuSwitchKey));
         await tester.pumpAndSettle();
         expect(androidMgr.shizukuEnabled, isTrue);
+
+        await tester.tap(find.byKey(AdvancedSettingsPage.shizukuSwitchKey));
+        await tester.pumpAndSettle();
+        expect(androidMgr.shizukuEnabled, isFalse);
 
         // Direct AdvancedSettingsPage hides Shizuku on non-Android and Web.
         await tester.pumpWidget(
