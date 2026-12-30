@@ -285,7 +285,7 @@ void main() {
         recorder.startCount,
         1,
         reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty}',
+            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
       );
       expect(find.byType(PartAVideoPlayer), findsOneWidget);
 
@@ -354,7 +354,7 @@ void main() {
         recorder.startCount,
         1,
         reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty}',
+            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
       );
       expect(find.byType(PartAVideoPlayer), findsOneWidget);
 
@@ -408,7 +408,7 @@ void main() {
         recorder.startCount,
         1,
         reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty}',
+            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
       );
       final askBeepIdx = events.indexOf('playBeep');
       final askStartIdx = events.indexOf('recorder.start');
@@ -489,7 +489,7 @@ void main() {
         recorder.startCount,
         1,
         reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty}',
+            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
       );
       final ansBeepIdx = events.indexOf('playBeep');
       final ansStartIdx = events.indexOf('recorder.start');
@@ -553,7 +553,7 @@ void main() {
         recorder.startCount,
         1,
         reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty}',
+            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
       );
       final cBeepIdx = events.indexOf('playBeep');
       final cStartIdx = events.indexOf('recorder.start');

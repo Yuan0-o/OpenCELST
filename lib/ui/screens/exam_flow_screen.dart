@@ -130,6 +130,7 @@ const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
 /// Skip Next, and playback Volume.
 class ExamFlowScreen extends StatefulWidget {
   static const Key partAVideoStageKey = Key('part-a-video-stage');
+  static final List<String> debugBeepTrace = <String>[];
 
   /// True for desktop and web-desktop landscape viewports where Part A video
   /// should expand beyond `kDesktopMaxWidth`. Keeps phone portrait and phone
@@ -586,6 +587,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final completer = _beepWaitCompleter;
     _beepWaitCompleter = null;
     if (completer != null && !completer.isCompleted) {
+      ExamFlowScreen.debugBeepTrace.add('cancelWait:se=$_stageEpoch');
       completer.complete(false);
     }
   }
@@ -718,29 +720,35 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   }) {
     _cancelBeepWait();
     if (!mounted || epoch != _stageEpoch) {
+      ExamFlowScreen.debugBeepTrace.add('waitAbort:m=$mounted,ep=$epoch,se=$_stageEpoch');
       return Future.value(false);
     }
     final safeMin = math.max(0, minMs);
     final safeMax = math.max(safeMin, maxMs);
     if (safeMax <= 0) {
+      ExamFlowScreen.debugBeepTrace.add('waitInstant:min=$safeMin,max=$safeMax');
       return Future.value(true);
     }
     final completer = Completer<bool>();
     _beepWaitCompleter = completer;
     var elapsedMs = 0;
     var completedAtMs = -1;
+    var ticks = 0;
     unawaited(
       beepCompleted.then((_) {
         if (completedAtMs < 0) {
           completedAtMs = elapsedMs;
+          ExamFlowScreen.debugBeepTrace.add('beepDone:el=$elapsedMs');
         }
       }),
     );
     _beepWaitTimer = Timer.periodic(const Duration(milliseconds: 40), (t) {
+      ticks++;
       if (!mounted || epoch != _stageEpoch) {
         t.cancel();
         if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
         if (identical(_beepWaitCompleter, completer)) _beepWaitCompleter = null;
+        ExamFlowScreen.debugBeepTrace.add('waitEnd:ok=false,t=$ticks,el=$elapsedMs');
         if (!completer.isCompleted) completer.complete(false);
         return;
       }
@@ -749,18 +757,26 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         return;
       }
       if (_isPaused) {
+        if (ticks == 1 || ticks == 12 || ticks == 25) {
+          ExamFlowScreen.debugBeepTrace.add('tick:$ticks,el=$elapsedMs,comp=$completedAtMs,p=$_isPaused,ep=$epoch,se=$_stageEpoch');
+        }
         return;
       }
       elapsedMs += 40;
+      if (ticks == 1 || ticks == 12 || ticks == 25) {
+        ExamFlowScreen.debugBeepTrace.add('tick:$ticks,el=$elapsedMs,comp=$completedAtMs,p=$_isPaused,ep=$epoch,se=$_stageEpoch');
+      }
       final doneByEvent =
           completedAtMs >= 0 && elapsedMs >= safeMin && elapsedMs >= completedAtMs + 60;
       if (doneByEvent || elapsedMs >= safeMax) {
         t.cancel();
         if (identical(_beepWaitTimer, t)) _beepWaitTimer = null;
         if (identical(_beepWaitCompleter, completer)) _beepWaitCompleter = null;
+        ExamFlowScreen.debugBeepTrace.add('waitEnd:ok=true,t=$ticks,el=$elapsedMs');
         if (!completer.isCompleted) completer.complete(true);
       }
     });
+    ExamFlowScreen.debugBeepTrace.add('waitStart:min=$safeMin,max=$safeMax');
     return completer.future;
   }
 
@@ -1071,6 +1087,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     bool useVideoClock = false,
   }) async {
     _waitingBeep = true;
+    ExamFlowScreen.debugBeepTrace
+      ..clear()
+      ..add('enter:ep=$epoch,se=$_stageEpoch,p=$_isPaused');
     final beepDone = Completer<void>();
     StreamSubscription<void>? beepSub;
     try {
@@ -1082,6 +1101,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         }
       });
       final dur = await _player.playBeep(_beepWav, volume: beepVol);
+      ExamFlowScreen.debugBeepTrace.add('played:dur=${dur?.inMilliseconds},m=$mounted,ep=$epoch,se=$_stageEpoch,p=$_isPaused');
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused) {
         await _player.pause();
@@ -1095,17 +1115,22 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         minMs: beepDurMs,
         maxMs: maxMs,
       );
+      ExamFlowScreen.debugBeepTrace.add('afterWait:ok=$okWait');
       if (!okWait) return;
-    } catch (_) {
+    } catch (e) {
+      ExamFlowScreen.debugBeepTrace.add('catch:$e');
       // Ignore beep failure so recording can still proceed.
     } finally {
+      ExamFlowScreen.debugBeepTrace.add('finStart');
       await beepSub?.cancel();
+      ExamFlowScreen.debugBeepTrace.add('finEnd:m=$mounted,ep=$epoch,se=$_stageEpoch,p=$_isPaused');
       if (epoch == _stageEpoch) {
         _waitingBeep = false;
       }
     }
     if (!mounted || epoch != _stageEpoch) return;
     if (_isPaused && !(await _waitUntilResumed(epoch))) return;
+    ExamFlowScreen.debugBeepTrace.add('beforeStop');
     try {
       await _player.stop();
     } catch (_) {}
