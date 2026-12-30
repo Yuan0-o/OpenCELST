@@ -1621,6 +1621,11 @@ jobs:
           R2_RELEASE_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASE_SECRET_ACCESS_KEY }}
           R2_RELEASE_BUCKET: ${{ secrets.R2_RELEASE_BUCKET }}
           R2_RELEASE_PUBLIC_BASE_URL: ${{ secrets.R2_RELEASE_PUBLIC_BASE_URL }}
+          VIMEO_ACCESS_TOKEN: ${{ secrets.VIMEO_ACCESS_TOKEN }}
+          VIMEO_CLIENT_ID: ${{ secrets.VIMEO_CLIENT_ID }}
+          VIMEO_CLIENT_SECRET: ${{ secrets.VIMEO_CLIENT_SECRET }}
+          EUROPEANA_API_KEY: ${{ secrets.EUROPEANA_API_KEY }}
+          PARTA_VIDEO_PROVIDER_ORDER: ${{ secrets.PARTA_VIDEO_PROVIDER_ORDER }}
         run: |
           set -euo pipefail
           SSH_USER="${VPS_USER:-root}"
@@ -1700,6 +1705,11 @@ jobs:
             [ -n "${R2_RELEASE_SECRET_ACCESS_KEY:-}" ] && printf 'R2_RELEASE_SECRET_ACCESS_KEY=%s\n' "$R2_RELEASE_SECRET_ACCESS_KEY"
             [ -n "${R2_RELEASE_BUCKET:-}" ] && printf 'R2_RELEASE_BUCKET=%s\n' "$R2_RELEASE_BUCKET"
             [ -n "${R2_RELEASE_PUBLIC_BASE_URL:-}" ] && printf 'R2_RELEASE_PUBLIC_BASE_URL=%s\n' "$R2_RELEASE_PUBLIC_BASE_URL"
+            [ -n "${VIMEO_ACCESS_TOKEN:-}" ] && printf 'VIMEO_ACCESS_TOKEN=%s\n' "$VIMEO_ACCESS_TOKEN"
+            [ -n "${VIMEO_CLIENT_ID:-}" ] && printf 'VIMEO_CLIENT_ID=%s\n' "$VIMEO_CLIENT_ID"
+            [ -n "${VIMEO_CLIENT_SECRET:-}" ] && printf 'VIMEO_CLIENT_SECRET=%s\n' "$VIMEO_CLIENT_SECRET"
+            [ -n "${EUROPEANA_API_KEY:-}" ] && printf 'EUROPEANA_API_KEY=%s\n' "$EUROPEANA_API_KEY"
+            [ -n "${PARTA_VIDEO_PROVIDER_ORDER:-}" ] && printf 'PARTA_VIDEO_PROVIDER_ORDER=%s\n' "$PARTA_VIDEO_PROVIDER_ORDER"
             true
           } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
             "set -euo pipefail; \
@@ -1800,6 +1810,9 @@ jobs:
           assert st == 200, f"api health status={st}"
           health_data = json.loads(body)
           assert health_data.get("status") == "ok", f"api health body={body!r}"
+          video_resolvers = [str(p) for p in (health_data.get("video_resolvers") or [])]
+          assert "vimeo" in video_resolvers and "europeana" in video_resolvers, f"missing vimeo/europeana in video_resolvers: {video_resolvers!r}"
+          print(f"[video resolvers OK] resolvers={video_resolvers} source={health_data.get('stock_video_source')!r}")
           sv_status = health_data.get("secret_vault") or {}
           assert sv_status.get("enabled") is True, f"secret_vault not enabled: {sv_status!r}"
           assert sv_status.get("oidc_required") is True, f"secret_vault oidc_required not True: {sv_status!r}"

@@ -224,6 +224,11 @@ for opt_key in (
     "R2_RELEASE_SECRET_ACCESS_KEY",
     "R2_RELEASE_BUCKET",
     "R2_RELEASE_PUBLIC_BASE_URL",
+    "VIMEO_ACCESS_TOKEN",
+    "VIMEO_CLIENT_ID",
+    "VIMEO_CLIENT_SECRET",
+    "EUROPEANA_API_KEY",
+    "PARTA_VIDEO_PROVIDER_ORDER",
 ):
     if incoming.get(opt_key):
         updates[opt_key] = incoming[opt_key]
@@ -374,6 +379,18 @@ with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as resp:
 cf_info = health_data.get("cf_acceleration") or {}
 assert cf_info.get("enabled") is True, "health cf_acceleration not enabled: %r" % cf_info
 print("[cf-ips local OK] count=%d" % len(ips))
+PY
+
+  echo "Verifying local /health video resolvers (Vimeo + Europeana) ..."
+  python3 - <<'PY'
+import json, urllib.request
+
+with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as resp:
+    assert resp.status == 200, "health status=%s" % resp.status
+    data = json.loads(resp.read().decode("utf-8"))
+resolvers = [str(p) for p in (data.get("video_resolvers") or [])]
+assert "vimeo" in resolvers and "europeana" in resolvers, f"missing vimeo/europeana in video_resolvers: {resolvers!r}"
+print(f"[video resolvers local OK] resolvers={resolvers} source={data.get('stock_video_source')!r}")
 PY
 
   echo "Verifying local /health mail priority routing ..."

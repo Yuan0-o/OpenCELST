@@ -88,7 +88,7 @@ class PartAVideoUnitTests(unittest.TestCase):
         self.assertEqual(pav.DEFAULT_STOCK_PROVIDER_ORDER[-1], "coverr")
         self.assertEqual(
             pav.DEFAULT_STOCK_PROVIDER_ORDER,
-            ("pexels", "pixabay", "vimeo", "europeana", "coverr"),
+            ("vimeo", "europeana", "pexels", "pixabay", "coverr"),
         )
 
     def test_numeric_url_rate_limit_and_stream_helpers(self) -> None:

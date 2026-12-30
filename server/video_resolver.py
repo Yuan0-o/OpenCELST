@@ -411,7 +411,7 @@ async def resolve_stock_clips(
     min_duration: float = 45.0,
     preferred_provider: Optional[str] = None,
 ) -> dict[str, Any]:
-    """纯元数据检索 Pexels -> Pixabay -> Vimeo -> Europeana -> Wikimedia -> Coverr（兜底）横屏高清长视频直链（零静态图、绝不下载视频字节）。"""
+    """纯元数据检索 Vimeo -> Europeana -> Pexels -> Pixabay -> Wikimedia -> Coverr（兜底）横屏高清完整视频直链（零静态图、绝不下载视频字节）。"""
     q = (query or "").strip() or "nature park"
     safe_count = max(1, min(10, int(count or 1)))
     safe_min_dur = max(0.0, min(300.0, float(min_duration if min_duration is not None else 45.0)))
@@ -439,7 +439,7 @@ async def resolve_stock_clips(
                 (p == "pexels" and part_a_video.resolve_pexels_keys())
                 or (p == "pixabay" and part_a_video.resolve_pixabay_keys())
                 or (p == "coverr" and part_a_video.resolve_coverr_keys())
-                or (p == "vimeo" and part_a_video.resolve_vimeo_tokens())
+                or (p == "vimeo" and part_a_video.has_vimeo_credentials())
                 or (p == "europeana" and part_a_video.resolve_europeana_keys())
             )
         ]
@@ -497,6 +497,7 @@ async def resolve_stock_clips(
         for t in thresholds:
             ranked = part_a_video._rank_long_candidates(
                 pool,
+                target_sec=max(safe_min_dur, part_a_video.PARTA_TARGET_CLIP_SEC),
                 min_duration=t,
                 max_duration=part_a_video.PARTA_MAX_CLIP_SEC,
             )

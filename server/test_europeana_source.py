@@ -196,8 +196,40 @@ class EuropeanaFetcherTests(unittest.TestCase):
         self.assertEqual(picked["fallback_url"], "https://cdn.example/clip.m4v")
         self.assertEqual(picked["poster_url"], "https://thumbs.example/preview.jpg")
         self.assertEqual(picked["duration_sec"], 75.0)
+        self.assertTrue(picked["duration_verified"])
         self.assertEqual(picked["title"], "Historic Square")
         self.assertEqual(picked["description"], "Open cultural footage.")
+
+    def test_duration_parsing_iso_clock_text_and_unverified_flag(self) -> None:
+        self.assertEqual(pav._parse_duration_seconds(90), 90.0)
+        self.assertEqual(pav._parse_duration_seconds("125.5"), 125.5)
+        self.assertEqual(pav._parse_duration_seconds("PT1H2M3S"), 3723.0)
+        self.assertEqual(pav._parse_duration_seconds("PT1M25S"), 85.0)
+        self.assertEqual(pav._parse_duration_seconds("PT75S"), 75.0)
+        self.assertEqual(pav._parse_duration_seconds("01:02:03"), 3723.0)
+        self.assertEqual(pav._parse_duration_seconds("02:15"), 135.0)
+        self.assertEqual(pav._parse_duration_seconds("1 min 20 sec"), 80.0)
+        self.assertEqual(pav._parse_duration_seconds("75 s"), 75.0)
+        self.assertIsNone(pav._parse_duration_seconds("unknown"))
+        self.assertIsNone(pav._parse_duration_seconds(True))
+
+        items = [
+            _sample_item("/dur/iso", shown_by=["https://cdn.example/iso.mp4"], duration="PT2M5S"),
+            _sample_item("/dur/missing", shown_by=["https://cdn.example/missing.mp4"]),
+        ]
+        items[0].pop("edmDuration", None)
+        items[0]["ebucoreDuration"] = ["PT2M5S"]
+        fake_httpx, _ = _make_fake_httpx(lambda *_: _FakeResponse(200, {"items": items}))
+        with (
+            mock.patch.dict(os.environ, {"EUROPEANA_API_KEY": "eu-dur"}, clear=True),
+            mock.patch.object(pav, "httpx", fake_httpx),
+        ):
+            cands = asyncio.run(pav._fetch_europeana_candidates("history", set()))
+        by_id = {c["asset_id"]: c for c in cands}
+        self.assertEqual(by_id["/dur/iso"]["duration_sec"], 125.0)
+        self.assertTrue(by_id["/dur/iso"]["duration_verified"])
+        self.assertEqual(by_id["/dur/missing"]["duration_sec"], pav.PARTA_TARGET_CLIP_SEC)
+        self.assertFalse(by_id["/dur/missing"]["duration_verified"])
 
     def test_429_and_401_403_cool_down_and_rotate(self) -> None:
         for status, extra_headers in ((429, {"Retry-After": "45"}), (401, {}), (403, {})):
