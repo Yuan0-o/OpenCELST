@@ -209,9 +209,9 @@ my-paper.zip
 - `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**；`dialoguePlayCount`、`replyPlayCount`、`questionPlayCount` 若指定须为整数 `1` 或 `2`。
 - `partA.text` 与 `partC.storyTranscript` 禁止包含 `()` `[]`。
 - 所有音频文件必须真实存在且 > 1KB；`videoAsset` 若指定则必须真实存在且 > 10KB。
-- `partA.modelAudio` 与 `partA.videoAsset` 不能同时为空；已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`。
+- `partA.modelAudio` 与 `partA.videoAsset` 不能同时为空；已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`；**使用外链 `videoSource` 而未内嵌 `videoAsset` 时，`partA.modelAudio` 仍不可为空且文件须 > 1KB**。
 - `partA.videoTimeline` 若指定，须含有限非负 `listenStartSec`、`listenEndSec`、`recStartSec`、`recEndSec`，且 `listenEndSec > listenStartSec`、`recEndSec > recStartSec`。
-- `partA.videoSource` 若指定，须含非空 `provider` 与 `mode`；`clips` 若存在须为数组且每条 `url` 以 `http://` 或 `https://` 开头（支持 `clip_playlist` / `single_stream` / `youtube_embed`）。
+- `partA.videoSource` 若指定，须含非空 `provider`（支持 `pexels` / `pixabay` / `coverr` / `vimeo` / `europeana` / `wikimedia` / `stock_playlist` / `direct_url` / `bilibili` / `youtube`）与 `mode`（`clip_playlist` / `single_stream` / `youtube_embed`）；`clips` 若存在须为数组且每条 `url` 以 `http://` 或 `https://` 开头。
 - `flow`、`videoTimeline`、`subtitles` 内数值必须为有限非负数（拒绝 `NaN` / `Infinity` / 布尔值）。
 - 校验命令：`python3 tools/validate_pack.py my-paper.zip`（与 `rust/crates/opencelst-core/src/pack.rs` 及客户端导入器契约一致）。
 
@@ -219,9 +219,16 @@ my-paper.zip
 
 完整流式架构与缓存矩阵详见 [`VIDEO_STREAMING_ARCHITECTURE.md`](VIDEO_STREAMING_ARCHITECTURE.md)：
 
-- **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 从 20 组纪录片主题中随机抽样，按 `Pexels → Pixabay → Coverr → Vimeo → Europeana`（`PARTA_VIDEO_PROVIDER_ORDER`）顺序抓取约 60s 横屏高清（`>= 1280×720`）视频直链；Tier 3 免 Key 兜底为 **Wikimedia Commons**（横屏高清 WebM/MP4）；Tier 4 离线回退 `gradient_fallback` 纯动态渐变画布（绝不使用静态图片拼接）。
+- **AI 生成模拟卷（零 VPS 存储）**：`server/part_a_video.py` 与 `server/app.py` 从内置 20 组纪录片主题（`DOCUMENTARY_SEED_THEMES`）随机抽取 2 组作为检索种子，执行四层自动降级：
+  - **Tier 1**：按 `PARTA_VIDEO_PROVIDER_ORDER`（默认 `pexels,pixabay,coverr,vimeo,europeana`）检索横屏高清（`>= 1280×720`，优先 1080p）直链，优先单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，范围 `15～120s`，上限 `300s`）长视频；`Pexels` / `Pixabay` / `Coverr` 支持带冷却轮换（限流 / `401` / `403` 按 `Retry-After` 或默认 `300s` 冷却），`Vimeo`（支持 `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS`）与 `Europeana` 为顺序故障切换。
+  - **Tier 1b / 1c**：未命中长视频时先尝试 Pexels Popular（`/v1/videos/popular`），总覆盖不足 `60s` 时继续以扩展主题与宽泛自然/城市关键词补齐候选池。
+  - **Tier 2**：按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`，单段下限 `4s`）无缝覆盖 `60s`；若覆盖不足 `90%` 且未满 `6` 段，自动调用 Wikimedia Commons 补齐。
+  - **Tier 3（免 Key 兜底）**：**Wikimedia Commons**（`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
+  - **Tier 4（离线回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕（绝不使用静态图片拼接视频）。
+  - **看画面写稿与打包**：将抓取片段的 `title` / `description` / `tags` / `duration_sec` 注入 Prompt 编写 95～115 词 `partA.text`，合成 `media/partA/audio.mp3`（58～62s）并组装 `partA.videoSource`（`mode: "clip_playlist"`，`hasAudioTrack: false`），显式移除 `videoAsset` 与 `videoUrl`，不向 `.zip` 打包 `.mp4`。
+- **无状态解析接口（`GET /api/video/resolve`）**：内存 LRU + TTL 缓存最多 500 条、零落盘、零视频字节代理——B站直链 15 分钟（`900s`，支持可选 `BILIBILI_SESSDATA`）、素材直链 30 分钟（`1800s`）、YouTube oEmbed 60 分钟（`3600s`）；旧端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`。
 - **内置 48 套真题（2016–2026）**：媒体归档位于 GitHub prerelease 标签 `media-2016-2026`，由 VPS `/var/www/opencelst-media` 经 Nginx `location ^~ /media/` 静态直出（主 `api.opencelst.cv`，备 `app.opencelst.cv`，`provider: "direct_url"`、`mode: "single_stream"`）。
-- **扩展与自制卷**：支持 B站直链解析（`provider: "bilibili"`，无状态 `GET /api/video/resolve`）、YouTube 官方无 Cookie 嵌入（`provider: "youtube"`，`youtube-nocookie.com`）与离线内嵌 `media/partA/video.mp4`（`videoAsset`）。
+- **扩展与自制卷**：支持 B站直链解析（`provider: "bilibili"`）、YouTube 官方无 Cookie 嵌入（`provider: "youtube"`，`youtube-nocookie.com`）与离线内嵌 `media/partA/video.mp4`（`videoAsset`）。
 
 ## 7. 与内置 48 套真题（远端合轨音频）的差异说明
 

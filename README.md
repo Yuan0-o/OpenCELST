@@ -217,11 +217,20 @@ my-paper.zip
 }
 ```
 
-> 上述示例展示了 AI 生成卷常用的外链视频播放列表（`mode: "clip_playlist"`）。另支持两种 Part A 视频形态：
-> - **离线内嵌视频**：在 `partA` 中填写 `"videoAsset": "media/partA/video.mp4"`（且文件 > 10KB），此时可省略 `modelAudio`。
-> - **单流外链 / 官方嵌入**：使用 `partA.videoSource` 配置 `provider: "direct_url" | "bilibili"`（`mode: "single_stream"`，配合 `window` 或可选 `partA.videoTimeline: { listenStartSec, listenEndSec, recStartSec, recEndSec }`），或 `provider: "youtube"`（`mode: "youtube_embed"`）。
+> 上述示例展示了 AI 生成卷常用的外链视频播放列表（`mode: "clip_playlist"`）。
 
-### 3. 必填字段与强校验规则
+### 3. Part A 视频形态与 `videoSource` 字段规范
+
+`.zip` 试卷包的 Part A 支持以下 **4 种视频形态**（`partA.videoSource.provider` 支持全部协议值：`pexels` / `pixabay` / `coverr` / `vimeo` / `europeana` / `wikimedia` / `stock_playlist` / `direct_url` / `bilibili` / `youtube`）：
+
+| 视频形态 | `manifest.json` 关键配置 | 音频要求 | 说明 |
+| --- | --- | --- | --- |
+| **AI 自动抓取外链播放列表**（AI 生成卷默认） | `partA.videoSource`：`mode: "clip_playlist"`、`hasAudioTrack: false`、`durationMs`、`clips[]` | **`media/partA/audio.mp3` 必填（> 1KB）** | 不内嵌 `video.mp4`（打包时显式移除 `videoAsset` 与 `videoUrl`）；`clips[]` 按时间轴严格连续无 1ms 缝隙，每项含 `url`、`fallbackUrl`、`posterUrl`、`kind: "video"`、`startMs`、`endMs`、`provider`、`assetId`、`title`、`durationSec`、`width`、`height` |
+| **离线内嵌视频** | `partA.videoAsset: "media/partA/video.mp4"`（文件须 > 10KB） | 可省略 `partA.modelAudio` | 手工制作离线包时放入 `media/partA/video.mp4` 也可省略字段自动绑定 |
+| **单流外链** | `partA.videoSource`：`mode: "single_stream"`，`provider: "direct_url"` 或 `"bilibili"` | 未内嵌 `videoAsset` 时 **`modelAudio` 必填（> 1KB）** | `direct_url` 支持 `url`、可选 `backupUrls`、毫秒时间窗 `window: { listenStartMs, listenEndMs, recordStartMs, recordEndMs }` 或秒级 `videoTimeline`；`bilibili` 使用 `bvid`、`cid`、`page`（兼容 `partA` 快捷字段 `sourceBvid` / `sourceCid` / `sourcePage`） |
+| **官方无 Cookie 嵌入** | `partA.videoSource`：`mode: "youtube_embed"`、`provider: "youtube"`、`youtubeId`（11 位） | 未内嵌 `videoAsset` 时 **`modelAudio` 必填（> 1KB）** | 仅通过 `youtube-nocookie.com` 官方嵌入，不提取也不缓存原始视频流 |
+
+### 4. 必填字段与强校验规则
 
 校验规则在 `tools/validate_pack.py`、`rust/crates/opencelst-core/src/pack.rs` 与客户端 `lib/core/papers/paper_repository.dart` 中保持 1:1 一致：
 
@@ -229,7 +238,7 @@ my-paper.zip
 | --- | --- | --- |
 | 顶层 | `id`、`title`、`section` | `id`/`title` 必填且非空；`section` 可选（默认 `full`，仅支持 `full` / `part_a` / `part_b` / `part_c`）；必须为合法 `.zip`（`PK` 文件头）且根目录含 JSON 对象形式的 `manifest.json` |
 | 流程/引导 | `flow`、`prompts` | 均为可选对象；`flow` 数值须为有限非负数（拒绝 `NaN` / `Infinity` / 布尔值）；`prompts` 路径非空且音频真实存在（> 1KB） |
-| Part A（`full` / `part_a`） | `text`、`modelAudio`、`videoAsset` | `text` 非空且**禁止出现** `()` `[]`；`modelAudio` 与 `videoAsset` 不可同时为空（已内嵌 `videoAsset` 且 > 10KB 时可省略 `modelAudio`，否则 `modelAudio` 须存在且 > 1KB） |
+| Part A（`full` / `part_a`） | `text`、`modelAudio`、`videoAsset` | `text` 非空且**禁止出现** `()` `[]`；`modelAudio` 与 `videoAsset` 不可同时为空（已内嵌 `videoAsset` 且 > 10KB 时可省略 `modelAudio`；**使用外链 `videoSource` 而未内嵌 `videoAsset` 时，`modelAudio` 仍不可为空且须 > 1KB**） |
 | Part A 字幕与时间轴 | `subtitles` / `subtitles.srt`、`videoTimeline` | 字幕若填写须为数组且每条满足有限数 `0 <= startMs <= endMs`、`text` 非空（留空时自动解析 `media/partA/subtitles.srt` 或 `.vtt`）；`videoTimeline` 若存在须含有限非负 `listenStartSec`、`listenEndSec`、`recStartSec`、`recEndSec`，且 `listenEndSec > listenStartSec`、`recEndSec > recStartSec` |
 | Part A 视频源 | `videoSource` | 若存在须含非空 `provider` 与 `mode`；`clips` 若存在须为数组且每条 `clips[i].url` 以 `http://` 或 `https://` 开头 |
 | Part B 情景（`full` / `part_b`） | `scenarioZh`、`dialogueAudio` | 中文情景提示词非空；对话音频须存在且 > 1KB；`dialoguePlayCount` 仅允许 `1` 或 `2`（默认 `1`） |
@@ -237,7 +246,7 @@ my-paper.zip
 | Part B 五答（`full` / `part_b`） | `fiveAnswers` | **必须正好 5 题**；每题 `questionEn` 非空，对应提问音频存在且 > 1KB，`questionPlayCount` 仅允许 `1` 或 `2`（默认 `1`） |
 | Part C（`full` / `part_c`） | `storyHintZh`、`keywords`、`storyAudio`、`storyTranscript`、`keyPoints` | 全部必填且非空（`keywords` 与 `keyPoints` 须为非空数组）；`storyAudio` > 1KB；`storyTranscript` **禁止出现** `()` `[]` |
 
-### 4. 本地打包与校验命令
+### 5. 本地打包与校验命令
 
 ```bash
 # 使用配音打包工具一键合成音频并打包（支持 full | part_a | part_b | part_c）
@@ -256,23 +265,31 @@ python3 tools/validate_pack.py my-paper.zip
 
 OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（核心实现位于 `server/part_a_video.py` 与 `server/video_resolver.py`；旧视频代理端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`）。完整流式播放与缓存架构见 [`docs/VIDEO_STREAMING_ARCHITECTURE.md`](docs/VIDEO_STREAMING_ARCHITECTURE.md)。
 
-### 1. AI 生成模拟卷的视频抓取来源（多源高清直链 + 自动降级）
+### 1. AI 生成模拟卷的视频抓取来源与打包流程（多源高清直链 + 四层自动降级）
 
-每次生成包含 Part A 的模拟卷或专项卷时，后端会从内置 20 组纪录片视觉主题（`DOCUMENTARY_SEED_THEMES`）中随机抽样，检索约 60 秒横屏高清视频（`>= 1280×720`，优先 1080p），优先选取单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，上限 `300s`）的长片段，或挑选最少数量（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`）无缝覆盖全时长的视频直链写入 `partA.videoSource`（`mode: "clip_playlist"`）。
+每次生成包含 Part A 的模拟卷或专项卷时，后端（`server/part_a_video.py` 与 `server/app.py`）执行以下端到端流程：
 
-默认供应商优先级由 `PARTA_VIDEO_PROVIDER_ORDER` 控制（默认：`pexels,pixabay,coverr,vimeo,europeana`），均支持多 Key 轮换（`*_API_KEY`、`*_API_KEY_2...`、`*_API_KEYS`，遇限流 / `401` / `403` 自动冷却 300 秒并切换下一个 Key 或下一供应商）：
+1. **主题抽样**：从内置 20 组纪录片视觉主题（`DOCUMENTARY_SEED_THEMES`）中随机抽取 2 组作为检索种子。
+2. **四层自动降级抓取策略（Tier 1 → Tier 4）**：
+   - **Tier 1（单段高清长视频优先）**：按 `PARTA_VIDEO_PROVIDER_ORDER`（默认 `pexels,pixabay,coverr,vimeo,europeana`）搜索横屏高清（`>= 1280×720`，优先 1080p）直链，优先选取单段 `>= 45s`（`PARTA_MIN_CLIP_SEC`，可配范围 `15～120s`，上限 `300s`）的长视频。
+   - **Tier 1b / 1c（热门兜底与时长补齐）**：主题检索未命中长视频时，先尝试 Pexels Popular（`/v1/videos/popular`）；若已收集素材总覆盖不足 `60s`，继续使用扩展主题与宽泛自然/城市关键词补齐候选池。
+   - **Tier 2（多段无缝拼接）**：按最长片段贪心选取最少段数（最多 `6` 段，`PARTA_MAX_PLAYLIST_CLIPS=6`，单段下限 `4s`）严格连续无 1ms 缝隙覆盖 `60s`；若覆盖不足 `90%` 且未满 `6` 段，自动调用 Wikimedia Commons 补齐。
+   - **Tier 3（免 Key 兜底）**：**Wikimedia Commons**（`https://commons.wikimedia.org/w/api.php`，`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4、原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime，宽松时长下限 `20s`）。
+   - **Tier 4（离线终极回退）**：`gradient_fallback` 纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕，**绝不使用静态图片拼接视频**。
+3. **看画面写稿与零存储打包**：将抓取片段的 `title`、`description`、`tags`、`duration_sec` 注入 Prompt，由模型据此编写 95～115 词 `partA.text`；再由 `edge-tts` + `ffmpeg` 合成 58～62 秒纯音频 `media/partA/audio.mp3` 与词级对齐毫秒字幕 `partA.subtitles`，将视频直链组装为 `partA.videoSource`（`mode: "clip_playlist"`）写入 `manifest.json`（显式移除 `videoAsset` 与 `videoUrl`，不向 `.zip` 内嵌 `.mp4`），并通过 `validate_pack` 校验。
+
+多 Key/Token 轮换与故障切换策略：`Pexels`、`Pixabay`、`Coverr` 支持带冷却的轮换（遇限流 / `401` / `403` 按响应头 `Retry-After` 或默认 `300s` 冷却并切换下一可用 Key）；`Vimeo` 与 `Europeana` 为多 Key/Token 顺序故障切换：
 
 | 优先级 | 来源 | 抓取 API 端点 | 筛选规则与备注 | 环境变量 |
 | --- | --- | --- | --- | --- |
-| 1 | **Pexels** | `https://api.pexels.com/v1/videos/search`（兜底 `/v1/videos/popular`） | 横屏高清 MP4，优先 1080p 长视频，带降级流与封面图 | `PEXELS_API_KEY` / `_2...` / `PEXELS_API_KEYS` |
-| 2 | **Pixabay** | `https://pixabay.com/api/videos/` | `video_type=film`、`safesearch=true`、`min_width=1280`、`min_height=720` | `PIXABAY_API_KEY` / `_2...` / `PIXABAY_API_KEYS` |
-| 3 | **Coverr** | `https://api.coverr.co/videos` | 仅横屏；仅对最终选中的素材轻量上报 `PATCH /videos/{id}/stats/downloads` | `COVERR_API_KEY` / `_2...` / `COVERR_API_KEYS` |
-| 4 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，仅选取 CC 授权可播横屏 MP4 | `VIMEO_ACCESS_TOKEN` / `_2...` / `VIMEO_ACCESS_TOKENS` |
-| 5 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `qf=TYPE:VIDEO`、`reusability=open`，仅提取开放授权直链视频 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
-| 6 (Tier 3) | **Wikimedia Commons** | `https://commons.wikimedia.org/w/api.php` | **免 Key 兜底**；`generator=search` + `prop=videoinfo`，横屏高清 WebM/MP4（原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime） | 无需 Key |
+| 1 | **Pexels** | `https://api.pexels.com/v1/videos/search`（兜底 `/v1/videos/popular`） | 横屏高清 MP4，优先 1080p 长视频，带降级流与封面图；支持冷却轮换 | `PEXELS_API_KEY` / `_2...` / `PEXELS_API_KEYS` |
+| 2 | **Pixabay** | `https://pixabay.com/api/videos/` | `video_type=film`、`safesearch=true`、`min_width=1280`、`min_height=720`；支持冷却轮换 | `PIXABAY_API_KEY` / `_2...` / `PIXABAY_API_KEYS` |
+| 3 | **Coverr** | `https://api.coverr.co/videos` | 仅横屏；仅对最终选中的素材轻量上报 `PATCH /videos/{id}/stats/downloads`；支持冷却轮换 | `COVERR_API_KEY` / `_2...` / `COVERR_API_KEYS` |
+| 4 | **Vimeo** | `https://api.vimeo.com/videos` | `filter=CC`、`filter_playable=true`，仅选取 CC 授权可播横屏 MP4；顺序故障切换 | `VIMEO_ACCESS_TOKEN` / `VIMEO_TOKEN` / `VIMEO_ACCESS_TOKEN_2..16` / `VIMEO_ACCESS_TOKENS` |
+| 5 | **Europeana** | `https://api.europeana.eu/record/v2/search.json` | `qf=TYPE:VIDEO`、`reusability=open`，仅提取开放授权直链视频；顺序故障切换 | `EUROPEANA_API_KEY` / `_2...` / `EUROPEANA_API_KEYS` |
+| 6 (Tier 3) | **Wikimedia Commons** | `https://commons.wikimedia.org/w/api.php` | **免 Key 兜底**；`generator=search` + `filemime:video/webm` + `prop=videoinfo`，要求拉丁标题、横屏高清 WebM/MP4（原文件 `<= 80MB`，排除 Ogg/Theora/QuickTime） | 无需 Key |
 
-- **Tier 4 终极降级（`gradient_fallback`）**：当所有外部视频 API 不可用或离线时，回退至纯动态渐变画布 + `media/partA/audio.mp3` + 毫秒级同步字幕，**绝不使用静态图片拼接视频**。
-- **客户端直连播放与链接刷新**：客户端直接从原平台 CDN 拉流（Native 端 250MB LRU 文件缓存 + 双槽预加载；Web 端浏览器 HTTP Range 缓存）。若带令牌直链（如 Coverr `?token=`）过期，可通过无状态接口 `GET /api/video/resolve`（15 分钟内存 TTL 缓存，最多 500 条，零视频字节代理）重新获取。
+- **客户端直连播放与链接刷新**：客户端直接从原平台 CDN 拉流（Native 端 250MB LRU 文件缓存 + 双槽预加载；Web 端浏览器 HTTP Range 缓存）。若带令牌直链（如 Coverr `?token=`）过期，可通过无状态接口 `GET /api/video/resolve` 重新获取（内存 LRU + TTL 缓存最多 500 条、零落盘、零视频字节代理：B站直链 15 分钟 / `900s`，素材直链 30 分钟 / `1800s`，YouTube oEmbed 60 分钟 / `3600s`）。旧端点 `GET /videos/{filename}` 固定返回 `HTTP 410 Gone`。
 
 ### 2. 内置 48 套真题（2016–2026）视频分发
 
@@ -282,8 +299,8 @@ OpenCELST 采用**零 VPS 外站视频存储、零静态图片拼接**架构（�
 
 ### 3. 扩展与自制卷视频源
 
-- **Bilibili（`bilibili`）**：调用 `https://api.bilibili.com/x/player/playurl`（失败自动拉取 `/x/web-interface/nav` 签名回退 `/x/player/wbi/playurl`）解析 720p H.264+AAC MP4 `durl` 直链；Native 端附带 `Referer: https://www.bilibili.com/` 直连 CDN，Web 端通过 `/api/video/resolve` 获取约 1KB JSON 并在页面启用 `<meta name="referrer" content="no-referrer">` 后直连 B站 CDN（HTTP 206，零视频代理）。
-- **YouTube（`youtube`）**：严格遵守 ToS，仅使用官方无 Cookie 嵌入域 `https://www.youtube-nocookie.com/embed/{videoId}?enablejsapi=1...`（可选 `youtube.com/oembed` 元数据），不提取也不缓存原始视频流。
+- **Bilibili（`bilibili`）**：调用 `https://api.bilibili.com/x/player/playurl`（失败自动拉取 `/x/web-interface/nav` 签名回退 `/x/player/wbi/playurl`）解析 720p H.264+AAC MP4 `durl` 直链（支持可选 `BILIBILI_SESSDATA`）；Native 端附带 `Referer: https://www.bilibili.com/` 直连 CDN，Web 端通过 `/api/video/resolve`（缓存 15 分钟 / `900s`）获取约 1KB JSON 并在页面启用 `<meta name="referrer" content="no-referrer">` 后直连 B站 CDN（HTTP 206，零视频代理）。
+- **YouTube（`youtube`）**：严格遵守 ToS，仅使用官方无 Cookie 嵌入域 `https://www.youtube-nocookie.com/embed/{videoId}?enablejsapi=1...`（可选 `youtube.com/oembed` 元数据缓存 60 分钟 / `3600s`），不提取也不缓存原始视频流。
 - **ZIP 内嵌视频（`videoAsset`）**：自制离线包将 `media/partA/video.mp4` 随 `.zip` 一起打包，由客户端直接本地播放。
 
 ## 合规与免责声明
