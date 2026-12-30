@@ -1828,6 +1828,49 @@ jobs:
           theme_data = json.loads(body_theme)
           assert theme_data.get("ok") is True, f"featured theme ok!=True: {theme_data!r}"
           print(f"[featured theme API OK] id={(theme_data.get('theme') or {}).get('id')}")
+          cf_health = health_data.get("cf_acceleration") or {}
+          assert cf_health.get("enabled") is True, f"cf_acceleration not enabled on /health: {cf_health!r}"
+          st_cf, _hdr_cf, body_cf = fetch("https://api.opencelst.cv/api/network/cf-ips")
+          assert st_cf == 200, f"cf-ips API status={st_cf}"
+          cf_data = json.loads(body_cf)
+          assert cf_data.get("ok") is True and cf_data.get("enabled") is True, f"cf-ips payload invalid: {cf_data!r}"
+          cf_ips = [str(ip) for ip in (cf_data.get("ips") or []) if str(ip).strip()]
+          assert cf_ips, f"cf-ips empty ips: {cf_data!r}"
+          import ssl as _ssl
+          _cf_direct_ok = None
+          _cf_direct_errs = []
+          _tls_ctx = _ssl.create_default_context()
+          for _cand_ip in cf_ips[:3]:
+              try:
+                  with socket.create_connection((_cand_ip, 443), timeout=8) as _raw_s:
+                      with _tls_ctx.wrap_socket(_raw_s, server_hostname="api.opencelst.cv") as _tls_s:
+                          _tls_s.settimeout(8)
+                          _tls_s.sendall(
+                              b"GET /health HTTP/1.1\r\n"
+                              b"Host: api.opencelst.cv\r\n"
+                              b"User-Agent: OpenCELST-CI-CFProbe/1.0\r\n"
+                              b"Connection: close\r\n\r\n"
+                          )
+                          _chunks = []
+                          while True:
+                              _buf = _tls_s.recv(4096)
+                              if not _buf:
+                                  break
+                              _chunks.append(_buf)
+                              if len(b"".join(_chunks)) > 32768:
+                                  break
+                          _raw_resp = b"".join(_chunks).decode("latin1", errors="replace")
+                  _head, _, _body_txt = _raw_resp.partition("\r\n\r\n")
+                  _status_line = _head.splitlines()[0] if _head else ""
+                  _head_lower = _head.lower()
+                  if " 200 " in _status_line and "cf-ray:" in _head_lower and '"status":"ok"' in _body_txt.replace(" ", ""):
+                      _cf_direct_ok = _cand_ip
+                      break
+                  _cf_direct_errs.append(f"{_cand_ip}:{_status_line}")
+              except Exception as _cf_exc:
+                  _cf_direct_errs.append(f"{_cand_ip}:{type(_cf_exc).__name__}")
+          assert _cf_direct_ok is not None, f"Direct CF preferred IP TLS+SNI probe failed: {_cf_direct_errs}"
+          print(f"[cf-ips API OK] count={len(cf_ips)} direct_probe_ok={_cf_direct_ok}")
           st_bank, _hdr_bank, body_bank = fetch("https://api.opencelst.cv/api/papers/online-bank?kind=full&shuffle=0")
           assert st_bank == 200, f"online bank status={st_bank}"
           bank_data = json.loads(body_bank)

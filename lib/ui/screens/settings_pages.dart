@@ -13,6 +13,8 @@ import '../../core/auth/auth_http_client.dart';
 import '../../core/browser/in_app_browser_store.dart';
 import '../../core/history/exam_history_store.dart';
 import '../../core/models/exam_result.dart';
+import '../../core/network/cf_ip_accelerator.dart';
+import '../../core/network/cf_ip_config.dart';
 import '../../core/update/app_update_manager.dart';
 import '../../core/update/app_update_types.dart';
 import '../ios/ios_ui.dart';
@@ -371,6 +373,9 @@ class ArchivedHistoryPage extends StatelessWidget {
 class AdvancedSettingsPage extends StatefulWidget {
   static const Key gradingEqualizeKey = ValueKey('adv-grading-equalize');
   static const Key shizukuSwitchKey = ValueKey('adv-shizuku-switch');
+  static const Key cfAccelSwitchKey = ValueKey('adv-cf-accel-switch');
+  static const Key cfAccelProbeKey = ValueKey('adv-cf-accel-probe');
+  static const Key cfAccelCustomIpKey = ValueKey('adv-cf-accel-custom-ip');
 
   static Key paperModelRowKey(String id) => ValueKey('adv-paper-model-$id');
   static Key gradingModelRowKey(String id) => ValueKey('adv-grading-model-$id');
@@ -381,6 +386,7 @@ class AdvancedSettingsPage extends StatefulWidget {
   final String? apiBaseUrl;
   final AuthController? authController;
   final AppUpdateManager? updateManager;
+  final CfIpAccelerator? cfAccelerator;
   final bool isWeb;
   final bool? isAndroidOverride;
 
@@ -389,6 +395,7 @@ class AdvancedSettingsPage extends StatefulWidget {
     this.apiBaseUrl,
     this.authController,
     this.updateManager,
+    this.cfAccelerator,
     this.isWeb = kIsWeb,
     this.isAndroidOverride,
   });
@@ -416,8 +423,94 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
   AppUpdateManager get _updateManager =>
       widget.updateManager ?? AppUpdateManager.shared;
 
+  CfIpAccelerator get _cfAccel =>
+      widget.cfAccelerator ?? CfIpAccelerator.shared;
+
   bool get _showAndroidShizuku =>
       !widget.isWeb && (widget.isAndroidOverride ?? _updateManager.isAndroid);
+
+  bool get _showCfAccel => !widget.isWeb;
+
+  Future<void> _toggleCfAccel(bool enabled) async {
+    triggerIosHaptic(selection: true);
+    await _cfAccel.setEnabled(enabled, apiBaseUrl: widget.apiBaseUrl);
+    if (!mounted) return;
+    CelstToast.show(context, enabled ? '已开启 CF 优选 IP 加速' : '已关闭 CF 优选 IP 加速');
+  }
+
+  Future<void> _runCfProbe() async {
+    if (_cfAccel.probing) return;
+    triggerIosHaptic(selection: true);
+    final result = await _cfAccel.rebenchmarkNow(apiBaseUrl: widget.apiBaseUrl);
+    if (!mounted) return;
+    if (result != null && result.ok) {
+      CelstToast.show(
+        context,
+        '已切换至 ${result.ip}（${result.latencyMs}ms）',
+      );
+    } else {
+      CelstToast.show(context, '测速未找到可用节点，已使用系统默认解析');
+    }
+  }
+
+  Future<void> _editCfCustomIp() async {
+    final p = CelstColors.of(context);
+    final ctrl = TextEditingController(text: _cfAccel.customIp);
+    try {
+      final result = await showDialog<String>(
+        context: context,
+        builder: (dialogCtx) => CelstAlertDialog(
+          title: const Text('自定义优选 IP'),
+          content: TextField(
+            controller: ctrl,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            style: IosText.subheadline(color: p.label),
+            decoration: celstGlassInputDecoration(
+              p,
+              labelText: 'IPv4 地址',
+              hintText: '例如 104.16.132.229',
+            ),
+          ),
+          actions: [
+            if (_cfAccel.customIp.isNotEmpty)
+              CelstAlertAction(
+                label: const Text('清除'),
+                isDestructive: true,
+                onPressed: () => Navigator.of(dialogCtx).pop(''),
+              ),
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(dialogCtx).pop(null),
+            ),
+            CelstAlertAction(
+              label: const Text('保存'),
+              isDefault: true,
+              onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text.trim()),
+            ),
+          ],
+        ),
+      );
+      if (result == null) return;
+      if (result.isNotEmpty && !CfIpValidator.isValidIpv4(result)) {
+        if (!mounted) return;
+        CelstToast.show(context, '请输入有效的 IPv4 地址');
+        return;
+      }
+      final ok = await _cfAccel.setCustomIp(result);
+      if (!mounted) return;
+      if (!ok) {
+        CelstToast.show(context, '请输入有效的 IPv4 地址');
+        return;
+      }
+      CelstToast.show(
+        context,
+        result.isEmpty ? '已恢复自动优选节点' : '已设定自定义节点 $result',
+      );
+    } finally {
+      ctrl.dispose();
+    }
+  }
 
   @override
   void initState() {
@@ -1034,6 +1127,69 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                         !_updateManager.shizukuEnabled,
                                       ),
                                     ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: IosSpacing.s24),
+                            ],
+                            if (_showCfAccel) ...[
+                              AnimatedBuilder(
+                                animation: _cfAccel,
+                                builder: (context, _) => CelstGroupedList(
+                                  header: '网络加速',
+                                  children: [
+                                    CelstGroupedRow(
+                                      icon: Icons.bolt_rounded,
+                                      iconBg: p.green,
+                                      title: 'CF 优选 IP 加速',
+                                      subtitle: _cfAccel.statusSubtitle(),
+                                      showChevron: false,
+                                      trailing: Switch.adaptive(
+                                        key: AdvancedSettingsPage
+                                            .cfAccelSwitchKey,
+                                        value: _cfAccel.enabled,
+                                        onChanged: _toggleCfAccel,
+                                      ),
+                                      onTap: () =>
+                                          _toggleCfAccel(!_cfAccel.enabled),
+                                    ),
+                                    if (_cfAccel.enabled) ...[
+                                      CelstGroupedRow(
+                                        key: AdvancedSettingsPage
+                                            .cfAccelProbeKey,
+                                        icon: Icons.speed_rounded,
+                                        iconBg: p.accent,
+                                        title: _cfAccel.probing
+                                            ? '正在优选节点…'
+                                            : '重新测速优选',
+                                        showChevron: !_cfAccel.probing,
+                                        trailing: _cfAccel.probing
+                                            ? const SizedBox(
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : null,
+                                        onTap: _cfAccel.probing
+                                            ? null
+                                            : _runCfProbe,
+                                      ),
+                                      CelstGroupedRow(
+                                        key: AdvancedSettingsPage
+                                            .cfAccelCustomIpKey,
+                                        icon: Icons.dns_rounded,
+                                        iconBg: p.teal,
+                                        title: '自定义优选 IP',
+                                        subtitle: _cfAccel.customIp.isEmpty
+                                            ? '自动选择'
+                                            : _cfAccel.customIp,
+                                        showChevron: true,
+                                        onTap: _editCfCustomIp,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),

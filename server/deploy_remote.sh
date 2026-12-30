@@ -356,6 +356,26 @@ assert "announcement" in data, "announcement key missing: %r" % data
 print("[announcement local OK] active=%s" % bool(data.get("announcement")))
 PY
 
+  echo "Verifying local /api/network/cf-ips and /health cf_acceleration ..."
+  python3 - <<'PY'
+import json, urllib.request
+
+with urllib.request.urlopen("http://127.0.0.1:8000/api/network/cf-ips", timeout=5) as resp:
+    assert resp.status == 200, "cf-ips status=%s" % resp.status
+    data = json.loads(resp.read().decode("utf-8"))
+assert data.get("ok") is True, "cf-ips ok!=True: %r" % data
+assert data.get("enabled") is True, "cf-ips enabled!=True: %r" % data
+ips = data.get("ips") or []
+assert isinstance(ips, list) and len(ips) >= 1, "cf-ips missing ips: %r" % data
+
+with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as resp:
+    assert resp.status == 200, "health status=%s" % resp.status
+    health_data = json.loads(resp.read().decode("utf-8"))
+cf_info = health_data.get("cf_acceleration") or {}
+assert cf_info.get("enabled") is True, "health cf_acceleration not enabled: %r" % cf_info
+print("[cf-ips local OK] count=%d" % len(ips))
+PY
+
   echo "Verifying local /health mail priority routing ..."
   python3 - <<'PY'
 import json, urllib.request

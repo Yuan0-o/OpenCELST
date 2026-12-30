@@ -53,6 +53,7 @@ import validate_pack  # noqa: E402
 from server import announcement  # noqa: E402
 from server import assistant  # noqa: E402
 from server import auth  # noqa: E402
+from server import cf_optimize  # noqa: E402
 from server import community  # noqa: E402
 from server import featured_theme_core  # noqa: E402
 from server import lightweight_tts  # noqa: E402
@@ -1125,7 +1126,14 @@ async def health():
         "auth": auth.auth_health_status(),
         "community": await community.feedback_health_status(),
         "secret_vault": secret_vault.vault_health_status(),
+        "cf_acceleration": cf_optimize.cf_health_summary(),
     }
+
+
+@app.get("/api/network/cf-ips")
+async def get_cf_preferred_ips():
+    """Return curated Cloudflare Anycast IPv4 candidates for native client acceleration."""
+    return JSONResponse(cf_optimize.build_cf_ip_config(), headers=_NO_CACHE_HEADERS)
 
 
 @app.get("/api/llm/probe")

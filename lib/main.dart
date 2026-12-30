@@ -20,6 +20,7 @@ import 'core/fonts/glyph_guard.dart';
 import 'core/history/exam_history_store.dart';
 import 'core/models/celst_paper.dart';
 import 'core/models/exam_result.dart';
+import 'core/network/cf_ip_accelerator.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/update/app_update_manager.dart';
@@ -56,6 +57,9 @@ Future<void> main() async {
     SystemChrome.setSystemUIOverlayStyle(
       celstSystemUiOverlayStyle(initialBrightness),
     );
+  } catch (_) {}
+  try {
+    await CfIpAccelerator.shared.initialize();
   } catch (_) {}
   try {
     configureGlobalAudioContext();
@@ -222,6 +226,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         );
         unawaited(_checkServerAnnouncement(apiBase, force: true));
         if (!kIsWeb) {
+          if (!inTestBinding) {
+            unawaited(
+              CfIpAccelerator.shared.warmupIfNeeded(apiBaseUrl: apiBase),
+            );
+          }
           unawaited(_checkAppUpdateOnStartup());
         }
       }
@@ -264,6 +273,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       }
       final apiBase = _authController.apiBaseUrl;
       if (apiBase.isNotEmpty) {
+        if (!kIsWeb) {
+          unawaited(
+            CfIpAccelerator.shared.warmupIfNeeded(apiBaseUrl: apiBase),
+          );
+        }
         unawaited(_themeController.refreshFeaturedThemeIfStale(apiBase));
       }
       if (_route == _AppRoute.home) {
