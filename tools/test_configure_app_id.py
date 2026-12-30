@@ -209,6 +209,9 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn("self.minSize = NSSize(width: 900, height: 640)", sw_txt)
             self.assertIn('self.title = "OpenCELST"', sw_txt)
             self.assertIn("self.center()", sw_txt)
+            self.assertIn("cv.opencelst.app/notifications", sw_txt)
+            self.assertIn("cv.opencelst.app/updater", sw_txt)
+            self.assertIn("idleSystemSleepDisabled", sw_txt)
 
             # MainMenu.xib
             mm_txt = main_menu.read_text(encoding="utf-8")
@@ -392,6 +395,42 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
             self.assertIn('set(APPLICATION_ID "cv.opencelst.app")', first)
             mod._configure_linux(root, "cv.opencelst.app")
             self.assertEqual(cmake.read_text(encoding="utf-8"), first)
+
+    def test_configure_windows_notifications_and_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="opencelst-win-cfg-") as td:
+            root = Path(td)
+            mod._configure_windows(root, "cv.opencelst.app")
+
+            runner = root / "windows" / "runner"
+            runner.mkdir(parents=True)
+            main_cpp = runner / "main.cpp"
+            main_cpp.write_text('window.Create(L"opencelst", origin, size);\n', encoding="utf-8")
+            cmake = runner / "CMakeLists.txt"
+            cmake.write_text('target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")\n', encoding="utf-8")
+            win_h = runner / "flutter_window.h"
+            win_h.write_text("// template\n", encoding="utf-8")
+            win_cpp = runner / "flutter_window.cpp"
+            win_cpp.write_text("// template\n", encoding="utf-8")
+
+            mod._configure_windows(root, "cv.opencelst.app")
+            snap = {p: p.read_bytes() for p in (main_cpp, cmake, win_h, win_cpp)}
+            mod._configure_windows(root, "cv.opencelst.app")
+            for p, before in snap.items():
+                self.assertEqual(p.read_bytes(), before, f"Not idempotent: {p}")
+
+            self.assertIn('L"OpenCELST"', main_cpp.read_text(encoding="utf-8"))
+            self.assertIn('"shell32.lib"', cmake.read_text(encoding="utf-8"))
+            h_txt = win_h.read_text(encoding="utf-8")
+            self.assertIn("NOTIFYICONDATAW", h_txt)
+            self.assertIn("notify_channel_", h_txt)
+            self.assertIn("updater_channel_", h_txt)
+            cpp_txt = win_cpp.read_text(encoding="utf-8")
+            self.assertIn("Shell_NotifyIconW", cpp_txt)
+            self.assertIn("NIN_BALLOONUSERCLICK", cpp_txt)
+            self.assertIn("SetThreadExecutionState", cpp_txt)
+            self.assertIn("cv.opencelst.app/notifications", cpp_txt)
+            self.assertIn("cv.opencelst.app/updater", cpp_txt)
+            self.assertIn("onNotificationTap", cpp_txt)
 
     def test_android_upgrades_legacy_main_activity_without_save_file_to_downloads(self) -> None:
         with tempfile.TemporaryDirectory(prefix="opencelst-android-upgrade-") as td:

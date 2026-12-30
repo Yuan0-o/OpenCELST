@@ -139,6 +139,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         or "cv.opencelst.app/updater" not in new_content
                         or "saveFileToDownloads" not in new_content
                         or "apkFile.delete()" not in new_content
+                        or "UpdateForegroundService" not in new_content
                     )
                 ):
                     new_content = (
@@ -181,6 +182,8 @@ def _configure_android(root: Path, app_id: str) -> None:
                         '    private val notifyChannelName = "cv.opencelst.app/notifications"\n'
                         '    private val updaterChannelName = "cv.opencelst.app/updater"\n'
                         '    private val notifyChanId = "opencelst_ai_jobs"\n'
+                        '    private val updateNotifyChanId = "opencelst_update_progress"\n'
+                        "    private val updateNotifyId = 2099\n"
                         '    private val notifyPayloadExtra = "opencelst_notify_payload"\n'
                         '    private val shizukuPackage = "moe.shizuku.privileged.api"\n'
                         "    private val shizukuRequestCode = 1043\n"
@@ -318,7 +321,27 @@ def _configure_android(root: Path, app_id: str) -> None:
                         '                        val title = call.argument<String>("title")?.trim().orEmpty()\n'
                         '                        val body = call.argument<String>("body")?.trim().orEmpty()\n'
                         '                        val payload = call.argument<String>("payload")?.trim().orEmpty()\n'
-                        "                        result.success(showLocalNotification(title, body, payload))\n"
+                        '                        val tag = call.argument<String>("tag")?.trim().orEmpty()\n'
+                        "                        result.success(showLocalNotification(title, body, payload, tag))\n"
+                        "                    }\n"
+                        '                    "showProgress" -> {\n'
+                        '                        val title = call.argument<String>("title")?.trim().orEmpty()\n'
+                        '                        val body = call.argument<String>("body")?.trim().orEmpty()\n'
+                        '                        val payload = call.argument<String>("payload")?.trim().orEmpty()\n'
+                        '                        val progress = (call.argument<Number>("progress")?.toInt()) ?: -1\n'
+                        '                        val max = (call.argument<Number>("max")?.toInt()) ?: 100\n'
+                        '                        val indeterminate = call.argument<Boolean>("indeterminate") ?: (progress < 0)\n'
+                        '                        val ongoing = call.argument<Boolean>("ongoing") ?: true\n'
+                        "                        result.success(showProgressNotification(title, body, progress, max, indeterminate, ongoing, payload))\n"
+                        "                    }\n"
+                        '                    "cancel" -> {\n'
+                        '                        val tag = call.argument<String>("tag")?.trim().orEmpty()\n'
+                        '                        if (tag == "app_update") {\n'
+                        "                            try {\n"
+                        "                                NotificationManagerCompat.from(this).cancel(updateNotifyId)\n"
+                        "                            } catch (_: Throwable) {}\n"
+                        "                        }\n"
+                        "                        result.success(true)\n"
                         "                    }\n"
                         "                    else -> result.notImplemented()\n"
                         "                }\n"
@@ -351,6 +374,48 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                        } else {\n"
                         "                            result.success(status)\n"
                         "                        }\n"
+                        "                    }\n"
+                        '                    "startBackgroundUpdateService" -> {\n'
+                        '                        val title = call.argument<String>("title")?.trim().orEmpty()\n'
+                        '                        val body = call.argument<String>("body")?.trim().orEmpty()\n'
+                        '                        val payload = call.argument<String>("payload")?.trim().orEmpty()\n'
+                        '                        val progress = (call.argument<Number>("progress")?.toInt()) ?: -1\n'
+                        '                        val max = (call.argument<Number>("max")?.toInt()) ?: 100\n'
+                        '                        val indeterminate = call.argument<Boolean>("indeterminate") ?: (progress < 0)\n'
+                        "                        try {\n"
+                        "                            val svcIntent = Intent(this, UpdateForegroundService::class.java).apply {\n"
+                        "                                action = UpdateForegroundService.ACTION_START_OR_UPDATE\n"
+                        "                                putExtra(UpdateForegroundService.EXTRA_TITLE, title)\n"
+                        "                                putExtra(UpdateForegroundService.EXTRA_BODY, body)\n"
+                        "                                putExtra(UpdateForegroundService.EXTRA_PROGRESS, progress)\n"
+                        "                                putExtra(UpdateForegroundService.EXTRA_MAX, max)\n"
+                        "                                putExtra(UpdateForegroundService.EXTRA_INDETERMINATE, indeterminate)\n"
+                        "                                putExtra(UpdateForegroundService.EXTRA_PAYLOAD, payload)\n"
+                        "                            }\n"
+                        "                            ContextCompat.startForegroundService(this, svcIntent)\n"
+                        "                            result.success(true)\n"
+                        "                        } catch (_: Throwable) {\n"
+                        "                            showProgressNotification(title, body, progress, max, indeterminate, true, payload)\n"
+                        "                            result.success(false)\n"
+                        "                        }\n"
+                        "                    }\n"
+                        '                    "updateBackgroundUpdateService" -> {\n'
+                        '                        val title = call.argument<String>("title")?.trim().orEmpty()\n'
+                        '                        val body = call.argument<String>("body")?.trim().orEmpty()\n'
+                        '                        val payload = call.argument<String>("payload")?.trim().orEmpty()\n'
+                        '                        val progress = (call.argument<Number>("progress")?.toInt()) ?: -1\n'
+                        '                        val max = (call.argument<Number>("max")?.toInt()) ?: 100\n'
+                        '                        val indeterminate = call.argument<Boolean>("indeterminate") ?: (progress < 0)\n'
+                        "                        result.success(showProgressNotification(title, body, progress, max, indeterminate, true, payload))\n"
+                        "                    }\n"
+                        '                    "stopBackgroundUpdateService" -> {\n'
+                        "                        try {\n"
+                        "                            val stopIntent = Intent(this, UpdateForegroundService::class.java).apply {\n"
+                        "                                action = UpdateForegroundService.ACTION_STOP\n"
+                        "                            }\n"
+                        "                            stopService(stopIntent)\n"
+                        "                        } catch (_: Throwable) {}\n"
+                        "                        result.success(true)\n"
                         "                    }\n"
                         '                    "installApk" -> {\n'
                         '                        val filePath = call.argument<String>("filePath")?.trim().orEmpty()\n'
@@ -508,6 +573,10 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return\n"
                         '            val ch = NotificationChannel(notifyChanId, "OpenCELST 任务通知", NotificationManager.IMPORTANCE_DEFAULT)\n'
                         "            nm.createNotificationChannel(ch)\n"
+                        '            val updateCh = NotificationChannel(updateNotifyChanId, "OpenCELST 后台更新", NotificationManager.IMPORTANCE_LOW).apply {\n'
+                        "                setShowBadge(false)\n"
+                        "            }\n"
+                        "            nm.createNotificationChannel(updateCh)\n"
                         "        }\n"
                         "    }\n\n"
                         "    private fun requestPostNotifications(): Boolean {\n"
@@ -519,16 +588,16 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "        }\n"
                         "        return granted\n"
                         "    }\n\n"
-                        "    private fun showLocalNotification(title: String, body: String, payload: String = \"\"): Boolean {\n"
+                        "    private fun showLocalNotification(title: String, body: String, payload: String = \"\", tag: String = \"\"): Boolean {\n"
                         "        ensureNotifyChannel()\n"
                         "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&\n"
                         "            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {\n"
                         "            return false\n"
                         "        }\n"
                         "        return try {\n"
-                        "            val notifId = nextNotifyId++\n"
+                        '            val notifId = if (tag == "app_update") updateNotifyId else nextNotifyId++\n'
                         "            val tapIntent = Intent(this, MainActivity::class.java).apply {\n"
-                        "                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP\n"
+                        "                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT\n"
                         "                if (payload.isNotEmpty()) putExtra(notifyPayloadExtra, payload)\n"
                         "            }\n"
                         "            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0\n"
@@ -543,6 +612,47 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            NotificationManagerCompat.from(this).notify(notifId, builder.build())\n"
                         "            true\n"
                         "        } catch (_: Exception) {\n"
+                        "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun showProgressNotification(\n"
+                        "        title: String,\n"
+                        "        body: String,\n"
+                        "        progress: Int,\n"
+                        "        max: Int,\n"
+                        "        indeterminate: Boolean,\n"
+                        "        ongoing: Boolean,\n"
+                        "        payload: String\n"
+                        "    ): Boolean {\n"
+                        "        ensureNotifyChannel()\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&\n"
+                        "            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {\n"
+                        "            return false\n"
+                        "        }\n"
+                        "        return try {\n"
+                        '            val effectivePayload = if (payload.isEmpty()) "app_update_progress" else payload\n'
+                        "            val tapIntent = Intent(this, MainActivity::class.java).apply {\n"
+                        "                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT\n"
+                        "                putExtra(notifyPayloadExtra, effectivePayload)\n"
+                        "            }\n"
+                        "            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0\n"
+                        "            val contentIntent = PendingIntent.getActivity(this, updateNotifyId, tapIntent, piFlags)\n"
+                        "            val safeMax = if (max > 0) max else 100\n"
+                        "            val safeProgress = progress.coerceIn(0, safeMax)\n"
+                        "            val builder = NotificationCompat.Builder(this, updateNotifyChanId)\n"
+                        "                .setSmallIcon(applicationInfo.icon)\n"
+                        '                .setContentTitle(if (title.isEmpty()) "OpenCELST 正在更新" else title)\n'
+                        "                .setContentText(body)\n"
+                        "                .setContentIntent(contentIntent)\n"
+                        "                .setOngoing(ongoing)\n"
+                        "                .setOnlyAlertOnce(true)\n"
+                        "                .setSilent(true)\n"
+                        "                .setAutoCancel(!ongoing)\n"
+                        "                .setProgress(safeMax, safeProgress, indeterminate || progress < 0)\n"
+                        "                .setPriority(NotificationCompat.PRIORITY_LOW)\n"
+                        "            NotificationManagerCompat.from(this).notify(updateNotifyId, builder.build())\n"
+                        "            true\n"
+                        "        } catch (_: Throwable) {\n"
                         "            false\n"
                         "        }\n"
                         "    }\n\n"
@@ -901,6 +1011,151 @@ def _configure_android(root: Path, app_id: str) -> None:
                     )
                     receiver_path.write_text(receiver_src, encoding="utf-8")
                     print(f"[Android] UpdateCleanupReceiver -> {receiver_path.relative_to(root)}")
+                    fgs_path = target.parent / "UpdateForegroundService.kt"
+                    fgs_src = (
+                        f"package {app_id}\n\n"
+                        "import android.app.NotificationChannel\n"
+                        "import android.app.NotificationManager\n"
+                        "import android.app.PendingIntent\n"
+                        "import android.app.Service\n"
+                        "import android.content.Context\n"
+                        "import android.content.Intent\n"
+                        "import android.content.pm.ServiceInfo\n"
+                        "import android.net.wifi.WifiManager\n"
+                        "import android.os.Build\n"
+                        "import android.os.IBinder\n"
+                        "import android.os.PowerManager\n"
+                        "import androidx.core.app.NotificationCompat\n"
+                        "import androidx.core.app.NotificationManagerCompat\n\n"
+                        "class UpdateForegroundService : Service() {\n"
+                        "    companion object {\n"
+                        '        const val CHANNEL_ID = "opencelst_update_progress"\n'
+                        "        const val NOTIF_ID = 2099\n"
+                        '        const val ACTION_START_OR_UPDATE = "cv.opencelst.app.action.UPDATE_FGS_START"\n'
+                        '        const val ACTION_STOP = "cv.opencelst.app.action.UPDATE_FGS_STOP"\n'
+                        '        const val EXTRA_TITLE = "title"\n'
+                        '        const val EXTRA_BODY = "body"\n'
+                        '        const val EXTRA_PROGRESS = "progress"\n'
+                        '        const val EXTRA_MAX = "max"\n'
+                        '        const val EXTRA_INDETERMINATE = "indeterminate"\n'
+                        '        const val EXTRA_PAYLOAD = "payload"\n'
+                        '        private const val NOTIFY_PAYLOAD_EXTRA = "opencelst_notify_payload"\n'
+                        "        private const val WAKELOCK_TIMEOUT_MS = 30L * 60L * 1000L\n"
+                        "    }\n\n"
+                        "    private var wakeLock: PowerManager.WakeLock? = null\n"
+                        "    private var wifiLock: WifiManager.WifiLock? = null\n\n"
+                        "    override fun onBind(intent: Intent?): IBinder? = null\n\n"
+                        "    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {\n"
+                        "        if (intent?.action == ACTION_STOP) {\n"
+                        "            releaseLocks()\n"
+                        "            try {\n"
+                        "                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {\n"
+                        "                    stopForeground(STOP_FOREGROUND_REMOVE)\n"
+                        "                } else {\n"
+                        '                    @Suppress("DEPRECATION")\n'
+                        "                    stopForeground(true)\n"
+                        "                }\n"
+                        "            } catch (_: Throwable) {}\n"
+                        "            stopSelf()\n"
+                        "            return START_NOT_STICKY\n"
+                        "        }\n\n"
+                        "        acquireLocks()\n"
+                        "        ensureChannel()\n"
+                        '        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "OpenCELST 正在更新"\n'
+                        '        val body = intent?.getStringExtra(EXTRA_BODY).orEmpty()\n'
+                        "        val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1\n"
+                        "        val max = (intent?.getIntExtra(EXTRA_MAX, 100) ?: 100).coerceAtLeast(1)\n"
+                        "        val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, progress < 0) ?: (progress < 0)\n"
+                        '        val payload = intent?.getStringExtra(EXTRA_PAYLOAD)?.takeIf { it.isNotBlank() } ?: "app_update_progress"\n\n'
+                        "        val tapIntent = Intent(this, MainActivity::class.java).apply {\n"
+                        "            this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT\n"
+                        "            putExtra(NOTIFY_PAYLOAD_EXTRA, payload)\n"
+                        "        }\n"
+                        "        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0\n"
+                        "        val contentIntent = PendingIntent.getActivity(this, NOTIF_ID, tapIntent, piFlags)\n"
+                        "        val notification = NotificationCompat.Builder(this, CHANNEL_ID)\n"
+                        "            .setSmallIcon(applicationInfo.icon)\n"
+                        "            .setContentTitle(title)\n"
+                        "            .setContentText(body)\n"
+                        "            .setContentIntent(contentIntent)\n"
+                        "            .setOngoing(true)\n"
+                        "            .setOnlyAlertOnce(true)\n"
+                        "            .setSilent(true)\n"
+                        "            .setProgress(max, progress.coerceIn(0, max), indeterminate || progress < 0)\n"
+                        "            .setPriority(NotificationCompat.PRIORITY_LOW)\n"
+                        "            .build()\n\n"
+                        "        try {\n"
+                        "            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)\n"
+                        "            } else {\n"
+                        "                startForeground(NOTIF_ID, notification)\n"
+                        "            }\n"
+                        "        } catch (_: Throwable) {\n"
+                        "            try {\n"
+                        "                NotificationManagerCompat.from(this).notify(NOTIF_ID, notification)\n"
+                        "            } catch (_: Throwable) {}\n"
+                        "        }\n"
+                        "        return START_NOT_STICKY\n"
+                        "    }\n\n"
+                        "    override fun onDestroy() {\n"
+                        "        releaseLocks()\n"
+                        "        super.onDestroy()\n"
+                        "    }\n\n"
+                        "    private fun ensureChannel() {\n"
+                        "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n"
+                        "            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return\n"
+                        '            val ch = NotificationChannel(CHANNEL_ID, "OpenCELST 后台更新", NotificationManager.IMPORTANCE_LOW).apply {\n'
+                        "                setShowBadge(false)\n"
+                        "            }\n"
+                        "            nm.createNotificationChannel(ch)\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun acquireLocks() {\n"
+                        "        try {\n"
+                        "            if (wakeLock == null) {\n"
+                        "                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager\n"
+                        '                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:UpdateDownload")?.apply {\n'
+                        "                    setReferenceCounted(false)\n"
+                        "                }\n"
+                        "            }\n"
+                        "            wakeLock?.let { wl ->\n"
+                        "                if (!wl.isHeld) wl.acquire(WAKELOCK_TIMEOUT_MS)\n"
+                        "            }\n"
+                        "        } catch (_: Throwable) {}\n"
+                        "        try {\n"
+                        "            if (wifiLock == null) {\n"
+                        "                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager\n"
+                        "                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {\n"
+                        "                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY\n"
+                        "                } else {\n"
+                        '                    @Suppress("DEPRECATION")\n'
+                        "                    WifiManager.WIFI_MODE_FULL_HIGH_PERF\n"
+                        "                }\n"
+                        '                wifiLock = wm?.createWifiLock(mode, "$packageName:UpdateWifi")?.apply {\n'
+                        "                    setReferenceCounted(false)\n"
+                        "                }\n"
+                        "            }\n"
+                        "            wifiLock?.let { wfl ->\n"
+                        "                if (!wfl.isHeld) wfl.acquire()\n"
+                        "            }\n"
+                        "        } catch (_: Throwable) {}\n"
+                        "    }\n\n"
+                        "    private fun releaseLocks() {\n"
+                        "        try {\n"
+                        "            wakeLock?.let { wl ->\n"
+                        "                if (wl.isHeld) wl.release()\n"
+                        "            }\n"
+                        "        } catch (_: Throwable) {}\n"
+                        "        try {\n"
+                        "            wifiLock?.let { wfl ->\n"
+                        "                if (wfl.isHeld) wfl.release()\n"
+                        "            }\n"
+                        "        } catch (_: Throwable) {}\n"
+                        "    }\n"
+                        "}\n"
+                    )
+                    fgs_path.write_text(fgs_src, encoding="utf-8")
+                    print(f"[Android] UpdateForegroundService -> {fgs_path.relative_to(root)}")
                 if ma.resolve() != target.resolve():
                     old_parent = ma.parent
                     ma.unlink()
@@ -987,6 +1242,9 @@ def _configure_android(root: Path, app_id: str) -> None:
             "android.permission.RECORD_AUDIO",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.REQUEST_INSTALL_PACKAGES",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.WAKE_LOCK",
         ):
             if perm not in mtxt:
                 perms_to_add.append(f'    <uses-permission android:name="{perm}"/>\n')
@@ -1042,6 +1300,16 @@ def _configure_android(root: Path, app_id: str) -> None:
                 '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n'
                 "            </intent-filter>\n"
                 "        </receiver>\n"
+            )
+        if (
+            (android_dir / "app" / "src" / "main" / "kotlin" / pkg_rel / "UpdateForegroundService.kt").is_file()
+            and "UpdateForegroundService" not in mtxt
+        ):
+            providers_to_add.append(
+                "        <service\n"
+                '            android:name=".UpdateForegroundService"\n'
+                '            android:exported="false"\n'
+                '            android:foregroundServiceType="dataSync" />\n'
             )
         if providers_to_add and "</application>" in mtxt:
             mtxt = mtxt.replace(
@@ -1193,7 +1461,7 @@ def _configure_ios(root: Path, app_id: str) -> None:
     app_delegate = ios_dir / "Runner" / "AppDelegate.swift"
     if app_delegate.exists():
         ad_txt = app_delegate.read_text(encoding="utf-8")
-        if "cv.opencelst.app/notifications" not in ad_txt:
+        if "cv.opencelst.app/notifications" not in ad_txt or "showProgress" not in ad_txt:
             swift_src = (
                 "import Flutter\n"
                 "import UIKit\n"
@@ -1226,15 +1494,44 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 '          let title = (args?["title"] as? String) ?? "OpenCELST"\n'
                 '          let body = (args?["body"] as? String) ?? ""\n'
                 '          let payload = (args?["payload"] as? String) ?? ""\n'
+                '          let tag = (args?["tag"] as? String) ?? ""\n'
                 "          let content = UNMutableNotificationContent()\n"
                 "          content.title = title\n"
                 "          content.body = body\n"
                 "          content.sound = .default\n"
                 '          if !payload.isEmpty { content.userInfo = ["payload": payload] }\n'
-                "          let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)\n"
+                "          let identifier = tag.isEmpty ? UUID().uuidString : tag\n"
+                "          let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)\n"
                 "          UNUserNotificationCenter.current().add(req) { err in\n"
                 "            result(err == nil)\n"
                 "          }\n"
+                '        case "showProgress":\n'
+                "          let args = call.arguments as? [String: Any]\n"
+                '          let showPopup = (args?["showPopup"] as? Bool) ?? false\n'
+                "          guard showPopup else {\n"
+                "            result(true)\n"
+                "            return\n"
+                "          }\n"
+                '          let title = (args?["title"] as? String) ?? "OpenCELST"\n'
+                '          let body = (args?["body"] as? String) ?? ""\n'
+                '          let payload = (args?["payload"] as? String) ?? "app_update_progress"\n'
+                '          let tag = (args?["tag"] as? String) ?? "app_update"\n'
+                "          let content = UNMutableNotificationContent()\n"
+                "          content.title = title\n"
+                "          content.body = body\n"
+                '          content.userInfo = ["payload": payload]\n'
+                "          let req = UNNotificationRequest(identifier: tag, content: content, trigger: nil)\n"
+                "          UNUserNotificationCenter.current().add(req) { err in\n"
+                "            result(err == nil)\n"
+                "          }\n"
+                '        case "cancel":\n'
+                "          let args = call.arguments as? [String: Any]\n"
+                '          let tag = (args?["tag"] as? String) ?? ""\n'
+                "          if !tag.isEmpty {\n"
+                "            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [tag])\n"
+                "            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [tag])\n"
+                "          }\n"
+                "          result(true)\n"
                 "        default:\n"
                 "          result(FlutterMethodNotImplemented)\n"
                 "        }\n"
@@ -1429,11 +1726,167 @@ def _configure_macos(root: Path, app_id: str) -> None:
         podfile.write_text(podtxt, encoding="utf-8")
         print(f"[MacOS] {podfile.relative_to(root)} updated (platform :osx, '11.0')")
 
-    # 6. Patch macos/Runner/MainFlutterWindow.swift (desktop default & minimum size + title)
+    # 6. Patch macos/Runner/MainFlutterWindow.swift (desktop default & minimum size + title + notifications)
     win_swift = macos_dir / "Runner" / "MainFlutterWindow.swift"
     if win_swift.exists():
         stxt = win_swift.read_text(encoding="utf-8")
-        if "self.minSize" not in stxt:
+        if "cv.opencelst.app/notifications" not in stxt and "RegisterGeneratedPlugins" in stxt:
+            swift_mac = (
+                "import Cocoa\n"
+                "import FlutterMacOS\n"
+                "import UserNotifications\n\n"
+                "private final class _OpenCelstNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {\n"
+                "  weak var window: NSWindow?\n"
+                "  var channel: FlutterMethodChannel?\n"
+                "  var pendingPayload: String?\n\n"
+                "  func userNotificationCenter(\n"
+                "    _ center: UNUserNotificationCenter,\n"
+                "    willPresent notification: UNNotification,\n"
+                "    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void\n"
+                "  ) {\n"
+                "    if #available(macOS 11.0, *) {\n"
+                "      completionHandler([.banner, .sound])\n"
+                "    } else {\n"
+                "      completionHandler([.alert, .sound])\n"
+                "    }\n"
+                "  }\n\n"
+                "  func userNotificationCenter(\n"
+                "    _ center: UNUserNotificationCenter,\n"
+                "    didReceive response: UNNotificationResponse,\n"
+                "    withCompletionHandler completionHandler: @escaping () -> Void\n"
+                "  ) {\n"
+                '    let payload = (response.notification.request.content.userInfo["payload"] as? String) ?? ""\n'
+                "    DispatchQueue.main.async { [weak self] in\n"
+                "      NSApp.activate(ignoringOtherApps: true)\n"
+                "      self?.window?.deminiaturize(nil)\n"
+                "      self?.window?.makeKeyAndOrderFront(nil)\n"
+                "      if !payload.isEmpty {\n"
+                "        if let ch = self?.channel {\n"
+                '          ch.invokeMethod("onNotificationTap", arguments: payload)\n'
+                "        } else {\n"
+                "          self?.pendingPayload = payload\n"
+                "        }\n"
+                "      }\n"
+                "    }\n"
+                "    completionHandler()\n"
+                "  }\n"
+                "}\n\n"
+                "class MainFlutterWindow: NSWindow {\n"
+                "  private let notifyDelegate = _OpenCelstNotificationDelegate()\n"
+                "  private var notifyChannel: FlutterMethodChannel?\n"
+                "  private var updaterChannel: FlutterMethodChannel?\n"
+                "  private var updateActivity: NSObjectProtocol?\n\n"
+                "  override func awakeFromNib() {\n"
+                "    let flutterViewController = FlutterViewController()\n"
+                "    let windowFrame = self.frame\n"
+                "    self.contentViewController = flutterViewController\n"
+                "    self.setFrame(windowFrame, display: true)\n"
+                "    self.setContentSize(NSSize(width: 1200, height: 780))\n"
+                "    self.minSize = NSSize(width: 900, height: 640)\n"
+                '    self.title = "OpenCELST"\n'
+                "    self.center()\n\n"
+                "    RegisterGeneratedPlugins(registry: flutterViewController)\n\n"
+                "    notifyDelegate.window = self\n"
+                "    UNUserNotificationCenter.current().delegate = notifyDelegate\n\n"
+                '    let nch = FlutterMethodChannel(name: "cv.opencelst.app/notifications", binaryMessenger: flutterViewController.engine.binaryMessenger)\n'
+                "    self.notifyChannel = nch\n"
+                "    self.notifyDelegate.channel = nch\n"
+                "    nch.setMethodCallHandler { [weak self] call, result in\n"
+                "      switch call.method {\n"
+                '      case "requestPermission":\n'
+                "        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in\n"
+                "          result(granted)\n"
+                "        }\n"
+                '      case "getInitialPayload":\n'
+                "        let p = self?.notifyDelegate.pendingPayload\n"
+                "        self?.notifyDelegate.pendingPayload = nil\n"
+                "        result(p)\n"
+                '      case "show":\n'
+                "        let args = call.arguments as? [String: Any]\n"
+                '        let title = (args?["title"] as? String) ?? "OpenCELST"\n'
+                '        let body = (args?["body"] as? String) ?? ""\n'
+                '        let payload = (args?["payload"] as? String) ?? ""\n'
+                '        let tag = (args?["tag"] as? String) ?? ""\n'
+                "        let content = UNMutableNotificationContent()\n"
+                "        content.title = title\n"
+                "        content.body = body\n"
+                "        content.sound = .default\n"
+                '        if !payload.isEmpty { content.userInfo = ["payload": payload] }\n'
+                "        let identifier = tag.isEmpty ? UUID().uuidString : tag\n"
+                "        let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)\n"
+                "        UNUserNotificationCenter.current().add(req) { err in\n"
+                "          result(err == nil)\n"
+                "        }\n"
+                '      case "showProgress":\n'
+                "        let args = call.arguments as? [String: Any]\n"
+                '        let showPopup = (args?["showPopup"] as? Bool) ?? false\n'
+                "        guard showPopup else {\n"
+                "          result(true)\n"
+                "          return\n"
+                "        }\n"
+                '        let title = (args?["title"] as? String) ?? "OpenCELST"\n'
+                '        let body = (args?["body"] as? String) ?? ""\n'
+                '        let payload = (args?["payload"] as? String) ?? "app_update_progress"\n'
+                '        let tag = (args?["tag"] as? String) ?? "app_update"\n'
+                "        let content = UNMutableNotificationContent()\n"
+                "        content.title = title\n"
+                "        content.body = body\n"
+                '        content.userInfo = ["payload": payload]\n'
+                "        let req = UNNotificationRequest(identifier: tag, content: content, trigger: nil)\n"
+                "        UNUserNotificationCenter.current().add(req) { err in\n"
+                "          result(err == nil)\n"
+                "        }\n"
+                '      case "cancel":\n'
+                "        let args = call.arguments as? [String: Any]\n"
+                '        let tag = (args?["tag"] as? String) ?? ""\n'
+                "        if !tag.isEmpty {\n"
+                "          UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [tag])\n"
+                "          UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [tag])\n"
+                "        }\n"
+                "        result(true)\n"
+                "      default:\n"
+                "        result(FlutterMethodNotImplemented)\n"
+                "      }\n"
+                "    }\n\n"
+                '    let uch = FlutterMethodChannel(name: "cv.opencelst.app/updater", binaryMessenger: flutterViewController.engine.binaryMessenger)\n'
+                "    self.updaterChannel = uch\n"
+                "    uch.setMethodCallHandler { [weak self] call, result in\n"
+                "      switch call.method {\n"
+                '      case "startBackgroundUpdateService":\n'
+                "        if self?.updateActivity == nil {\n"
+                '          self?.updateActivity = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "OpenCELST update download")\n'
+                "        }\n"
+                "        result(true)\n"
+                '      case "updateBackgroundUpdateService":\n'
+                "        result(true)\n"
+                '      case "stopBackgroundUpdateService":\n'
+                "        if let act = self?.updateActivity {\n"
+                "          ProcessInfo.processInfo.endActivity(act)\n"
+                "          self?.updateActivity = nil\n"
+                "        }\n"
+                "        result(true)\n"
+                '      case "setKeepAwake":\n'
+                "        let enabled = (call.arguments as? Bool) ?? false\n"
+                "        if enabled {\n"
+                "          if self?.updateActivity == nil {\n"
+                '            self?.updateActivity = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "OpenCELST update download")\n'
+                "          }\n"
+                "        } else if let act = self?.updateActivity {\n"
+                "          ProcessInfo.processInfo.endActivity(act)\n"
+                "          self?.updateActivity = nil\n"
+                "        }\n"
+                "        result(true)\n"
+                "      default:\n"
+                "        result(FlutterMethodNotImplemented)\n"
+                "      }\n"
+                "    }\n\n"
+                "    super.awakeFromNib()\n"
+                "  }\n"
+                "}\n"
+            )
+            win_swift.write_text(swift_mac, encoding="utf-8")
+            print(f"[MacOS] {win_swift.relative_to(root)} updated (1200x780, min 900x640, centered, notifications)")
+        elif "self.minSize" not in stxt:
             marker = "self.setFrame(windowFrame, display: true)"
             if marker in stxt:
                 snippet = (
@@ -1462,6 +1915,357 @@ def _configure_macos(root: Path, app_id: str) -> None:
         if new_xtxt != xtxt:
             main_menu.write_text(new_xtxt, encoding="utf-8")
             print(f"[MacOS] {main_menu.relative_to(root)} updated (menu titles -> OpenCELST)")
+
+
+def _configure_windows(root: Path, app_id: str) -> None:
+    _ = app_id
+    win_dir = root / "windows"
+    if not win_dir.exists():
+        return
+    runner_dir = win_dir / "runner"
+    if not runner_dir.exists():
+        return
+
+    # 1. Window title in main.cpp
+    main_cpp = runner_dir / "main.cpp"
+    if main_cpp.exists():
+        mtxt = main_cpp.read_text(encoding="utf-8")
+        new_mtxt = mtxt.replace('L"opencelst"', 'L"OpenCELST"')
+        if new_mtxt != mtxt:
+            main_cpp.write_text(new_mtxt, encoding="utf-8")
+            print(f"[Windows] {main_cpp.relative_to(root)} updated (title -> OpenCELST)")
+
+    # 2. Ensure shell32.lib is linked for Shell_NotifyIconW
+    cmake_path = runner_dir / "CMakeLists.txt"
+    if cmake_path.exists():
+        ctxt = cmake_path.read_text(encoding="utf-8")
+        if '"shell32.lib"' not in ctxt and "shell32.lib" not in ctxt:
+            marker = 'target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")'
+            if marker in ctxt:
+                ctxt = ctxt.replace(
+                    marker,
+                    marker + '\ntarget_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")',
+                    1,
+                )
+            else:
+                ctxt = ctxt.rstrip() + '\ntarget_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")\n'
+            cmake_path.write_text(ctxt, encoding="utf-8")
+            print(f"[Windows] {cmake_path.relative_to(root)} linked shell32.lib")
+
+    # 3. Patch flutter_window.h & flutter_window.cpp with tray/toast notifications & keep-awake channels
+    win_h = runner_dir / "flutter_window.h"
+    win_cpp = runner_dir / "flutter_window.cpp"
+    if win_h.exists() and win_cpp.exists():
+        cpp_existing = win_cpp.read_text(encoding="utf-8")
+        if "cv.opencelst.app/notifications" not in cpp_existing:
+            header_src = (
+                "#ifndef RUNNER_FLUTTER_WINDOW_H_\n"
+                "#define RUNNER_FLUTTER_WINDOW_H_\n\n"
+                "#include <flutter/dart_project.h>\n"
+                "#include <flutter/encodable_value.h>\n"
+                "#include <flutter/flutter_view_controller.h>\n"
+                "#include <flutter/method_channel.h>\n"
+                "#include <flutter/standard_method_codec.h>\n"
+                "#include <shellapi.h>\n\n"
+                "#include <memory>\n"
+                "#include <string>\n\n"
+                '#include "win32_window.h"\n\n'
+                "// A window that hosts a Flutter view plus tray/toast notifications and keep-awake.\n"
+                "class FlutterWindow : public Win32Window {\n"
+                " public:\n"
+                "  // Creates a new FlutterWindow hosting a Flutter view running |project|.\n"
+                "  explicit FlutterWindow(const flutter::DartProject& project);\n"
+                "  virtual ~FlutterWindow();\n\n"
+                " protected:\n"
+                "  // Win32Window:\n"
+                "  bool OnCreate() override;\n"
+                "  void OnDestroy() override;\n"
+                "  LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,\n"
+                "                         LPARAM const lparam) noexcept override;\n\n"
+                " private:\n"
+                "  void ShowOrUpdateTrayNotification(const std::string& title,\n"
+                "                                    const std::string& body,\n"
+                "                                    const std::string& payload,\n"
+                "                                    bool show_popup,\n"
+                "                                    bool silent);\n"
+                "  void RemoveTrayNotification();\n"
+                "  void SetKeepAwake(bool enabled);\n\n"
+                "  // The project to run.\n"
+                "  flutter::DartProject project_;\n\n"
+                "  // The Flutter instance hosted by this window.\n"
+                "  std::unique_ptr<flutter::FlutterViewController> flutter_controller_;\n"
+                "  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>\n"
+                "      notify_channel_;\n"
+                "  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>\n"
+                "      updater_channel_;\n"
+                "  NOTIFYICONDATAW tray_nid_{};\n"
+                "  bool tray_icon_added_ = false;\n"
+                "  bool keep_awake_ = false;\n"
+                "  std::string last_notify_payload_;\n"
+                "  std::string pending_notify_payload_;\n"
+                "};\n\n"
+                "#endif  // RUNNER_FLUTTER_WINDOW_H_\n"
+            )
+            cpp_src = (
+                '#include "flutter_window.h"\n\n'
+                "#include <optional>\n\n"
+                '#include "flutter/generated_plugin_registrant.h"\n'
+                '#include "resource.h"\n\n'
+                "namespace {\n"
+                "constexpr UINT kUpdateTrayCallbackMessage = WM_APP + 101;\n"
+                "constexpr UINT kUpdateTrayIconId = 1;\n\n"
+                "std::wstring Utf8ToWide(const std::string& utf8) {\n"
+                "  if (utf8.empty()) return std::wstring();\n"
+                "  const int src_len = static_cast<int>(utf8.size());\n"
+                "  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), src_len,\n"
+                "                                           nullptr, 0);\n"
+                "  if (needed <= 0) return std::wstring();\n"
+                "  std::wstring out(static_cast<size_t>(needed), L'\\0');\n"
+                "  ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), src_len, out.data(), needed);\n"
+                "  return out;\n"
+                "}\n\n"
+                "void CopyWideTruncated(wchar_t* dest, size_t dest_count,\n"
+                "                       const std::wstring& src) {\n"
+                "  if (dest_count == 0) return;\n"
+                "  wcsncpy_s(dest, dest_count, src.c_str(), _TRUNCATE);\n"
+                "}\n\n"
+                "std::string ReadStringArg(const flutter::EncodableMap* args,\n"
+                "                          const char* key) {\n"
+                "  if (!args) return std::string();\n"
+                "  const auto it = args->find(flutter::EncodableValue(key));\n"
+                "  if (it == args->end()) return std::string();\n"
+                "  if (const auto* s = std::get_if<std::string>(&it->second)) {\n"
+                "    return *s;\n"
+                "  }\n"
+                "  return std::string();\n"
+                "}\n\n"
+                "bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,\n"
+                "                 bool fallback) {\n"
+                "  if (!args) return fallback;\n"
+                "  const auto it = args->find(flutter::EncodableValue(key));\n"
+                "  if (it == args->end()) return fallback;\n"
+                "  if (const auto* b = std::get_if<bool>(&it->second)) {\n"
+                "    return *b;\n"
+                "  }\n"
+                "  return fallback;\n"
+                "}\n"
+                "}  // namespace\n\n"
+                "FlutterWindow::FlutterWindow(const flutter::DartProject& project)\n"
+                "    : project_(project) {}\n\n"
+                "FlutterWindow::~FlutterWindow() {}\n\n"
+                "void FlutterWindow::ShowOrUpdateTrayNotification(const std::string& title,\n"
+                "                                                 const std::string& body,\n"
+                "                                                 const std::string& payload,\n"
+                "                                                 bool show_popup,\n"
+                "                                                 bool silent) {\n"
+                "  HWND hwnd = GetHandle();\n"
+                "  if (!hwnd) return;\n"
+                "  if (!payload.empty()) {\n"
+                "    last_notify_payload_ = payload;\n"
+                "  }\n"
+                "  const std::wstring wtitle = Utf8ToWide(title.empty() ? \"OpenCELST\" : title);\n"
+                "  const std::wstring wbody = Utf8ToWide(body);\n"
+                "  std::wstring wtip = wtitle;\n"
+                "  if (!wbody.empty()) {\n"
+                "    wtip += L\" - \";\n"
+                "    wtip += wbody;\n"
+                "  }\n\n"
+                "  ZeroMemory(&tray_nid_, sizeof(tray_nid_));\n"
+                "  tray_nid_.cbSize = sizeof(NOTIFYICONDATAW);\n"
+                "  tray_nid_.hWnd = hwnd;\n"
+                "  tray_nid_.uID = kUpdateTrayIconId;\n"
+                "  tray_nid_.uCallbackMessage = kUpdateTrayCallbackMessage;\n"
+                "  HICON icon = ::LoadIconW(::GetModuleHandleW(nullptr),\n"
+                "                           MAKEINTRESOURCEW(IDI_APP_ICON));\n"
+                "  if (!icon) {\n"
+                "    icon = ::LoadIconW(nullptr, IDI_APPLICATION);\n"
+                "  }\n"
+                "  tray_nid_.hIcon = icon;\n"
+                "  tray_nid_.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;\n"
+                "  CopyWideTruncated(tray_nid_.szTip, _countof(tray_nid_.szTip), wtip);\n"
+                "  if (show_popup) {\n"
+                "    tray_nid_.uFlags |= NIF_INFO;\n"
+                "    tray_nid_.dwInfoFlags = silent ? (NIIF_INFO | NIIF_NOSOUND) : NIIF_INFO;\n"
+                "    CopyWideTruncated(tray_nid_.szInfoTitle, _countof(tray_nid_.szInfoTitle),\n"
+                "                      wtitle);\n"
+                "    CopyWideTruncated(tray_nid_.szInfo, _countof(tray_nid_.szInfo), wbody);\n"
+                "  }\n\n"
+                "  if (!tray_icon_added_) {\n"
+                "    if (::Shell_NotifyIconW(NIM_ADD, &tray_nid_)) {\n"
+                "      tray_icon_added_ = true;\n"
+                "    } else if (::Shell_NotifyIconW(NIM_MODIFY, &tray_nid_)) {\n"
+                "      tray_icon_added_ = true;\n"
+                "    }\n"
+                "  } else {\n"
+                "    ::Shell_NotifyIconW(NIM_MODIFY, &tray_nid_);\n"
+                "  }\n"
+                "}\n\n"
+                "void FlutterWindow::RemoveTrayNotification() {\n"
+                "  if (!tray_icon_added_) return;\n"
+                "  ::Shell_NotifyIconW(NIM_DELETE, &tray_nid_);\n"
+                "  tray_icon_added_ = false;\n"
+                "  ZeroMemory(&tray_nid_, sizeof(tray_nid_));\n"
+                "}\n\n"
+                "void FlutterWindow::SetKeepAwake(bool enabled) {\n"
+                "  if (enabled) {\n"
+                "    ::SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);\n"
+                "    keep_awake_ = true;\n"
+                "  } else if (keep_awake_) {\n"
+                "    ::SetThreadExecutionState(ES_CONTINUOUS);\n"
+                "    keep_awake_ = false;\n"
+                "  }\n"
+                "}\n\n"
+                "bool FlutterWindow::OnCreate() {\n"
+                "  if (!Win32Window::OnCreate()) {\n"
+                "    return false;\n"
+                "  }\n\n"
+                "  RECT frame = GetClientArea();\n\n"
+                "  // The size here must match the window dimensions to avoid unnecessary surface\n"
+                "  // creation / destruction in the startup path.\n"
+                "  flutter_controller_ = std::make_unique<flutter::FlutterViewController>(\n"
+                "      frame.right - frame.left, frame.bottom - frame.top, project_);\n"
+                "  // Ensure that basic setup of the controller was successful.\n"
+                "  if (!flutter_controller_->engine() || !flutter_controller_->view()) {\n"
+                "    return false;\n"
+                "  }\n"
+                "  RegisterPlugins(flutter_controller_->engine());\n\n"
+                "  notify_channel_ =\n"
+                "      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(\n"
+                "          flutter_controller_->engine()->messenger(),\n"
+                '          "cv.opencelst.app/notifications",\n'
+                "          &flutter::StandardMethodCodec::GetInstance());\n"
+                "  notify_channel_->SetMethodCallHandler(\n"
+                "      [this](const flutter::MethodCall<flutter::EncodableValue>& call,\n"
+                "             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>\n"
+                "                 result) {\n"
+                "        const std::string& method = call.method_name();\n"
+                '        if (method == "requestPermission") {\n'
+                "          result->Success(flutter::EncodableValue(true));\n"
+                '        } else if (method == "getInitialPayload") {\n'
+                "          if (pending_notify_payload_.empty()) {\n"
+                "            result->Success(flutter::EncodableValue());\n"
+                "          } else {\n"
+                "            std::string p = std::move(pending_notify_payload_);\n"
+                "            pending_notify_payload_.clear();\n"
+                "            result->Success(flutter::EncodableValue(p));\n"
+                "          }\n"
+                '        } else if (method == "show") {\n'
+                "          const auto* args =\n"
+                "              std::get_if<flutter::EncodableMap>(call.arguments());\n"
+                '          ShowOrUpdateTrayNotification(ReadStringArg(args, "title"),\n'
+                '                                       ReadStringArg(args, "body"),\n'
+                '                                       ReadStringArg(args, "payload"),\n'
+                "                                       true, false);\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                '        } else if (method == "showProgress") {\n'
+                "          const auto* args =\n"
+                "              std::get_if<flutter::EncodableMap>(call.arguments());\n"
+                '          const bool show_popup = ReadBoolArg(args, "showPopup", false);\n'
+                '          ShowOrUpdateTrayNotification(ReadStringArg(args, "title"),\n'
+                '                                       ReadStringArg(args, "body"),\n'
+                '                                       ReadStringArg(args, "payload"),\n'
+                "                                       show_popup, true);\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                '        } else if (method == "cancel") {\n'
+                "          RemoveTrayNotification();\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                "        } else {\n"
+                "          result->NotImplemented();\n"
+                "        }\n"
+                "      });\n\n"
+                "  updater_channel_ =\n"
+                "      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(\n"
+                "          flutter_controller_->engine()->messenger(),\n"
+                '          "cv.opencelst.app/updater",\n'
+                "          &flutter::StandardMethodCodec::GetInstance());\n"
+                "  updater_channel_->SetMethodCallHandler(\n"
+                "      [this](const flutter::MethodCall<flutter::EncodableValue>& call,\n"
+                "             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>\n"
+                "                 result) {\n"
+                "        const std::string& method = call.method_name();\n"
+                '        if (method == "startBackgroundUpdateService") {\n'
+                "          SetKeepAwake(true);\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                '        } else if (method == "updateBackgroundUpdateService") {\n'
+                "          result->Success(flutter::EncodableValue(true));\n"
+                '        } else if (method == "stopBackgroundUpdateService") {\n'
+                "          SetKeepAwake(false);\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                '        } else if (method == "setKeepAwake") {\n'
+                "          bool enabled = false;\n"
+                "          if (const auto* b = std::get_if<bool>(call.arguments())) {\n"
+                "            enabled = *b;\n"
+                "          }\n"
+                "          SetKeepAwake(enabled);\n"
+                "          result->Success(flutter::EncodableValue(true));\n"
+                "        } else {\n"
+                "          result->NotImplemented();\n"
+                "        }\n"
+                "      });\n\n"
+                "  SetChildContent(flutter_controller_->view()->GetNativeWindow());\n\n"
+                "  flutter_controller_->engine()->SetNextFrameCallback([&]() {\n"
+                "    this->Show();\n"
+                "  });\n\n"
+                "  // Flutter can complete the first frame before the \"show window\" callback is\n"
+                "  // registered. The following call ensures a frame is pending to ensure the\n"
+                "  // window is shown. It is a no-op if the first frame hasn't completed yet.\n"
+                "  flutter_controller_->ForceRedraw();\n\n"
+                "  return true;\n"
+                "}\n\n"
+                "void FlutterWindow::OnDestroy() {\n"
+                "  RemoveTrayNotification();\n"
+                "  SetKeepAwake(false);\n"
+                "  notify_channel_.reset();\n"
+                "  updater_channel_.reset();\n"
+                "  if (flutter_controller_) {\n"
+                "    flutter_controller_ = nullptr;\n"
+                "  }\n\n"
+                "  Win32Window::OnDestroy();\n"
+                "}\n\n"
+                "LRESULT\n"
+                "FlutterWindow::MessageHandler(HWND hwnd, UINT const message,\n"
+                "                              WPARAM const wparam,\n"
+                "                              LPARAM const lparam) noexcept {\n"
+                "  // Give Flutter, including plugins, an opportunity to handle window messages.\n"
+                "  if (flutter_controller_) {\n"
+                "    std::optional<LRESULT> result =\n"
+                "        flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,\n"
+                "                                                      lparam);\n"
+                "    if (result) {\n"
+                "      return *result;\n"
+                "    }\n"
+                "  }\n\n"
+                "  switch (message) {\n"
+                "    case WM_FONTCHANGE:\n"
+                "      flutter_controller_->engine()->ReloadSystemFonts();\n"
+                "      break;\n"
+                "    case kUpdateTrayCallbackMessage: {\n"
+                "      const UINT evt = static_cast<UINT>(LOWORD(lparam));\n"
+                "      if (evt == NIN_BALLOONUSERCLICK || evt == WM_LBUTTONUP ||\n"
+                "          evt == WM_LBUTTONDBLCLK) {\n"
+                "        if (::IsIconic(hwnd)) {\n"
+                "          ::ShowWindow(hwnd, SW_RESTORE);\n"
+                "        } else {\n"
+                "          ::ShowWindow(hwnd, SW_SHOW);\n"
+                "        }\n"
+                "        ::SetForegroundWindow(hwnd);\n"
+                "        ::BringWindowToTop(hwnd);\n"
+                "        if (notify_channel_ && !last_notify_payload_.empty()) {\n"
+                "          notify_channel_->InvokeMethod(\n"
+                '              "onNotificationTap",\n'
+                "              std::make_unique<flutter::EncodableValue>(\n"
+                "                  last_notify_payload_));\n"
+                "        }\n"
+                "      }\n"
+                "      return 0;\n"
+                "    }\n"
+                "  }\n\n"
+                "  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);\n"
+                "}\n"
+            )
+            win_h.write_text(header_src, encoding="utf-8")
+            win_cpp.write_text(cpp_src, encoding="utf-8")
+            print(f"[Windows] {win_cpp.relative_to(root)} updated (notifications + keep-awake channels)")
 
 
 def _configure_linux(root: Path, app_id: str) -> None:
@@ -1502,6 +2306,7 @@ def main() -> int:
     _configure_android(root, app_id)
     _configure_ios(root, app_id)
     _configure_macos(root, app_id)
+    _configure_windows(root, app_id)
     _configure_linux(root, app_id)
     return 0
 

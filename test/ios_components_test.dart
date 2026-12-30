@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:opencelst/ui/ios/ios_ui.dart';
@@ -1065,6 +1066,96 @@ void main() {
       expect(find.text('Root:1'), findsOneWidget, reason: '${spec.label}: interrupt root state');
       expect(tester.takeException(), isNull, reason: spec.label);
     }
+  });
+
+  testWidgets(
+      'Windows mouse clicks work on full button capsule edges with micro-jitter inside scrollables',
+      (tester) async {
+    const behavior = CelstScrollBehavior();
+    expect(behavior.dragDevices, isNot(contains(PointerDeviceKind.mouse)));
+
+    var filledTaps = 0;
+    var glassTaps = 0;
+    var tintedTaps = 0;
+    var elevatedTaps = 0;
+    var outlinedTaps = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        scrollBehavior: behavior,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                GlassButton(
+                  key: const ValueKey('win-filled'),
+                  variant: GlassButtonVariant.filled,
+                  onPressed: () => filledTaps++,
+                  child: const Text('确认'),
+                ),
+                const SizedBox(height: 16),
+                GlassButton(
+                  key: const ValueKey('win-glass'),
+                  variant: GlassButtonVariant.glass,
+                  onPressed: () => glassTaps++,
+                  child: const Text('取消'),
+                ),
+                const SizedBox(height: 16),
+                GlassButton(
+                  key: const ValueKey('win-tinted'),
+                  variant: GlassButtonVariant.filled,
+                  tintColor: const Color(0xFF34C759),
+                  onPressed: () => tintedTaps++,
+                  child: const Text('开始'),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  key: const ValueKey('win-elevated'),
+                  onPressed: () => elevatedTaps++,
+                  child: const Text('提交'),
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton(
+                  key: const ValueKey('win-outlined'),
+                  onPressed: () => outlinedTaps++,
+                  child: const Text('更多'),
+                ),
+                const SizedBox(height: 900),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> mouseClickEdgeWithJitter(Key key) async {
+      final rect = tester.getRect(find.byKey(key));
+      final edge = Offset(rect.left + 12, rect.top + 8);
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.down(edge);
+      await tester.pump();
+      await gesture.moveTo(edge + const Offset(3, 3));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await mouseClickEdgeWithJitter(const ValueKey('win-filled'));
+    await mouseClickEdgeWithJitter(const ValueKey('win-glass'));
+    await mouseClickEdgeWithJitter(const ValueKey('win-tinted'));
+    await mouseClickEdgeWithJitter(const ValueKey('win-elevated'));
+    await mouseClickEdgeWithJitter(const ValueKey('win-outlined'));
+
+    expect(filledTaps, 1);
+    expect(glassTaps, 1);
+    expect(tintedTaps, 1);
+    expect(elevatedTaps, 1);
+    expect(outlinedTaps, 1);
+    expect(tester.takeException(), isNull);
   });
 }
 

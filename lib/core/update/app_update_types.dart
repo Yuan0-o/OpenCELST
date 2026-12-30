@@ -49,28 +49,39 @@ class UpdateDownloadCancelledException implements Exception {
   String toString() => '已取消下载更新';
 }
 
+const String kAppUpdateNotificationTag = 'app_update';
+const String kAppUpdateProgressPayload = 'app_update_progress';
+const String kAppUpdateReadyPayload = 'app_update_ready';
+
 /// Cancellation token passed to [downloadUpdatePackage].
 class UpdateCancelToken {
   bool _cancelled = false;
-  VoidCallback? _onCancel;
+  final List<VoidCallback> _listeners = <VoidCallback>[];
 
   bool get isCancelled => _cancelled;
 
   void attach(VoidCallback onCancel) {
-    _onCancel = onCancel;
     if (_cancelled) {
       try {
         onCancel();
       } catch (_) {}
+      return;
     }
+    if (!_listeners.contains(onCancel)) {
+      _listeners.add(onCancel);
+    }
+  }
+
+  void detach(VoidCallback onCancel) {
+    _listeners.remove(onCancel);
   }
 
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
-    final cb = _onCancel;
-    _onCancel = null;
-    if (cb != null) {
+    final snapshot = List<VoidCallback>.from(_listeners);
+    _listeners.clear();
+    for (final cb in snapshot) {
       try {
         cb();
       } catch (_) {}

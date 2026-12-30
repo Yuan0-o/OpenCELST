@@ -771,10 +771,17 @@ jobs:
           channel: stable
           cache: true
       - name: Generate Windows platform files
+        shell: pwsh
         run: |
           flutter create --platforms=windows --org cv.opencelst --project-name opencelst .
           Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
           Copy-Item -Force "assets\brand\app_icon.ico" "windows\runner\resources\app_icon.ico"
+          if (Get-Command python -ErrorAction SilentlyContinue) {
+            python tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          } else {
+            py -3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          }
+          if ($LASTEXITCODE -ne 0) { throw "configure_app_id.py failed with exit code $LASTEXITCODE" }
       - run: flutter pub get
       - name: Build Windows Release EXE
         run: |

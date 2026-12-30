@@ -24,9 +24,37 @@ Future<String> downloadUpdatePackage({
   UpdateCancelToken? cancelToken,
   http.Client? client,
   String? directoryOverride,
+  int maxRetries = 8,
+  Duration retryDelay = const Duration(seconds: 1),
+  Duration maxRetryDelay = const Duration(seconds: 8),
+  Duration connectTimeout = const Duration(seconds: 25),
+  Duration stallTimeout = const Duration(seconds: 20),
+  void Function(String host)? onTransportFailure,
+  void Function()? onVerifying,
+  bool bypassCfAfterFailures = true,
 }) async {
   throw UnsupportedError('Web 版无需下载安装包');
 }
+
+Future<void> startUpdateBackgroundTask({
+  required String title,
+  required String body,
+  int? progress,
+  int max = 100,
+  bool indeterminate = false,
+  String? payload,
+}) async {}
+
+Future<void> updateUpdateBackgroundTask({
+  required String title,
+  required String body,
+  int? progress,
+  int max = 100,
+  bool indeterminate = false,
+  String? payload,
+}) async {}
+
+Future<void> stopUpdateBackgroundTask() async {}
 
 Future<UpdateInstallResult> installDownloadedUpdate({
   required String filePath,

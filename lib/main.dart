@@ -24,6 +24,7 @@ import 'core/network/cf_ip_accelerator.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/papers/paper_repository.dart';
 import 'core/update/app_update_manager.dart';
+import 'core/update/app_update_types.dart';
 import 'core/update/external_url_opener.dart';
 import 'core/video/mpv_env.dart';
 import 'core/xfyun/celst_evaluator.dart';
@@ -162,6 +163,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   bool _updateCheckStarted = false;
   bool _updateDialogShowing = false;
   bool _pendingUpdatePrompt = false;
+  bool _pendingNotificationUpdateDialog = false;
   Timer? _sessionWatchdogTimer;
 
   void _startSessionWatchdog() {
@@ -242,10 +244,26 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   void _handleNotificationPayload(String payload) {
     final trimmed = payload.trim();
     if (trimmed.isEmpty) return;
-    if (trimmed == 'app_update_ready') {
-      if (mounted && _route == _AppRoute.home) {
-        _openPendingUpdateDialogNow();
+    if (trimmed == kAppUpdateReadyPayload ||
+        trimmed == kAppUpdateProgressPayload) {
+      if (!mounted) return;
+      if (_isInActiveExam) {
+        _pendingNotificationUpdateDialog = true;
+        return;
       }
+      final ctx = _navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted) {
+        _pendingNotificationUpdateDialog = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_pendingNotificationUpdateDialog) return;
+          if (_isInActiveExam) return;
+          _pendingNotificationUpdateDialog = false;
+          _openPendingUpdateDialogNow();
+        });
+        return;
+      }
+      _pendingNotificationUpdateDialog = false;
+      _openPendingUpdateDialogNow();
       return;
     }
     _notificationPayloadNotifier.value = trimmed;
@@ -260,7 +278,16 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _assistantController.setAppLifecycleState(state);
+    _updateManager.setAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
+      if (_pendingNotificationUpdateDialog && !_isInActiveExam) {
+        _pendingNotificationUpdateDialog = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_isInActiveExam) {
+            _openPendingUpdateDialogNow();
+          }
+        });
+      }
       if (_authController.isAuthenticated) {
         unawaited(
           _authController.verifySessionIfNeeded(

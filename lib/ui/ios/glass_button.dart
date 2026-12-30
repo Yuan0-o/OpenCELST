@@ -160,11 +160,7 @@ class GlassButton extends StatelessWidget {
                                   ),
                                 ],
                         ),
-                        child: Center(
-                          widthFactor: 1.0,
-                          heightFactor: 1.0,
-                          child: c,
-                        ),
+                        child: c,
                       ),
                     );
                   },

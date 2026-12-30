@@ -173,45 +173,47 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     return Stack(
       fit: StackFit.expand,
       children: [
-        RepaintBoundary(
-          key: const ValueKey('celst-ambient-mesh'),
-          child: ValueListenableBuilder<double>(
-            valueListenable: _elapsed,
-            builder: (context, elapsedSec, _) {
-              return CustomPaint(
-                painter: _AmbientMeshPainter(
-                  elapsedSec: elapsedSec,
-                  isDark: p.isDark,
-                  baseBg: p.canvasBg,
-                  blue: p.ambientBlob1 ?? p.accent,
-                  indigo: p.ambientBlob2 ?? p.indigo,
-                  teal: p.ambientBlob3 ?? p.teal,
-                  accent4: p.ambientBlob4 ??
-                      (p.isDark ? IosColors.brandBlue : p.pink),
-                  showLanterns: showLanterns,
-                  showEmbers: showEmbers,
-                  showFireworks: showFireworks,
-                  showSnow: showSnow,
-                  showPetals: showPetals,
-                  showStars: showStars,
-                  showAurora: showAurora,
-                  showConfetti: showConfetti,
-                  showBubbles: showBubbles,
-                  animateEffects: _running,
-                  fireworksConfig: p.featuredFireworks,
-                  particlesConfig: p.featuredParticles,
-                  crimsonBase: p.isDark
-                      ? IosColors.systemRedDark
-                      : IosColors.systemRedLight,
-                  amberBase: p.isDark
-                      ? IosColors.systemOrangeDark
-                      : IosColors.systemOrangeLight,
-                  accentBase: p.accent,
-                ),
-                isComplex: true,
-                willChange: _running,
-              );
-            },
+        IgnorePointer(
+          child: RepaintBoundary(
+            key: const ValueKey('celst-ambient-mesh'),
+            child: ValueListenableBuilder<double>(
+              valueListenable: _elapsed,
+              builder: (context, elapsedSec, _) {
+                return CustomPaint(
+                  painter: _AmbientMeshPainter(
+                    elapsedSec: elapsedSec,
+                    isDark: p.isDark,
+                    baseBg: p.canvasBg,
+                    blue: p.ambientBlob1 ?? p.accent,
+                    indigo: p.ambientBlob2 ?? p.indigo,
+                    teal: p.ambientBlob3 ?? p.teal,
+                    accent4: p.ambientBlob4 ??
+                        (p.isDark ? IosColors.brandBlue : p.pink),
+                    showLanterns: showLanterns,
+                    showEmbers: showEmbers,
+                    showFireworks: showFireworks,
+                    showSnow: showSnow,
+                    showPetals: showPetals,
+                    showStars: showStars,
+                    showAurora: showAurora,
+                    showConfetti: showConfetti,
+                    showBubbles: showBubbles,
+                    animateEffects: _running,
+                    fireworksConfig: p.featuredFireworks,
+                    particlesConfig: p.featuredParticles,
+                    crimsonBase: p.isDark
+                        ? IosColors.systemRedDark
+                        : IosColors.systemRedLight,
+                    amberBase: p.isDark
+                        ? IosColors.systemOrangeDark
+                        : IosColors.systemOrangeLight,
+                    accentBase: p.accent,
+                  ),
+                  isComplex: true,
+                  willChange: _running,
+                );
+              },
+            ),
           ),
         ),
         if (bgConfig != null && bgImageUrl != null && !inTestBinding)

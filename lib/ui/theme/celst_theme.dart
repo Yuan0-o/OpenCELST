@@ -71,16 +71,17 @@ class TopClampingBouncingScrollPhysics extends BouncingScrollPhysics {
   }
 }
 
-/// Cross-platform iOS-like bouncing scroll behavior allowing mouse/trackpad drag on desktop.
+/// Cross-platform iOS-like bouncing scroll behavior allowing touch/trackpad drag.
+/// Mouse pointers use wheel/scrollbar scrolling so clicks with micro-jitter are never stolen.
 class CelstScrollBehavior extends MaterialScrollBehavior {
   const CelstScrollBehavior();
 
   @override
   Set<PointerDeviceKind> get dragDevices => const {
         PointerDeviceKind.touch,
-        PointerDeviceKind.mouse,
         PointerDeviceKind.trackpad,
         PointerDeviceKind.stylus,
+        PointerDeviceKind.invertedStylus,
       };
 
   @override
@@ -817,11 +818,7 @@ class CelstColors {
                       applyHeightToLastDescent: false,
                       leadingDistribution: TextLeadingDistribution.even,
                     ),
-                    child: Center(
-                      widthFactor: 1.0,
-                      heightFactor: 1.0,
-                      child: child,
-                    ),
+                    child: child,
                   ),
               ],
             ),
@@ -878,11 +875,7 @@ class CelstColors {
               applyHeightToLastDescent: false,
               leadingDistribution: TextLeadingDistribution.even,
             ),
-            child: Center(
-              widthFactor: 1.0,
-              heightFactor: 1.0,
-              child: child,
-            ),
+            child: child ?? const SizedBox.shrink(),
           ),
         );
       },

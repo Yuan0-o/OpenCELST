@@ -257,6 +257,8 @@ void main() {
           onProgress: (_, __, ___) {},
           client: failClient,
           directoryOverride: tmpDir.path,
+          maxRetries: 1,
+          retryDelay: Duration.zero,
         ),
         throwsA(isA<HttpException>()),
       );
@@ -279,6 +281,8 @@ void main() {
           onProgress: (_, __, ___) {},
           client: errClient,
           directoryOverride: tmpDir.path,
+          maxRetries: 1,
+          retryDelay: Duration.zero,
         ),
         throwsA(isA<SocketException>()),
       );
@@ -302,6 +306,8 @@ void main() {
           onProgress: (_, __, ___) {},
           client: truncClient,
           directoryOverride: tmpDir.path,
+          maxRetries: 1,
+          retryDelay: Duration.zero,
         ),
         throwsA(isA<FormatException>()),
       );
@@ -324,6 +330,8 @@ void main() {
           onProgress: (_, __, ___) {},
           client: emptyClient,
           directoryOverride: tmpDir.path,
+          maxRetries: 1,
+          retryDelay: Duration.zero,
         ),
         throwsA(isA<FormatException>()),
       );
@@ -980,6 +988,287 @@ void main() {
         iosMgr.preferredDownloadUrl,
         'https://example.com/OpenCELST-iOS-unsigned.ipa',
       );
+    });
+  });
+
+  group('Resumable download reliability & background notifications', () {
+    test('resumes via HTTP Range after SocketException, EOF, stall, 200 fallback, and 416 reset',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('opencelst_resume_t');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final fullBytes = List<int>.generate(120, (i) => i % 251);
+      final fullSha = sha256.convert(fullBytes).toString();
+
+      // A. Mid-stream SocketException recovery via HTTP 206 Range
+      var sockAttempts = 0;
+      final sockRanges = <String?>[];
+      final sockClient = MockClient.streaming((req, body) async {
+        sockAttempts++;
+        sockRanges.add(req.headers['range']);
+        if (sockAttempts == 1) {
+          final ctrl = StreamController<List<int>>();
+          ctrl.add(fullBytes.sublist(0, 40));
+          ctrl.addError(const SocketException('reset by peer'));
+          unawaited(ctrl.close());
+          return http.StreamedResponse(
+            ctrl.stream,
+            200,
+            contentLength: fullBytes.length,
+            headers: const {'etag': '"v1"'},
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.value(fullBytes.sublist(40)),
+          206,
+          contentLength: fullBytes.length - 40,
+          headers: {
+            'content-range': 'bytes 40-${fullBytes.length - 1}/${fullBytes.length}',
+          },
+        );
+      });
+      final sockPath = await downloadUpdatePackage(
+        url: 'https://example.com/sock.exe',
+        fileName: 'sock.exe',
+        expectedBytes: fullBytes.length,
+        expectedSha256: fullSha,
+        onProgress: (_, __, ___) {},
+        client: sockClient,
+        directoryOverride: tmpDir.path,
+        retryDelay: Duration.zero,
+      );
+      expect(await File(sockPath).readAsBytes(), fullBytes);
+      expect(sockRanges, [null, 'bytes=40-']);
+
+      // B. Premature EOF recovery via HTTP 206 Range
+      var eofAttempts = 0;
+      final eofClient = MockClient.streaming((req, body) async {
+        eofAttempts++;
+        if (eofAttempts == 1) {
+          return http.StreamedResponse(
+            Stream<List<int>>.value(fullBytes.sublist(0, 50)),
+            200,
+            contentLength: fullBytes.length,
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.value(fullBytes.sublist(50)),
+          206,
+          contentLength: fullBytes.length - 50,
+          headers: {
+            'content-range': 'bytes 50-${fullBytes.length - 1}/${fullBytes.length}',
+          },
+        );
+      });
+      final eofPath = await downloadUpdatePackage(
+        url: 'https://example.com/eof.exe',
+        fileName: 'eof.exe',
+        expectedBytes: fullBytes.length,
+        expectedSha256: fullSha,
+        onProgress: (_, __, ___) {},
+        client: eofClient,
+        directoryOverride: tmpDir.path,
+        retryDelay: Duration.zero,
+      );
+      expect(await File(eofPath).readAsBytes(), fullBytes);
+      expect(eofAttempts, 2);
+
+      // C. Stall timeout recovery via HTTP 206 Range
+      var stallAttempts = 0;
+      final stallClient = MockClient.streaming((req, body) async {
+        stallAttempts++;
+        if (stallAttempts == 1) {
+          final ctrl = StreamController<List<int>>();
+          ctrl.add(fullBytes.sublist(0, 30));
+          // Intentionally leave stream open & idle to trigger stallTimeout.
+          return http.StreamedResponse(
+            ctrl.stream,
+            200,
+            contentLength: fullBytes.length,
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.value(fullBytes.sublist(30)),
+          206,
+          contentLength: fullBytes.length - 30,
+          headers: {
+            'content-range': 'bytes 30-${fullBytes.length - 1}/${fullBytes.length}',
+          },
+        );
+      });
+      final stallPath = await downloadUpdatePackage(
+        url: 'https://example.com/stall.exe',
+        fileName: 'stall.exe',
+        expectedBytes: fullBytes.length,
+        expectedSha256: fullSha,
+        onProgress: (_, __, ___) {},
+        client: stallClient,
+        directoryOverride: tmpDir.path,
+        retryDelay: Duration.zero,
+        stallTimeout: const Duration(milliseconds: 60),
+      );
+      expect(await File(stallPath).readAsBytes(), fullBytes);
+      expect(stallAttempts, 2);
+
+      // D. Server ignoring Range and returning 200 OK replaces .part cleanly
+      var ignoreAttempts = 0;
+      final ignoreClient = MockClient.streaming((req, body) async {
+        ignoreAttempts++;
+        if (ignoreAttempts == 1) {
+          final ctrl = StreamController<List<int>>();
+          ctrl.add(fullBytes.sublist(0, 25));
+          ctrl.addError(const SocketException('dropped'));
+          unawaited(ctrl.close());
+          return http.StreamedResponse(
+            ctrl.stream,
+            200,
+            contentLength: fullBytes.length,
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.value(fullBytes),
+          200,
+          contentLength: fullBytes.length,
+        );
+      });
+      final ignorePath = await downloadUpdatePackage(
+        url: 'https://example.com/ignore.exe',
+        fileName: 'ignore.exe',
+        expectedBytes: fullBytes.length,
+        expectedSha256: fullSha,
+        onProgress: (_, __, ___) {},
+        client: ignoreClient,
+        directoryOverride: tmpDir.path,
+        retryDelay: Duration.zero,
+      );
+      expect(await File(ignorePath).readAsBytes(), fullBytes);
+      expect(ignoreAttempts, 2);
+
+      // E. 416 Range Not Satisfiable resets cleanly and completes
+      var r416Attempts = 0;
+      final r416Client = MockClient.streaming((req, body) async {
+        r416Attempts++;
+        if (r416Attempts == 1) {
+          final ctrl = StreamController<List<int>>();
+          ctrl.add(fullBytes.sublist(0, 20));
+          ctrl.addError(const SocketException('dropped'));
+          unawaited(ctrl.close());
+          return http.StreamedResponse(
+            ctrl.stream,
+            200,
+            contentLength: fullBytes.length,
+          );
+        }
+        if (r416Attempts == 2) {
+          return http.StreamedResponse(
+            const Stream<List<int>>.empty(),
+            416,
+            headers: const {'content-range': 'bytes */999'},
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.value(fullBytes),
+          200,
+          contentLength: fullBytes.length,
+        );
+      });
+      final r416Path = await downloadUpdatePackage(
+        url: 'https://example.com/r416.exe',
+        fileName: 'r416.exe',
+        expectedBytes: fullBytes.length,
+        expectedSha256: fullSha,
+        onProgress: (_, __, ___) {},
+        client: r416Client,
+        directoryOverride: tmpDir.path,
+        retryDelay: Duration.zero,
+      );
+      expect(await File(r416Path).readAsBytes(), fullBytes);
+      expect(r416Attempts, 3);
+    });
+
+    test('AppUpdateManager posts clickable progress/ready notifications and defers install in OS background',
+        () async {
+      final auth = _makeAuthController(releaseJson: _sampleRelease());
+      addTearDown(auth.dispose);
+
+      final progressEvents = <({String body, bool showPopup, String? payload})>[];
+      final systemEvents = <({String title, String? payload, String? tag})>[];
+      final cancelledTags = <String>[];
+      final dlCompleter = Completer<String>();
+      var installCalled = false;
+
+      final mgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: false,
+        platformKeyOverride: 'windows',
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          onProgress(500, 1000, 512 * 1024);
+          return dlCompleter.future;
+        },
+        installOverride: ({required filePath, required preferShizuku}) async {
+          installCalled = true;
+          return const UpdateInstallResult(ok: true);
+        },
+        progressNotificationOverride: ({
+          required tag,
+          required title,
+          required body,
+          progress,
+          max = 100,
+          indeterminate = false,
+          ongoing = true,
+          payload,
+          showPopup = false,
+        }) async {
+          progressEvents.add((body: body, showPopup: showPopup, payload: payload));
+        },
+        systemNotificationOverride: ({
+          required title,
+          required body,
+          payload,
+          tag,
+        }) async {
+          systemEvents.add((title: title, payload: payload, tag: tag));
+        },
+        cancelNotificationOverride: ({required tag}) async {
+          cancelledTags.add(tag);
+        },
+      );
+      addTearDown(mgr.dispose);
+
+      await mgr.checkForUpdates(authController: auth, force: true);
+      final dlFuture = mgr.startDownload(canAutoInstallNow: () => true);
+
+      mgr.continueInBackground();
+      expect(progressEvents.length, greaterThanOrEqualTo(1));
+      expect(progressEvents.last.showPopup, isTrue);
+      expect(progressEvents.last.payload, 'app_update_progress');
+
+      mgr.setAppLifecycleState(AppLifecycleState.paused);
+      expect(mgr.runningInBackground, isTrue);
+      expect(progressEvents.length, greaterThanOrEqualTo(2));
+      expect(progressEvents.last.showPopup, isTrue);
+
+      dlCompleter.complete('/tmp/win-update.exe');
+      await dlFuture;
+      expect(installCalled, isFalse);
+      expect(mgr.phase, AppUpdatePhase.readyToInstall);
+      expect(systemEvents.length, 1);
+      expect(systemEvents.first.payload, 'app_update_ready');
+      expect(systemEvents.first.tag, 'app_update');
+
+      mgr.cancelDownload();
+      expect(cancelledTags, contains('app_update'));
     });
   });
 }

@@ -123,20 +123,32 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertIn("ACTION_MY_PACKAGE_REPLACED", rtxt)
             self.assertIn('"updates"', rtxt)
 
+            fgs_kt = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "UpdateForegroundService.kt"
+            self.assertTrue(fgs_kt.is_file())
+            ftxt = fgs_kt.read_text(encoding="utf-8")
+            self.assertIn("FOREGROUND_SERVICE_TYPE_DATA_SYNC", ftxt)
+            self.assertIn("PARTIAL_WAKE_LOCK", ftxt)
+            self.assertIn("WIFI_MODE_FULL_LOW_LATENCY", ftxt)
+
             paths_xml = res_dir / "xml" / "opencelst_update_paths.xml"
             self.assertTrue(paths_xml.is_file())
             self.assertIn("opencelst_updates", paths_xml.read_text(encoding="utf-8"))
 
             mtxt = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", mtxt)
+            self.assertIn("android.permission.FOREGROUND_SERVICE", mtxt)
+            self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", mtxt)
+            self.assertIn("android.permission.WAKE_LOCK", mtxt)
             self.assertIn("update_fileprovider", mtxt)
             self.assertIn("rikka.shizuku.ShizukuProvider", mtxt)
             self.assertIn("moe.shizuku.privileged.api", mtxt)
             self.assertIn("UpdateCleanupReceiver", mtxt)
+            self.assertIn("UpdateForegroundService", mtxt)
             self.assertIn("MY_PACKAGE_REPLACED", mtxt)
             self.assertEqual(mtxt.count("rikka.shizuku.ShizukuProvider"), 1)
             self.assertEqual(mtxt.count("update_fileprovider"), 1)
             self.assertEqual(mtxt.count("UpdateCleanupReceiver"), 1)
+            self.assertEqual(mtxt.count("UpdateForegroundService"), 1)
 
     def test_configure_ios_macos_linux_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as td:

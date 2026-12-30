@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -6,6 +7,8 @@ import 'package:http/http.dart' as http;
 import '../app_version.dart';
 import '../auth/auth_controller.dart';
 import '../fonts/glyph_guard.dart';
+import '../network/cf_ip_accelerator.dart';
+import '../network/cf_ip_config.dart';
 import '../notifications/local_notification_service.dart';
 import 'app_update_platform.dart';
 import 'update_channel_store.dart';
@@ -74,6 +77,24 @@ class AppUpdateManager extends ChangeNotifier {
     bool deleteCompletedPackages,
     String? keepFilePath,
   })? cleanupCacheOverride;
+  final Future<void> Function({
+    required String tag,
+    required String title,
+    required String body,
+    int? progress,
+    int max,
+    bool indeterminate,
+    bool ongoing,
+    String? payload,
+    bool showPopup,
+  })? progressNotificationOverride;
+  final Future<void> Function({
+    required String title,
+    required String body,
+    String? payload,
+    String? tag,
+  })? systemNotificationOverride;
+  final Future<void> Function({required String tag})? cancelNotificationOverride;
 
   bool _initialized = false;
   bool _disposed = false;
@@ -92,6 +113,10 @@ class AppUpdateManager extends ChangeNotifier {
   String _statusMessage = '';
   String? _errorMessage;
   bool _runningInBackground = false;
+  bool _isAppInOsBackground = false;
+  bool _backgroundTaskStarted = false;
+  int _lastProgressNotifMs = -10000;
+  int _lastProgressNotifPct = -1;
   UpdateCancelToken? _cancelToken;
   final Set<String> _handledStartupPrompts = <String>{};
   bool Function()? _activeCanAutoInstallNow;
@@ -113,6 +138,9 @@ class AppUpdateManager extends ChangeNotifier {
     this.supportedAbisOverride,
     this.deleteFileOverride,
     this.cleanupCacheOverride,
+    this.progressNotificationOverride,
+    this.systemNotificationOverride,
+    this.cancelNotificationOverride,
     bool initialAutoUpdateEnabled = true,
     bool initialShizukuEnabled = false,
     String? initialUpdateChannel,
@@ -191,7 +219,173 @@ class AppUpdateManager extends ChangeNotifier {
     _disposed = true;
     _cancelToken?.cancel();
     _cancelToken = null;
+    if (_backgroundTaskStarted) {
+      _backgroundTaskStarted = false;
+      unawaited(stopUpdateBackgroundTask());
+      unawaited(_cancelUpdateNotification());
+    }
     super.dispose();
+  }
+
+  Future<void> _showProgressNotif({
+    required String title,
+    required String body,
+    int? progress,
+    int max = 100,
+    bool indeterminate = false,
+    bool ongoing = true,
+    String payload = kAppUpdateProgressPayload,
+    bool showPopup = false,
+  }) async {
+    try {
+      if (progressNotificationOverride != null) {
+        await progressNotificationOverride!(
+          tag: kAppUpdateNotificationTag,
+          title: title,
+          body: body,
+          progress: progress,
+          max: max,
+          indeterminate: indeterminate,
+          ongoing: ongoing,
+          payload: payload,
+          showPopup: showPopup,
+        );
+        return;
+      }
+      await showLocalProgressNotification(
+        tag: kAppUpdateNotificationTag,
+        title: title,
+        body: body,
+        progress: progress,
+        max: max,
+        indeterminate: indeterminate,
+        ongoing: ongoing,
+        payload: payload,
+        showPopup: showPopup,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _showSystemNotif({
+    required String title,
+    required String body,
+    String payload = kAppUpdateReadyPayload,
+    String tag = kAppUpdateNotificationTag,
+  }) async {
+    try {
+      if (systemNotificationOverride != null) {
+        await systemNotificationOverride!(
+          title: title,
+          body: body,
+          payload: payload,
+          tag: tag,
+        );
+        return;
+      }
+      await showLocalSystemNotification(
+        title: title,
+        body: body,
+        payload: payload,
+        tag: tag,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _cancelUpdateNotification() async {
+    try {
+      if (cancelNotificationOverride != null) {
+        await cancelNotificationOverride!(tag: kAppUpdateNotificationTag);
+        return;
+      }
+      await cancelLocalNotification(tag: kAppUpdateNotificationTag);
+    } catch (_) {}
+  }
+
+  void _emitProgressNotification({
+    bool showPopup = false,
+    bool force = false,
+  }) {
+    if (isWeb || _disposed) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final ratio = progress;
+    final pct = ratio != null ? (ratio * 100).clamp(0, 100).round() : null;
+    if (!force && !showPopup) {
+      final elapsed = nowMs - _lastProgressNotifMs;
+      final pctJump = pct == null ? 0 : (pct - _lastProgressNotifPct).abs();
+      if (elapsed < 900 && pctJump < 2) return;
+    }
+    _lastProgressNotifMs = nowMs;
+    _lastProgressNotifPct = pct ?? -1;
+
+    final title = _phase == AppUpdatePhase.verifying
+        ? 'OpenCELST 正在校验更新'
+        : 'OpenCELST 正在后台更新';
+    final sizeText = _totalBytes > 0
+        ? '${formatByteSize(_receivedBytes)} / ${formatByteSize(_totalBytes)}'
+        : formatByteSize(_receivedBytes);
+    final speedText = formatTransferSpeed(_bytesPerSecond);
+    final String body;
+    if (_phase == AppUpdatePhase.verifying) {
+      body = '正在校验安装包完整性，点击返回查看进度。';
+    } else if (_receivedBytes <= 0 && _totalBytes <= 0) {
+      body = _statusMessage.isNotEmpty
+          ? '$_statusMessage 点击返回查看进度。'
+          : '正在连接下载服务器，点击返回查看进度。';
+    } else {
+      final parts = <String>[
+        if (pct != null) '$pct%',
+        sizeText,
+        if (speedText.isNotEmpty) speedText,
+        '点击返回查看进度',
+      ];
+      body = parts.join(' · ');
+    }
+
+    final shouldNotify =
+        _runningInBackground || _isAppInOsBackground || isAndroid;
+    if (shouldNotify) {
+      unawaited(
+        _showProgressNotif(
+          title: title,
+          body: body,
+          progress: pct,
+          max: 100,
+          indeterminate: pct == null || _phase == AppUpdatePhase.verifying,
+          ongoing: true,
+          payload: kAppUpdateProgressPayload,
+          showPopup: showPopup,
+        ),
+      );
+    }
+    if (isAndroid && progressNotificationOverride == null) {
+      unawaited(
+        updateUpdateBackgroundTask(
+          title: title,
+          body: body,
+          progress: pct,
+          max: 100,
+          indeterminate: pct == null || _phase == AppUpdatePhase.verifying,
+          payload: kAppUpdateProgressPayload,
+        ),
+      );
+    }
+  }
+
+  /// Tracks OS foreground/background transitions so active downloads stay alive,
+  /// post clickable system notifications, and defer auto-install until return.
+  void setAppLifecycleState(AppLifecycleState state) {
+    if (isWeb || _disposed) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _isAppInOsBackground = true;
+      if (isBusyDownloading) {
+        _runningInBackground = true;
+        _safeNotify();
+        _emitProgressNotification(showPopup: true, force: true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _isAppInOsBackground = false;
+    }
   }
 
   Future<bool> _deletePackageFile(
@@ -495,7 +689,26 @@ class AppUpdateManager extends ChangeNotifier {
     _errorMessage = null;
     _downloadedFilePath = null;
     _statusMessage = '正在连接下载服务器…';
+    _lastProgressNotifMs = -10000;
+    _lastProgressNotifPct = -1;
+    _backgroundTaskStarted = true;
     _safeNotify();
+
+    if (progressNotificationOverride == null &&
+        systemNotificationOverride == null) {
+      unawaited(requestLocalNotificationPermission());
+      unawaited(
+        startUpdateBackgroundTask(
+          title: 'OpenCELST 正在后台更新',
+          body: '正在连接下载服务器，点击返回查看进度。',
+          indeterminate: true,
+          payload: kAppUpdateProgressPayload,
+        ),
+      );
+    }
+    if (_runningInBackground || _isAppInOsBackground) {
+      _emitProgressNotification(showPopup: true, force: true);
+    }
 
     http.Client? ownedClient;
     try {
@@ -512,6 +725,7 @@ class AppUpdateManager extends ChangeNotifier {
               _bytesPerSecond = speed;
               _statusMessage = '正在下载更新…';
               _safeNotify();
+              _emitProgressNotification();
             },
           );
         } on UpdateDownloadCancelledException {
@@ -536,6 +750,7 @@ class AppUpdateManager extends ChangeNotifier {
           _bytesPerSecond = 0;
           _statusMessage = '主线路不可用，正在切换备用线路下载…';
           _safeNotify();
+          _emitProgressNotification(force: true);
           path = await downloadOverride!(
             target: fbTarget,
             cancelToken: token,
@@ -546,6 +761,7 @@ class AppUpdateManager extends ChangeNotifier {
               _bytesPerSecond = speed;
               _statusMessage = '正在下载更新…';
               _safeNotify();
+              _emitProgressNotification();
             },
           );
         }
@@ -558,6 +774,22 @@ class AppUpdateManager extends ChangeNotifier {
               expectedSha256: target.expectedSha256,
               cancelToken: token,
               client: ownedClient,
+              onTransportFailure: (host) {
+                if (CfIpValidator.shouldAccelerateHost(host)) {
+                  final ip = CfIpAccelerator.shared.selectedIp;
+                  if (ip != null && ip.isNotEmpty) {
+                    CfIpAccelerator.shared.reportFailure(ip);
+                  }
+                }
+              },
+              onVerifying: () {
+                if (token.isCancelled || _disposed) return;
+                _phase = AppUpdatePhase.verifying;
+                _bytesPerSecond = 0;
+                _statusMessage = '正在校验安装包…';
+                _safeNotify();
+                _emitProgressNotification(force: true);
+              },
               onProgress: (received, total, speed) {
                 if (token.isCancelled || _disposed) return;
                 _receivedBytes = received;
@@ -565,6 +797,7 @@ class AppUpdateManager extends ChangeNotifier {
                 _bytesPerSecond = speed;
                 _statusMessage = '正在下载更新…';
                 _safeNotify();
+                _emitProgressNotification();
               },
             );
         try {
@@ -583,6 +816,7 @@ class AppUpdateManager extends ChangeNotifier {
           _bytesPerSecond = 0;
           _statusMessage = '主线路不可用，正在切换备用线路下载…';
           _safeNotify();
+          _emitProgressNotification(force: true);
           path = await attempt(fbUrl);
         }
       }
@@ -591,6 +825,8 @@ class AppUpdateManager extends ChangeNotifier {
         await _deletePackageFile(path);
         return;
       }
+      _backgroundTaskStarted = false;
+      unawaited(stopUpdateBackgroundTask());
       _downloadedFilePath = path;
       _cancelToken = null;
       _bytesPerSecond = 0;
@@ -598,23 +834,29 @@ class AppUpdateManager extends ChangeNotifier {
         _receivedBytes = _totalBytes;
       }
 
-      final canInstall = _activeCanAutoInstallNow?.call() ?? true;
+      final canInstall =
+          !_isAppInOsBackground && (_activeCanAutoInstallNow?.call() ?? true);
       if (_lastAutoInstallWhenDone && canInstall) {
         _runningInBackground = false;
+        unawaited(_cancelUpdateNotification());
         await installDownloadedPackage();
       } else {
         _phase = AppUpdatePhase.readyToInstall;
         _statusMessage = '安装包已下载完成，点击「立即安装」完成升级';
         _safeNotify();
         unawaited(
-          showLocalSystemNotification(
+          _showSystemNotif(
             title: 'OpenCELST 更新已就绪',
             body: '新版本安装包已下载完成，点击返回应用即可安装升级。',
-            payload: 'app_update_ready',
+            payload: kAppUpdateReadyPayload,
+            tag: kAppUpdateNotificationTag,
           ),
         );
       }
     } on UpdateDownloadCancelledException {
+      _backgroundTaskStarted = false;
+      unawaited(stopUpdateBackgroundTask());
+      unawaited(_cancelUpdateNotification());
       final oldPath = _downloadedFilePath;
       _downloadedFilePath = null;
       if (oldPath != null && oldPath.isNotEmpty) {
@@ -630,6 +872,8 @@ class AppUpdateManager extends ChangeNotifier {
       _safeNotify();
     } catch (e) {
       if (token.isCancelled) return;
+      _backgroundTaskStarted = false;
+      unawaited(stopUpdateBackgroundTask());
       final oldPath = _downloadedFilePath;
       _downloadedFilePath = null;
       if (oldPath != null && oldPath.isNotEmpty) {
@@ -643,6 +887,18 @@ class AppUpdateManager extends ChangeNotifier {
           : '下载安装包失败，请检查网络后重试';
       _statusMessage = '';
       _safeNotify();
+      if (_runningInBackground || _isAppInOsBackground) {
+        unawaited(
+          _showSystemNotif(
+            title: 'OpenCELST 更新下载失败',
+            body: '下载未能完成，点击返回应用查看详情并重试。',
+            payload: kAppUpdateProgressPayload,
+            tag: kAppUpdateNotificationTag,
+          ),
+        );
+      } else {
+        unawaited(_cancelUpdateNotification());
+      }
     } finally {
       ownedClient?.close();
     }
@@ -652,6 +908,18 @@ class AppUpdateManager extends ChangeNotifier {
     if (!isBusyDownloading && _phase != AppUpdatePhase.readyToInstall) return;
     _runningInBackground = true;
     _safeNotify();
+    if (_phase == AppUpdatePhase.readyToInstall) {
+      unawaited(
+        _showSystemNotif(
+          title: 'OpenCELST 更新已就绪',
+          body: '新版本安装包已下载完成，点击返回应用即可安装升级。',
+          payload: kAppUpdateReadyPayload,
+          tag: kAppUpdateNotificationTag,
+        ),
+      );
+    } else {
+      _emitProgressNotification(showPopup: true, force: true);
+    }
   }
 
   void markDialogOpened() {
@@ -665,6 +933,11 @@ class AppUpdateManager extends ChangeNotifier {
     final token = _cancelToken;
     _cancelToken = null;
     token?.cancel();
+    if (_backgroundTaskStarted) {
+      _backgroundTaskStarted = false;
+      unawaited(stopUpdateBackgroundTask());
+    }
+    unawaited(_cancelUpdateNotification());
     _runningInBackground = false;
     _bytesPerSecond = 0;
     _phase =
