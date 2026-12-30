@@ -36,9 +36,9 @@
   - 开放题判分与 AI 出卷当前默认走 **讯飞星火 spark-x2.6-4b**（12-31 冻结前使用，保留 Spark Lite 作为备选兜底），并为未来多 AI（出卷单 AI、评分支持多 AI 加权集成及 AI 助手）保留可扩展通道。
   - 未配置评测凭证时，自动回退为本地演示评分模式，完整体验全部机考与回放流程。
 - **标准化题库包 `.zip`与 AI 出卷体系**
-  - 单文件 zip（根目录 `manifest.json` + `media/` 唯一标准媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入，不设版本号或历史兼容分支。
+  - 单文件 zip（根目录 `manifest.json` + `media/` 媒体目录，详见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)），三端内存中直接解压导入。
 - **全平台云端自动构建与发布**
-  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**MacOS Universal DMG**（`OpenCELST-MacOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。所有安装包入口（官网下载页、API 与客户端自动更新）优先走国内镜像（Cloudflare R2 / VPS 镜像），并以 GitHub Releases 作为自动回退。每个正式稳定版通过推送 `vX.Y.Z` tag 或手动选择 `stable` 渠道单独发布为 `vX.Y.Z` 正式 Release（当前 `0.0.1` 在 `1.0.0` 正式发布确认前保持保留）。
+  - 推送 `main` 分支后自动运行 `flutter analyze` 与 `flutter test`，自动部署 Web 至 Cloudflare Pages，并编译**正式签名 Android APK**（`cv.opencelst.app`，分 ABI + `apksigner` 证书校验）、**未签名 iOS IPA**（`OpenCELST-iOS-unsigned.ipa`，`macos-latest` 构建，含麦克风权限）、**Windows x64 EXE**、**MacOS Universal DMG**（`OpenCELST-MacOS-Universal.dmg`，Apple Silicon + Intel 通用包）与**单文件 Linux x86_64 AppImage** 上传至 Actions Artifacts 及唯一的滚动 `preview`（Alpha 预发布，新构建覆盖旧包）GitHub Release。所有安装包入口（官网下载页、API 与客户端自动更新）优先走国内镜像（Cloudflare R2 / VPS 镜像），并以 GitHub Releases 作为自动回退。正式稳定版通过推送版本标签或手动选择 `stable` 渠道单独发布为正式 Release。
 
 ---
 
@@ -55,7 +55,7 @@
 
 ## 导入试卷 ZIP 格式规范（`.zip`）
 
-客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），统一采用唯一标准结构（无版本号、无历史兼容分支），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)。
+客户端首页「导入试卷」**仅支持 `.zip` 压缩包**（UTF-8 编码），并在导入时自动进行完整结构与素材校验。完整字段与 `flow`/`prompts` 自定义规范见 [`docs/PAPER_PACK_SPEC.md`](docs/PAPER_PACK_SPEC.md)。
 
 ### 1. 压缩包目录结构（位于 ZIP 根目录）
 
