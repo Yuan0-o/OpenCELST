@@ -138,6 +138,21 @@ class PartAVideoPlayer extends StatefulWidget {
         lower.endsWith('.webm');
   }
 
+  /// True once duration metadata and decoded video dimensions are available and not buffering.
+  static bool isSingleStreamReady({
+    required int durationMs,
+    required int? width,
+    required bool buffering,
+  }) =>
+      durationMs >= 1000 && (width ?? 0) > 0 && !buffering;
+
+  /// Avoids issuing a redundant seek(0) when the player is already parked at the opening frame.
+  static bool needsInitialSeek({
+    required int startMs,
+    required int currentPositionMs,
+  }) =>
+      startMs > 0 || currentPositionMs > 50;
+
   /// Steps down font size so English subtitle text always fits within at most 2 lines.
   static double fitSubtitleFontSize({
     required String text,
@@ -239,6 +254,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   bool _seekingToStart = false;
   int _singleStreamGen = 0;
   bool _preparingStream = false;
+  bool _singleStreamOpened = false;
 
   int get _startMs => ((widget.startSec ?? 0) * 1000).round().clamp(0, 3600000);
   int? get _endMs =>
@@ -519,11 +535,11 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     required bool isRemote,
   }) async {
     if (!mounted || _player != player || gen != _singleStreamGen) return;
-    bool readyNow() {
-      final meta = player.state.duration.inMilliseconds >= 1000 ||
-          (player.state.width ?? 0) > 0;
-      return meta && !player.state.buffering;
-    }
+    bool readyNow() => PartAVideoPlayer.isSingleStreamReady(
+          durationMs: player.state.duration.inMilliseconds,
+          width: player.state.width,
+          buffering: player.state.buffering,
+        );
 
     if (readyNow()) return;
 
@@ -533,7 +549,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     }
 
     final timer = Timer(
-      Duration(milliseconds: isRemote ? 2500 : 800),
+      Duration(milliseconds: isRemote ? 4000 : 800),
       finish,
     );
     StreamSubscription<Duration>? durSub;
@@ -563,6 +579,46 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     }
   }
 
+  Future<void> _waitForSingleStreamPostSeekSettled(
+    Player player,
+    int gen, {
+    required bool isRemote,
+  }) async {
+    if (!mounted || _player != player || gen != _singleStreamGen) return;
+    // libmpv can emit buffering=true asynchronously right after seek().
+    if (!player.state.buffering) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (!mounted || _player != player || gen != _singleStreamGen) return;
+      if (!player.state.buffering) return;
+    }
+
+    final completer = Completer<void>();
+    void finish() {
+      if (!completer.isCompleted) completer.complete();
+    }
+
+    final timer = Timer(
+      Duration(milliseconds: isRemote ? 1800 : 600),
+      finish,
+    );
+    StreamSubscription<bool>? bufSub;
+    StreamSubscription<String>? errSub;
+    try {
+      bufSub = player.stream.buffering.listen((isBuf) {
+        if (!isBuf) finish();
+      });
+      errSub = player.stream.error.listen((msg) {
+        if (msg.trim().isNotEmpty) finish();
+      });
+      if (!player.state.buffering) finish();
+      await completer.future;
+    } finally {
+      timer.cancel();
+      await bufSub?.cancel();
+      await errSub?.cancel();
+    }
+  }
+
   Future<void> _openSingleStream(
     String uri,
     Map<String, String> headers, {
@@ -572,6 +628,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     final player = _player!;
     final gen = ++_singleStreamGen;
     _preparingStream = true;
+    _singleStreamOpened = false;
     _seekingToStart = true;
     _armWatchdog(isRemote: isRemote);
 
@@ -641,21 +698,28 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       }
     });
 
-    final targetVol = _targetVolume();
     await configureMpvAudioStartGuard(player);
     if (!mounted || _player != player || gen != _singleStreamGen) return;
-    await player.setVolume(targetVol);
+    await player.setVolume(_targetVolume());
     await player.open(
       Media(uri, httpHeaders: headers),
       play: false,
     );
+    if (!mounted || _player != player || gen != _singleStreamGen) return;
+    _singleStreamOpened = true;
     await _waitForSingleStreamReady(player, gen, isRemote: isRemote);
     if (!mounted || _player != player || gen != _singleStreamGen) return;
-    try {
-      await player.seek(Duration(milliseconds: _startMs));
-    } catch (_) {}
+    if (PartAVideoPlayer.needsInitialSeek(
+      startMs: _startMs,
+      currentPositionMs: player.state.position.inMilliseconds,
+    )) {
+      try {
+        await player.seek(Duration(milliseconds: _startMs));
+      } catch (_) {}
+      await _waitForSingleStreamPostSeekSettled(player, gen, isRemote: isRemote);
+    }
     if (!mounted || _player != player || gen != _singleStreamGen) return;
-    await player.setVolume(targetVol);
+    await player.setVolume(_targetVolume());
     try {
       await player.setRate(widget.playbackRate);
     } catch (_) {}
@@ -1342,30 +1406,39 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (oldWidget.playToken != widget.playToken ||
         oldWidget.startSec != widget.startSec ||
         oldWidget.endSec != widget.endSec) {
-      final gen = ++_singleStreamGen;
       _completedReported = false;
       _completedWhilePaused = false;
       _readyReported = false;
       _durationReported = false;
-      _preparingStream = true;
-      _seekingToStart = true;
       if (_knownTotalVideoMs >= 1000) {
         _reportWindowDuration();
       }
+      if (!_singleStreamOpened) {
+        _lastEffectivePlaying = _effectivePlaying;
+        setState(() => _positionMs = _startMs);
+        return;
+      }
+      final gen = ++_singleStreamGen;
+      _preparingStream = true;
+      _seekingToStart = true;
       final seekTarget = Duration(milliseconds: _startMs);
+      final isRemote = !(_resolved?.isLocalCache ?? true);
       final shouldPlay = _effectivePlaying;
       _lastEffectivePlaying = shouldPlay;
-      final targetVol = _targetVolume();
-      final targetRate = widget.playbackRate;
       setState(() => _positionMs = _startMs);
       player
           .pause()
           .then((_) => player.seek(seekTarget))
+          .then((_) => _waitForSingleStreamPostSeekSettled(
+                player,
+                gen,
+                isRemote: isRemote,
+              ))
           .then((_) async {
             if (!mounted || _player != player || gen != _singleStreamGen) return;
-            await player.setVolume(targetVol);
+            await player.setVolume(_targetVolume());
             try {
-              await player.setRate(targetRate);
+              await player.setRate(widget.playbackRate);
             } catch (_) {}
             if (!mounted || _player != player || gen != _singleStreamGen) return;
             _preparingStream = false;
@@ -1392,6 +1465,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   @override
   void dispose() {
     _singleStreamGen += 1;
+    _singleStreamOpened = false;
     widget.pauseListenable?.removeListener(_handleExternalPauseChanged);
     _watchdogTimer?.cancel();
     _playlistClockTimer?.cancel();

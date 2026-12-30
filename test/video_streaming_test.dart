@@ -307,6 +307,14 @@ void main() {
         PartAVideoSource.youtube(youtubeId: 'dQw4w9WgXcQ'),
       );
     });
+
+    test('waitForInFlight returns null promptly when no prefetch is running', () async {
+      final path = await ClientVideoCache.waitForInFlight(
+        'nonexistent_prefetch_key',
+        timeout: const Duration(milliseconds: 200),
+      );
+      expect(path, isNull);
+    });
   });
 
   group('Subtitle window alignment', () {
@@ -421,6 +429,60 @@ void main() {
           networkDegraded: true,
         ),
         isFalse,
+      );
+    });
+
+    test('isSingleStreamReady requires duration, decoded width, and non-buffering state', () {
+      expect(
+        PartAVideoPlayer.isSingleStreamReady(
+          durationMs: 120000,
+          width: null,
+          buffering: false,
+        ),
+        isFalse,
+      );
+      expect(
+        PartAVideoPlayer.isSingleStreamReady(
+          durationMs: 120000,
+          width: 1280,
+          buffering: true,
+        ),
+        isFalse,
+      );
+      expect(
+        PartAVideoPlayer.isSingleStreamReady(
+          durationMs: 500,
+          width: 1280,
+          buffering: false,
+        ),
+        isFalse,
+      );
+      expect(
+        PartAVideoPlayer.isSingleStreamReady(
+          durationMs: 120000,
+          width: 1280,
+          buffering: false,
+        ),
+        isTrue,
+      );
+    });
+
+    test('needsInitialSeek skips redundant seek(0) when already at opening frame', () {
+      expect(
+        PartAVideoPlayer.needsInitialSeek(startMs: 0, currentPositionMs: 0),
+        isFalse,
+      );
+      expect(
+        PartAVideoPlayer.needsInitialSeek(startMs: 0, currentPositionMs: 30),
+        isFalse,
+      );
+      expect(
+        PartAVideoPlayer.needsInitialSeek(startMs: 68000, currentPositionMs: 0),
+        isTrue,
+      );
+      expect(
+        PartAVideoPlayer.needsInitialSeek(startMs: 0, currentPositionMs: 200),
+        isTrue,
       );
     });
 

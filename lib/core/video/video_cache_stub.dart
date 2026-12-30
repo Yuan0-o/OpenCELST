@@ -47,6 +47,12 @@ class ClientVideoCache {
 
   static Future<String?> getCachedPath(String cacheKey) async => null;
 
+  static Future<String?> waitForInFlight(
+    String cacheKey, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async =>
+      null;
+
   static Future<String?> cacheRemoteStream({
     required String cacheKey,
     required String url,

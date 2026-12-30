@@ -215,7 +215,8 @@ class VideoSourceResolver {
     }
     final cacheKey = source.effectiveCacheKey;
     if (!kIsWeb && rawUrl.startsWith('http')) {
-      final cachedPath = await ClientVideoCache.getCachedPath(cacheKey);
+      var cachedPath = await ClientVideoCache.getCachedPath(cacheKey);
+      cachedPath ??= await ClientVideoCache.waitForInFlight(cacheKey);
       if (cachedPath != null) {
         return ResolvedVideoStream(
           provider: source.provider,

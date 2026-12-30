@@ -79,6 +79,19 @@ class ClientVideoCache {
     }
   }
 
+  static Future<String?> waitForInFlight(
+    String cacheKey, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final pending = _inFlight[cacheKey];
+    if (pending == null) return null;
+    try {
+      return await pending.timeout(timeout, onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<String?> cacheRemoteStream({
     required String cacheKey,
     required String url,

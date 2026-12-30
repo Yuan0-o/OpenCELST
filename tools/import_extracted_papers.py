@@ -295,14 +295,15 @@ def detect_exact_part_a_listen_start(
     )
 
     chosen_sil: tuple[float, float, float] | None = None
-    if v_start is not None and sils:
-        containing = [s for s in sils if s[0] - 0.15 <= v_start <= s[1] + 0.40]
+    if sils:
+        anchor = v_start if v_start is not None else est_start
+        containing = [s for s in sils if s[0] - 0.15 <= anchor <= s[1] + 0.40]
         if containing:
             chosen_sil = max(containing, key=lambda s: s[2])
         else:
             near = [
                 s for s in sils
-                if abs(s[1] - v_start) <= 2.5 or abs(s[0] - v_start) <= 2.5
+                if abs(s[1] - anchor) <= 2.5 or abs(s[0] - anchor) <= 2.5
             ]
             if near:
                 chosen_sil = max(near, key=lambda s: s[2])

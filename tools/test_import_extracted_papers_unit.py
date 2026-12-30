@@ -363,6 +363,18 @@ class ImportExtractedPapersUnitTests(unittest.TestCase):
             self.assertAlmostEqual(ls3, 77.7, places=2)
             self.assertGreaterEqual(meta3["introMarginSec"], 0.15)
 
+            # Case 4: no visual transition detected (v_start is None) -> still snaps into silence gap
+            static_frames = [bytes([10]) * fsz] * 65
+            with (
+                mock.patch.object(iep, "_sample_gray_frames_fps", return_value=(static_frames, 64, 36)),
+                mock.patch.object(iep, "detect_silences", return_value=[(76.13, 77.65, 1.52)]),
+            ):
+                ls4, meta4 = iep.detect_exact_part_a_listen_start(src, listen_end=143.0, rec_dur=65.0)
+            self.assertIsNone(meta4["vStartSec"])
+            self.assertAlmostEqual(ls4, 77.25, places=2)
+            self.assertGreaterEqual(meta4["leadSilenceSec"], 0.40)
+            self.assertGreaterEqual(meta4["introMarginSec"], 0.15)
+
     def test_verify_part_a_leading_audio(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             mp4 = Path(td) / "partA.mp4"

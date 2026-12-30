@@ -19,5 +19,8 @@ Future<void> configureMpvAudioStartGuard(Player player) async {
     try {
       await platform.setProperty('audio-wait-open', '0.5');
     } catch (_) {}
+    try {
+      await platform.setProperty('audio-stream-silence', 'yes');
+    } catch (_) {}
   }
 }
