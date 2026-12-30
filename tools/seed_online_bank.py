@@ -834,6 +834,12 @@ def main() -> int:
     if args.sync_catalog:
         catalog_dir = Path(args.catalog_dir).resolve() if args.catalog_dir else out_dir.parent
         sync_bank_to_catalog(out_dir, catalog_dir, force_r2_upload=args.force)
+        cat = exercise_catalog.ExerciseCatalog(catalog_dir)
+        migrated_extra = cat.migrate_local_items_to_r2(
+            extra_zip_dirs=[REPO_ROOT / "server" / "generated_papers"],
+        )
+        if migrated_extra:
+            print(f"[seed_online_bank] migrated {migrated_extra} remaining local catalog item(s) to R2", flush=True)
     return 0
 
 

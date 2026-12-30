@@ -450,3 +450,52 @@ class ExerciseCatalog:
             existing_by_id[pid] = self.get_item_raw(pid) or {"id": pid}
             added += 1
         return added
+
+    def migrate_local_items_to_r2(
+        self,
+        *,
+        r2_client: Optional[r2_storage.R2StorageClient] = None,
+        extra_zip_dirs: Optional[list[Path]] = None,
+    ) -> int:
+        """Upload any remaining local-only catalog items to R2."""
+        r2 = r2_client if r2_client is not None else r2_storage.get_r2_client()
+        if not r2.is_configured():
+            return 0
+        with self._lock:
+            raw_items = list(self._load_items_locked())
+        migrated = 0
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("r2Key") or "").strip():
+                continue
+            pid = str(item.get("id") or "").strip()
+            if not pid or pid.startswith("ci-verify-"):
+                continue
+            fn = str(item.get("filename") or f"{pid}.zip").strip()
+            local_path = str(item.get("localPath") or "").strip()
+            candidates: list[Path] = []
+            if local_path:
+                candidates.append(Path(local_path))
+            candidates.append(self.zips_dir / fn)
+            for extra_dir in extra_zip_dirs or []:
+                candidates.append(Path(extra_dir) / fn)
+            found_zip = next((cand for cand in candidates if cand.is_file()), None)
+            if found_zip is None:
+                continue
+            entry = self.register_paper(
+                paper_id=pid,
+                title=str(item.get("title") or pid),
+                section=str(item.get("section") or "all"),
+                source_label=str(item.get("sourceLabel") or "在线题库"),
+                topic=str(item.get("topic") or ""),
+                summary=str(item.get("summary") or ""),
+                created_at=str(item.get("createdAt") or ""),
+                poster_url=str(item.get("posterUrl") or ""),
+                video_url=str(item.get("videoUrl") or ""),
+                zip_path=found_zip,
+                r2_client=r2,
+            )
+            if entry.get("storage") == "r2":
+                migrated += 1
+        return migrated

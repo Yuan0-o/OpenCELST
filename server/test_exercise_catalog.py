@@ -384,6 +384,54 @@ class ExerciseCatalogTests(unittest.TestCase):
             self.assertEqual(raw_after["posterUrl"], "https://img.example.com/p2.jpg")
             self.assertEqual(raw_after["videoUrl"], "https://vid.example.com/v2.mp4")
 
+    def test_migrate_local_items_to_r2_upgrades_generated_papers(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cat_dir = root / "data"
+            gen_dir = root / "generated_papers"
+            gen_dir.mkdir(parents=True, exist_ok=True)
+            zp = gen_dir / "celst-ai-local-1.zip"
+            zp.write_bytes(b"PK\x03\x04local-ai-paper")
+
+            cat = ec.ExerciseCatalog(cat_dir)
+            r2_off = _FakeR2(configured=False)
+            cat.register_paper(
+                paper_id="celst-ai-local-1",
+                title="Local AI Paper",
+                section="all",
+                source_label="AI 模拟卷",
+                topic="Community",
+                created_at="2026-12-30T10:00:00+08:00",
+                zip_path=zp,
+                r2_client=r2_off,
+            )
+            self.assertEqual(cat.get_item("celst-ai-local-1")["storage"], "local")  # type: ignore[index]
+            self.assertEqual(cat.migrate_local_items_to_r2(r2_client=r2_off), 0)
+
+            # Remove cached copy under catalog/exercises to verify extra_zip_dirs fallback
+            cached_copy = cat.zips_dir / "celst-ai-local-1.zip"
+            if cached_copy.is_file():
+                cached_copy.unlink()
+            # Also clear localPath so extra_zip_dirs is exercised directly
+            with cat._lock:
+                items = list(cat._load_items_locked())
+                items[0]["localPath"] = ""
+                cat._save_items_locked(items)
+
+            r2_on = _FakeR2(configured=True, upload_ok=True)
+            migrated = cat.migrate_local_items_to_r2(r2_client=r2_on, extra_zip_dirs=[gen_dir])
+            self.assertEqual(migrated, 1)
+            item = cat.get_item("celst-ai-local-1")
+            self.assertIsNotNone(item)
+            assert item is not None
+            self.assertEqual(item["storage"], "r2")
+            self.assertTrue(str(item.get("r2Url") or "").startswith("https://"))
+            self.assertEqual(len(r2_on.uploaded), 1)
+
+            # Idempotent on repeat run
+            self.assertEqual(cat.migrate_local_items_to_r2(r2_client=r2_on, extra_zip_dirs=[gen_dir]), 0)
+            self.assertEqual(len(r2_on.uploaded), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
