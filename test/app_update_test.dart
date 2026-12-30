@@ -1371,6 +1371,12 @@ void main() {
           onProgress(300, 1000, 256 * 1024);
           return dlCompleter.future;
         },
+        deleteFileOverride: (_) async => true,
+        cleanupCacheOverride: ({
+          bool deleteCompletedPackages = false,
+          String? keepFilePath,
+        }) async =>
+            0,
         installOverride: ({required filePath, required preferShizuku}) async =>
             const UpdateInstallResult(ok: true),
         progressNotificationOverride: ({
