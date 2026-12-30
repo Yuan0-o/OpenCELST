@@ -29,6 +29,7 @@ void main() {
         BaseModelCatalog.builtinModels.map((m) => m.id).toList(),
         [BaseModelCatalog.sparkId],
       );
+      expect(BaseModelCatalog.builtinModels.first.badge, isNull);
     });
 
     test('fromJson migrates legacy spark_lite identifiers to spark', () async {
@@ -152,6 +153,13 @@ void main() {
 
     test('BaseModelCatalog.mergeWithRemote drops spark_lite and appends future API models', () {
       final merged = BaseModelCatalog.mergeWithRemote([
+        BaseModelInfo.fromJson({
+          'id': 'spark',
+          'name': 'Spark-X2.6-4B',
+          'subtitle': '星辰 MaaS · spark-x2.6-4b',
+          'badge': '内置',
+          'status': 'ready',
+        }),
         const BaseModelInfo(
           id: 'spark_lite',
           name: 'Spark Lite',
@@ -172,6 +180,8 @@ void main() {
         BaseModelCatalog.sparkId,
         'deepseek',
       ]);
+      expect(merged.first.badge, isNull);
+      expect(merged.last.badge, '扩展');
       expect(
         BaseModelCatalog.forCapability(AiCapability.paperGeneration, merged)
             .map((m) => m.id)
@@ -287,6 +297,7 @@ void main() {
     expect(find.textContaining('Aure 对话时使用'), findsNothing);
     expect(find.textContaining('已开启下方自定义 API'), findsNothing);
     expect(find.text('Spark-X2.6-4B'), findsNWidgets(3));
+    expect(find.text('内置'), findsNothing);
     expect(find.text('Spark Lite'), findsNothing);
     expect(find.text('接口规范说明'), findsNothing);
   });

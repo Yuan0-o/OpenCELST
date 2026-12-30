@@ -864,7 +864,7 @@ def list_available_models(env: Optional[Mapping[str, str]] = None) -> list[dict[
             "id": "spark",
             "name": "Spark-X2.6-4B",
             "subtitle": "星辰 MaaS · spark-x2.6-4b",
-            "badge": "内置",
+            "badge": "",
             "configured": bool(spark_specs),
             "status": "ready" if spark_specs else "unconfigured",
             "capabilities": list(spark_specs[0].capabilities) if spark_specs else list(VALID_CAPABILITIES),

@@ -37,6 +37,10 @@ class BaseModelInfo {
     final name = (json['name'] ?? id).toString().trim();
     final subtitle = (json['subtitle'] ?? '').toString().trim();
     final rawBadge = json['badge']?.toString().trim();
+    final normalizedBadge =
+        (rawBadge != null && rawBadge.isNotEmpty && rawBadge != '内置')
+            ? rawBadge
+            : null;
     final status = (json['status'] ?? '').toString().trim().toLowerCase();
     final caps = <AiCapability>{};
     final rawCaps = json['capabilities'];
@@ -62,7 +66,7 @@ class BaseModelInfo {
       id: id,
       name: name.isEmpty ? id : name,
       subtitle: subtitle,
-      badge: (rawBadge != null && rawBadge.isNotEmpty) ? rawBadge : null,
+      badge: normalizedBadge,
       isUnverified: status != 'ready',
       capabilities: caps.isEmpty
           ? const {
@@ -86,7 +90,6 @@ class BaseModelCatalog {
       id: sparkId,
       name: 'Spark-X2.6-4B',
       subtitle: '星辰 MaaS · spark-x2.6-4b',
-      badge: '内置',
       isUnverified: false,
     ),
   ];

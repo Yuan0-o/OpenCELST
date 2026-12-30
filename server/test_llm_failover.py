@@ -879,6 +879,7 @@ class LlmFailoverTests(unittest.TestCase):
         ids = [item["id"] for item in catalog]
         self.assertEqual(ids, ["spark", "deepseek"])
         self.assertEqual(catalog[0]["status"], "ready")
+        self.assertEqual(catalog[0]["badge"], "")
         self.assertEqual(catalog[1]["badge"], "扩展")
 
     def test_generate_with_failover_explicit_model_id(self) -> None:

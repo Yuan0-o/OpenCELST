@@ -624,9 +624,15 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     unawaited(next.save());
   }
 
+  String? _visibleModelBadge(BaseModelInfo info) {
+    final badge = info.badge?.trim();
+    if (badge == null || badge.isEmpty || badge == '内置') return null;
+    return badge;
+  }
+
   Widget _buildModelBadge(CelstPalette p, BaseModelInfo info) {
-    final badge = info.badge;
-    if (badge == null || badge.isEmpty) return const SizedBox.shrink();
+    final badge = _visibleModelBadge(info);
+    if (badge == null) return const SizedBox.shrink();
     return CelstPillBadge(
       label: badge,
       color: info.isUnverified ? p.orangeText : p.accent,
@@ -655,7 +661,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (models[i].badge != null) ...[
+                if (_visibleModelBadge(models[i]) != null) ...[
                   _buildModelBadge(p, models[i]),
                   const SizedBox(width: IosSpacing.s8),
                 ],
@@ -872,7 +878,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
                                       .copyWith(fontWeight: FontWeight.w600),
                                 ),
                               ),
-                              if (info.badge != null) ...[
+                              if (_visibleModelBadge(info) != null) ...[
                                 const SizedBox(width: IosSpacing.s8),
                                 _buildModelBadge(p, info),
                               ],
