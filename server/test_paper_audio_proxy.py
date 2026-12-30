@@ -11,21 +11,36 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_PY = REPO_ROOT / "server" / "app.py"
 
 
-def _load_canonical_helper():
-    """Load _canonical_paper_audio_part without requiring FastAPI/optional deps."""
+def _load_helper(name: str):
+    """Load a pure helper function from server/app.py without requiring FastAPI/optional deps."""
     tree = ast.parse(APP_PY.read_text(encoding="utf-8"), filename=str(APP_PY))
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == "_canonical_paper_audio_part":
+        if isinstance(node, ast.FunctionDef) and node.name == name:
             mod = ast.Module(body=[node], type_ignores=[])
             ns: dict = {}
             exec(compile(mod, str(APP_PY), "exec"), ns)
-            return ns["_canonical_paper_audio_part"]
-    raise AssertionError("_canonical_paper_audio_part not found in server/app.py")
+            return ns[name]
+    raise AssertionError(f"{name} not found in server/app.py")
 
 
 class PaperAudioProxyPartRoutingTest(unittest.TestCase):
+    def test_append_r2_cache_buster(self) -> None:
+        fn = _load_helper("_append_r2_cache_buster")
+        self.assertEqual(
+            fn("https://download.opencelst.cv/exercises/2026-12-30/a.zip", {"sizeBytes": 1268318}),
+            "https://download.opencelst.cv/exercises/2026-12-30/a.zip?v=1268318",
+        )
+        self.assertEqual(
+            fn("https://download.opencelst.cv/exercises/a.zip?sig=1", {"sizeBytes": 123}),
+            "https://download.opencelst.cv/exercises/a.zip?sig=1",
+        )
+        self.assertEqual(
+            fn("https://download.opencelst.cv/exercises/a.zip", {"sizeBytes": 0}),
+            "https://download.opencelst.cv/exercises/a.zip",
+        )
+
     def test_canonical_part_mapping_exact(self) -> None:
-        fn = _load_canonical_helper()
+        fn = _load_helper("_canonical_paper_audio_part")
         self.assertEqual(fn("partA"), "partA")
         self.assertEqual(fn("parta"), "partA")
         self.assertEqual(fn("part_a"), "partA")

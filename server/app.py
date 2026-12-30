@@ -1397,6 +1397,20 @@ def get_exercise_detail(paper_id: str):
     return JSONResponse({"ok": True, "item": item}, headers={"Cache-Control": "public, max-age=60"})
 
 
+def _append_r2_cache_buster(r2_url: str, raw: dict) -> str:
+    """Append ?v=<sizeBytes> to public R2 URLs so in-place ZIP updates bypass stale CDN cache."""
+    url = (r2_url or "").strip()
+    if not url or "?" in url:
+        return url
+    try:
+        size = int(raw.get("sizeBytes") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size > 0:
+        return f"{url}?v={size}"
+    return url
+
+
 @app.get("/api/exercises/{paper_id}/download")
 @app.get("/api/exercises/{paper_id}/download.zip")
 def download_exercise_zip(paper_id: str):
@@ -1413,7 +1427,7 @@ def download_exercise_zip(paper_id: str):
         raise HTTPException(status_code=404, detail="试卷资源不存在")
     r2_url = str(raw.get("r2Url") or "").strip()
     if r2_url:
-        return RedirectResponse(url=r2_url, status_code=302)
+        return RedirectResponse(url=_append_r2_cache_buster(r2_url, raw), status_code=302)
     r2_key = str(raw.get("r2Key") or "").strip()
     filename = str(raw.get("filename") or f"{paper_id}.zip")
     if r2_key:
@@ -1505,7 +1519,7 @@ def _r2_redirect_for_filename(filename: str) -> Optional[Response]:
         return None
     r2_url = str(raw.get("r2Url") or "").strip()
     if r2_url:
-        return RedirectResponse(url=r2_url, status_code=302)
+        return RedirectResponse(url=_append_r2_cache_buster(r2_url, raw), status_code=302)
     r2_key = str(raw.get("r2Key") or "").strip()
     if r2_key:
         r2 = r2_storage.get_r2_client()
