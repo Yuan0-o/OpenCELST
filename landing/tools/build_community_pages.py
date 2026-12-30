@@ -88,6 +88,8 @@ footer a.cur{color:var(--text)}
   .foot-col a{min-height:44px;font-size:14.5px}
 }
 @media (prefers-reduced-motion:reduce){.skel{animation:none}#themeBtn svg{transition:none}.toast{transition:opacity .2s;transform:none}}
+html[data-oc-in-app-browser="1"] .nav{padding-top:0 !important}
+html[data-oc-in-app-browser="1"] .menu{top:calc(var(--nav-h) + 8px) !important;max-height:calc(100dvh - var(--nav-h) - 20px) !important}
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 """
 

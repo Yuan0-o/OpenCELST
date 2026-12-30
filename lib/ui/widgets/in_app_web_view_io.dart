@@ -169,6 +169,32 @@ const String _chromeBridgeJs = r'''
 })();
 ''';
 
+const String _inAppViewportGuardJs = r'''
+(function() {
+  try {
+    window.__ocInAppBrowser = true;
+    var root = document.documentElement;
+    if (root && typeof root.setAttribute === 'function') {
+      root.setAttribute('data-oc-in-app-browser', '1');
+    }
+    function rewriteViewportMeta() {
+      var doc = document;
+      if (!doc || typeof doc.querySelector !== 'function') return;
+      var vp = doc.querySelector('meta[name="viewport"]');
+      if (!vp || typeof vp.getAttribute !== 'function') return;
+      var content = vp.getAttribute('content') || '';
+      if (/viewport-fit\s*=\s*cover/i.test(content)) {
+        vp.setAttribute('content', content.replace(/viewport-fit\s*=\s*cover/ig, 'viewport-fit=auto'));
+      }
+    }
+    rewriteViewportMeta();
+    if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', rewriteViewportMeta, { once: true });
+    }
+  } catch (e) {}
+})();
+''';
+
 const String _bingSerpCleanJs = r'''
 (function() {
   try {
@@ -181,10 +207,12 @@ const String _bingSerpCleanJs = r'''
         '#b_content, #b_results, #b_content main { visibility: visible !important; opacity: 1 !important; }',
         'li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, .b_adSlug, [data-ad],',
         '#bnp_container, .bnp_cookie_banner, #b_notificationContainer_bop, #b_mkt_banner,',
-        '.b_appbanner, #m_h_app_banner, .edge_promo, .b_edgePromo,',
+        '.b_appbanner, #m_h_app_banner, .edge_promo, .b_edgePromo, .cn_related_search_upsell_container,',
         '#id_rh, #id_hbfo, .b_rewards, .b_msbPromo, .b_copilotBanner,',
         '#b_footer, .b_footerItems { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }',
-        'li.b_algo { border-radius: 14px !important; padding: 12px 14px !important; margin-bottom: 10px !important; }'
+        'li.b_algo { border-radius: 14px !important; padding: 12px 14px !important; margin-bottom: 10px !important; }',
+        '.oc-bing-fallback-pag { list-style: none !important; margin: 12px 0 20px !important; padding: 0 !important; text-align: center !important; border-radius: 14px !important; }',
+        '.oc-bing-fallback-pag a { display: block !important; padding: 14px 18px !important; font-weight: 600 !important; text-decoration: none !important; }'
       ].join('\n');
       (document.head || document.documentElement).appendChild(style);
     }
@@ -198,16 +226,32 @@ const String _bingSerpCleanJs = r'''
       }
     };
     var hideAds = function() {
-      var ads = document.querySelectorAll('li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, [data-ad], .edge_promo, .b_edgePromo, .b_appbanner, #m_h_app_banner');
+      var ads = document.querySelectorAll('li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, [data-ad], .edge_promo, .b_edgePromo, .b_appbanner, #m_h_app_banner, .cn_related_search_upsell_container');
       for (var i = 0; i < ads.length; i++) {
         if (ads[i].style && ads[i].style.display !== 'none') {
           ads[i].style.setProperty('display', 'none', 'important');
         }
       }
     };
+    var darkTimer = null;
+    var scheduleDarkRefresh = function() {
+      var root = document.documentElement;
+      if (!root || root.getAttribute('data-oc-auto-dark') !== '1') return;
+      if (typeof window.__ocRefreshDarkSurfaces !== 'function') return;
+      if (darkTimer !== null) return;
+      darkTimer = setTimeout(function() {
+        darkTimer = null;
+        try {
+          if (typeof window.__ocRefreshDarkSurfaces === 'function') {
+            window.__ocRefreshDarkSurfaces();
+          }
+        } catch (e) {}
+      }, 80);
+    };
     var cleanAndReveal = function() {
       hideAds();
       ensureResultsVisible();
+      scheduleDarkRefresh();
     };
     cleanAndReveal();
     if (typeof requestAnimationFrame === 'function') {
@@ -226,6 +270,276 @@ const String _bingSerpCleanJs = r'''
         attributeFilter: ['style', 'class']
       });
       window.__ocBingCleanObserver = observer;
+    }
+
+    // Bing mobile progressive-render recovery watchdog (avoids infinite spinner stalls).
+    if (/^\/search\/?$/i.test(location.pathname || '')) {
+      var curHref = String(location.href || '');
+      if (window.__ocBingProgWatchdogUrl !== curHref) {
+        window.__ocBingProgWatchdogUrl = curHref;
+        window.__ocBingProgWatchdogState = {
+          timer: null,
+          inFlight: false,
+          done: false
+        };
+      }
+      var state = window.__ocBingProgWatchdogState;
+
+      var buildNextPageUrl = function(algoCount) {
+        try {
+          var u = new URL(location.href);
+          u.searchParams.delete('progenabled');
+          u.searchParams.delete('progrender');
+          u.searchParams.delete('progstart');
+          u.searchParams.delete('format');
+          u.searchParams.delete('jsoncbid');
+          u.searchParams.delete('SFX');
+          u.searchParams.delete('IID');
+          u.searchParams.delete('IG');
+          u.searchParams.delete('sid');
+          var curFirst = parseInt(u.searchParams.get('first') || '1', 10);
+          if (!isFinite(curFirst) || curFirst < 1) curFirst = 1;
+          u.searchParams.set('first', String(curFirst + Math.max(algoCount, 5)));
+          return u.toString();
+        } catch (e) {
+          return '';
+        }
+      };
+
+      var buildSnrJsonUrl = function(algoCount) {
+        try {
+          var u = new URL(location.href);
+          if (window._G && window._G.IG && !u.searchParams.has('IG')) {
+            u.searchParams.set('IG', String(window._G.IG));
+          }
+          u.searchParams.set('IID', 'SERP.1');
+          u.searchParams.set('SFX', 'InfiniteScrollPage');
+          u.searchParams.set('progenabled', '1');
+          u.searchParams.set('progrender', '1');
+          u.searchParams.set('progstart', String(algoCount > 0 ? algoCount : 5));
+          u.searchParams.set('format', 'snrjson');
+          u.searchParams.set('jsoncbid', '0');
+          return u.toString();
+        } catch (e) {
+          return '';
+        }
+      };
+
+      var parseProgContents = function(text) {
+        var chunks = [];
+        var marker = 'AjaxCB[';
+        var pos = 0;
+        while (pos < text.length) {
+          var idx = text.indexOf(marker, pos);
+          if (idx === -1) break;
+          var parenStart = text.indexOf('(', idx + marker.length);
+          if (parenStart === -1) break;
+          var braceStart = text.indexOf('{', parenStart + 1);
+          if (braceStart === -1) break;
+          var depth = 0;
+          var inStr = false;
+          var escaped = false;
+          var endIdx = -1;
+          for (var i = braceStart; i < text.length; i++) {
+            var ch = text.charAt(i);
+            if (inStr) {
+              if (escaped) {
+                escaped = false;
+              } else if (ch === '\\') {
+                escaped = true;
+              } else if (ch === '"') {
+                inStr = false;
+              }
+            } else {
+              if (ch === '"') {
+                inStr = true;
+              } else if (ch === '{') {
+                depth++;
+              } else if (ch === '}') {
+                depth--;
+                if (depth === 0) {
+                  endIdx = i;
+                  break;
+                }
+              }
+            }
+          }
+          if (endIdx === -1) break;
+          var rawJson = text.slice(braceStart, endIdx + 1);
+          pos = endIdx + 1;
+          try {
+            var obj = JSON.parse(rawJson);
+            if (obj && typeof obj.progcontent === 'string' && obj.progcontent.trim()) {
+              chunks.push(obj.progcontent);
+            }
+          } catch (e) {}
+        }
+        return chunks;
+      };
+
+      var appendFallbackPag = function(placeholder, resultsEl, algoCount) {
+        try {
+          if (placeholder && placeholder.parentNode) {
+            placeholder.parentNode.removeChild(placeholder);
+          }
+          if (!resultsEl || resultsEl.querySelector('.oc-bing-fallback-pag')) return;
+          var nextUrl = buildNextPageUrl(algoCount);
+          if (!nextUrl) return;
+          var li = document.createElement('li');
+          li.className = 'b_pag oc-bing-fallback-pag';
+          var a = document.createElement('a');
+          a.className = 'sb_fullnpl';
+          a.setAttribute('href', nextUrl);
+          var txt = document.createElement('div');
+          txt.className = 'b_nextText';
+          txt.textContent = '下一页';
+          a.appendChild(txt);
+          li.appendChild(a);
+          resultsEl.appendChild(li);
+          cleanAndReveal();
+        } catch (e) {}
+      };
+
+      var recoverProgressiveRender = function() {
+        if (state.done || state.inFlight) return;
+        if (window.__ocBingProgWatchdogUrl !== String(location.href || '')) return;
+        var placeholder = document.getElementById('progContPlaceHolder');
+        if (!placeholder) {
+          state.done = true;
+          return;
+        }
+        var resultsEl = document.getElementById('b_results') || placeholder.parentNode;
+        var algoCount = resultsEl ? resultsEl.querySelectorAll('li.b_algo').length : 0;
+        var fetchUrl = buildSnrJsonUrl(algoCount);
+        if (!fetchUrl || typeof fetch !== 'function') {
+          state.done = true;
+          appendFallbackPag(placeholder, resultsEl, algoCount);
+          return;
+        }
+        state.inFlight = true;
+        fetch(fetchUrl, { credentials: 'include' }).then(function(resp) {
+          if (!resp || !resp.ok) {
+            throw new Error('non-ok');
+          }
+          try {
+            if (resp.url) {
+              var resolved = new URL(resp.url, location.href);
+              if (resolved.origin !== location.origin) {
+                throw new Error('cross-origin');
+              }
+            }
+          } catch (originErr) {
+            throw originErr;
+          }
+          return resp.text();
+        }).then(function(bodyText) {
+          state.inFlight = false;
+          if (state.done) return;
+          var livePlaceholder = document.getElementById('progContPlaceHolder');
+          if (!livePlaceholder) {
+            state.done = true;
+            return;
+          }
+          var liveResults = document.getElementById('b_results') || livePlaceholder.parentNode;
+          var liveAlgoCount = liveResults ? liveResults.querySelectorAll('li.b_algo').length : algoCount;
+          var parts = parseProgContents(String(bodyText || ''));
+          var appended = 0;
+          if (parts.length > 0 && liveResults) {
+            var existingIds = {};
+            var existingNodes = liveResults.querySelectorAll('li[iid], li.b_algo a[href]');
+            for (var k = 0; k < existingNodes.length; k++) {
+              var el = existingNodes[k];
+              if (el.getAttribute) {
+                var iid = el.getAttribute('iid');
+                if (iid) existingIds['iid:' + iid] = true;
+                var href = el.getAttribute('href');
+                if (href && el.tagName === 'A') existingIds['href:' + href] = true;
+              }
+            }
+            for (var pIdx = 0; pIdx < parts.length; pIdx++) {
+              var tmp = document.createElement('div');
+              tmp.innerHTML = parts[pIdx];
+              while (tmp.firstChild) {
+                var child = tmp.firstChild;
+                tmp.removeChild(child);
+                var dup = false;
+                if (child.nodeType === 1) {
+                  var cIid = child.getAttribute && child.getAttribute('iid');
+                  if (cIid && existingIds['iid:' + cIid]) {
+                    dup = true;
+                  } else if (child.classList && child.classList.contains('b_algo')) {
+                    var link = child.querySelector && child.querySelector('h2 a[href], a[href]');
+                    var lHref = link && link.getAttribute('href');
+                    if (lHref && existingIds['href:' + lHref]) {
+                      dup = true;
+                    }
+                  }
+                }
+                if (!dup) {
+                  liveResults.insertBefore(child, livePlaceholder);
+                  appended++;
+                }
+              }
+            }
+          }
+          state.done = true;
+          if (appended > 0) {
+            if (livePlaceholder.parentNode) {
+              livePlaceholder.parentNode.removeChild(livePlaceholder);
+            }
+            cleanAndReveal();
+          } else {
+            appendFallbackPag(livePlaceholder, liveResults, liveAlgoCount);
+          }
+        }).catch(function() {
+          state.inFlight = false;
+          if (state.done) return;
+          state.done = true;
+          var livePlaceholder = document.getElementById('progContPlaceHolder');
+          var liveResults = document.getElementById('b_results') || (livePlaceholder && livePlaceholder.parentNode);
+          var liveAlgoCount = liveResults ? liveResults.querySelectorAll('li.b_algo').length : algoCount;
+          if (livePlaceholder) {
+            appendFallbackPag(livePlaceholder, liveResults, liveAlgoCount);
+          }
+        });
+      };
+
+      var checkProgStall = function() {
+        var st = window.__ocBingProgWatchdogState;
+        if (!st || st.done || st.inFlight) return;
+        var placeholder = document.getElementById('progContPlaceHolder');
+        if (!placeholder) return;
+        var gif = document.getElementById('progLoadGif');
+        var gifVisible = false;
+        if (gif) {
+          var disp = gif.style ? gif.style.display : '';
+          gifVisible = (disp !== '' && disp !== 'none') || gif.offsetHeight > 0;
+        }
+        var doc = document;
+        var body = doc.body;
+        var de = doc.documentElement;
+        var scrollH = Math.max(body ? body.scrollHeight : 0, de ? de.scrollHeight : 0);
+        var viewH = window.innerHeight || (de ? de.clientHeight : 0);
+        var scrollY = window.pageYOffset || (de ? de.scrollTop : 0) || 0;
+        var nearBottom = scrollH > 0 && (scrollY + viewH + 260 >= scrollH);
+        if (gifVisible || nearBottom) {
+          if (st.timer === null) {
+            st.timer = setTimeout(function() {
+              st.timer = null;
+              recoverProgressiveRender();
+            }, 2200);
+          }
+        }
+      };
+
+      if (!window.__ocBingProgWatchdogInstalled) {
+        window.__ocBingProgWatchdogInstalled = true;
+        window.addEventListener('scroll', checkProgStall, { passive: true });
+        if (typeof setInterval === 'function') {
+          setInterval(checkProgStall, 900);
+        }
+      }
+      checkProgStall();
     }
   } catch (e) {}
 })();
@@ -335,6 +649,13 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
       }
     }
     _currentPageUrl = clean;
+  }
+
+  Future<void> _applyViewportGuard() async {
+    if (!mounted) return;
+    try {
+      await _controller.runJavaScript(_inAppViewportGuardJs);
+    } catch (_) {}
   }
 
   Future<void> _applyBingSerpClean() async {
@@ -483,6 +804,20 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (NavigationRequest request) {
+            final uri = Uri.tryParse(request.url.trim());
+            final scheme = uri?.scheme.toLowerCase() ?? '';
+            if (!request.isMainFrame) {
+              if (scheme.isNotEmpty &&
+                  scheme != 'http' &&
+                  scheme != 'https' &&
+                  scheme != 'about' &&
+                  scheme != 'data' &&
+                  scheme != 'blob' &&
+                  scheme != 'javascript') {
+                return NavigationDecision.prevent;
+              }
+              return NavigationDecision.navigate;
+            }
             if (_maybeIntercept(request.url)) {
               return NavigationDecision.prevent;
             }
@@ -495,8 +830,6 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
               _emitDownload(url: request.url);
               return NavigationDecision.prevent;
             }
-            final uri = Uri.tryParse(request.url.trim());
-            final scheme = uri?.scheme.toLowerCase() ?? '';
             if (scheme.isNotEmpty &&
                 scheme != 'http' &&
                 scheme != 'https' &&
@@ -512,6 +845,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             if (_maybeIntercept(startedUrl)) return;
             _recordNavigation(startedUrl);
             widget.onUrlChanged?.call(startedUrl);
+            unawaited(_applyViewportGuard());
             unawaited(_applyBingSerpClean());
             unawaited(_applyWebViewTheme());
             unawaited(_emitHistoryState());
@@ -535,6 +869,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             widget.onProgressChanged?.call(1.0);
             widget.onUrlChanged?.call(finishedUrl);
             unawaited(_emitHistoryState());
+            await _applyViewportGuard();
             try {
               await _controller.runJavaScript(_chromeBridgeJs);
             } catch (_) {}

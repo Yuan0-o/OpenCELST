@@ -2944,7 +2944,14 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
             Expanded(
               child: Stack(
                 children: [
-                  Positioned.fill(child: mainContent),
+                  Positioned.fill(
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeTop: true,
+                      removeBottom: !isWide,
+                      child: mainContent,
+                    ),
+                  ),
                   if (bannerItem != null)
                     Positioned(
                       left: 0,

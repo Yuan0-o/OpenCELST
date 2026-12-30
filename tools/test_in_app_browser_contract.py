@@ -167,16 +167,32 @@ class InAppBrowserContractTest(unittest.TestCase):
 
         m_js = re.search(r"const\s+String\s+_bingSerpCleanJs\s*=\s*r'''([\s\S]*?)''';", wv_io)
         self.assertIsNotNone(m_js, "Could not extract _bingSerpCleanJs from in_app_web_view_io.dart")
+        bing_js = m_js.group(1)
+        self.assertIn("progContPlaceHolder", bing_js)
+        self.assertIn("snrjson", bing_js)
+        self.assertIn("oc-bing-fallback-pag", bing_js)
+        self.assertNotIn("eval(", bing_js)
+        self.assertNotIn("new Function", bing_js)
+
+        m_vp = re.search(r"const\s+String\s+_inAppViewportGuardJs\s*=\s*r'''([\s\S]*?)''';", wv_io)
+        self.assertIsNotNone(m_vp, "Could not extract _inAppViewportGuardJs from in_app_web_view_io.dart")
+        vp_js = m_vp.group(1)
+        self.assertIn("viewport-fit", vp_js)
+        self.assertIn("data-oc-in-app-browser", vp_js)
+        self.assertIn("_applyViewportGuard()", m_started.group(0))
+        self.assertIn("_applyViewportGuard()", m_finished.group(0))
+
         node = shutil.which("node")
         if node:
-            proc = subprocess.run(
-                [node, "--check"],
-                input=m_js.group(1),
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 0, msg=f"_bingSerpCleanJs syntax check failed: {proc.stderr}")
+            for label, js in (("_bingSerpCleanJs", bing_js), ("_inAppViewportGuardJs", vp_js)):
+                proc = subprocess.run(
+                    [node, "--check"],
+                    input=js,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=f"{label} syntax check failed: {proc.stderr}")
 
     def test_landing_download_page_bridges_downloads_to_host(self) -> None:
         html = (ROOT / "landing/download.html").read_text(encoding="utf-8")
@@ -237,6 +253,8 @@ class InAppBrowserContractTest(unittest.TestCase):
             self.assertIn("__ocApplyHostTheme", html, msg=f"Missing __ocApplyHostTheme in {rel}")
             self.assertIn("__ocHostTheme", html, msg=f"Missing __ocHostTheme in {rel}")
             self.assertIn("oc-in-app-browser-theme", html, msg=f"Missing oc-in-app-browser-theme in {rel}")
+            self.assertIn("ocInAppBrowser", html, msg=f"Missing ocInAppBrowser in {rel}")
+            self.assertIn('html[data-oc-in-app-browser="1"] .nav', html, msg=f"Missing in-app nav reset in {rel}")
 
         theme_dart = (ROOT / "lib/core/browser/in_app_browser_theme.dart").read_text(encoding="utf-8")
         self.assertNotIn(
@@ -244,6 +262,9 @@ class InAppBrowserContractTest(unittest.TestCase):
             theme_dart,
             "Root CSS filter: invert triggers Android WebView blanking on tall SERP pages",
         )
+        self.assertIn(".b_scopebar ul::after", theme_dart)
+        self.assertIn("#progLoadGif", theme_dart)
+        self.assertIn("__ocRefreshDarkSurfaces", theme_dart)
         m = re.search(r"const\s+String\s+_browserThemeSyncBody\s*=\s*r'''([\s\S]*?)''';", theme_dart)
         self.assertIsNotNone(m, "Could not extract _browserThemeSyncBody from in_app_browser_theme.dart")
         body = m.group(1)

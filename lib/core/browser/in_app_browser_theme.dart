@@ -345,6 +345,7 @@ const String _browserThemeSyncBody = r'''
         }
       }
     }
+    window.__ocRefreshDarkSurfaces = darkenLightSurfaces;
 
     function setAutoDark(enable) {
       var doc = document;
@@ -380,10 +381,38 @@ const String _browserThemeSyncBody = r'''
           'html[data-oc-auto-dark="1"] #b_results, html[data-oc-auto-dark="1"] #b_context,',
           'html[data-oc-auto-dark="1"] #b_pole, html[data-oc-auto-dark="1"] #b_tween,',
           'html[data-oc-auto-dark="1"] .b_scopebar, html[data-oc-auto-dark="1"] #b_search_tools,',
-          'html[data-oc-auto-dark="1"] #tallhead {',
+          'html[data-oc-auto-dark="1"] #tallhead, html[data-oc-auto-dark="1"] #ScopeRow,',
+          'html[data-oc-auto-dark="1"] #b_scope_container {',
           '  background-color: #121214 !important;',
           '  color: #e5e5ea !important;',
           '  border-color: rgba(255, 255, 255, 0.12) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] .b_scopebar ul::after,',
+          'html[data-oc-auto-dark="1"] #ScopeRow .b_scopebar ul::after,',
+          'html[data-oc-auto-dark="1"] #b_scope_container .b_scopebar ul::after,',
+          'html[data-oc-auto-dark="1"] .b_scopebar::after {',
+          '  background: linear-gradient(to right, rgba(18, 18, 20, 0) 0%, #121214 100%) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] .b_scopebar ul::before,',
+          'html[data-oc-auto-dark="1"] #ScopeRow .b_scopebar ul::before,',
+          'html[data-oc-auto-dark="1"] #b_scope_container .b_scopebar ul::before,',
+          'html[data-oc-auto-dark="1"] .b_scopebar::before {',
+          '  background: linear-gradient(to left, rgba(18, 18, 20, 0) 0%, #121214 100%) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] #progContPlaceHolder,',
+          'html[data-oc-auto-dark="1"] #progLoadGif {',
+          '  background-color: #121214 !important;',
+          '  color: #aeaeb2 !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] .b_mpref,',
+          'html[data-oc-auto-dark="1"] .sb_fullnpl,',
+          'html[data-oc-auto-dark="1"] .oc-bing-fallback-pag {',
+          '  background-color: #1c1c1e !important;',
+          '  color: #64a8ff !important;',
+          '  border-color: rgba(255, 255, 255, 0.12) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] .b_nextText {',
+          '  color: #64a8ff !important;',
           '}',
           'html[data-oc-auto-dark="1"] li.b_algo, html[data-oc-auto-dark="1"] li.b_ans,',
           'html[data-oc-auto-dark="1"] .b_ans, html[data-oc-auto-dark="1"] .b_pag,',

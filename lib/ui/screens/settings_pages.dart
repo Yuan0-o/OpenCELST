@@ -25,7 +25,6 @@ import 'pro_membership_page.dart';
 
 class SettingsPage extends StatefulWidget {
   static const Key featuredThemeSwitchKey = ValueKey('settings-featured-theme-switch');
-  static const Key autoUpdateSwitchKey = ValueKey('settings-auto-update-switch');
 
   final AuthController authController;
   final ExamHistoryStore? historyStore;
@@ -168,30 +167,6 @@ class _SettingsPageState extends State<SettingsPage> {
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 18),
-                        AnimatedBuilder(
-                          animation: um,
-                          builder: (context, _) => CelstGroupedList(
-                            header: '软件更新',
-                            children: [
-                              CelstGroupedRow(
-                                icon: Icons.autorenew_rounded,
-                                iconBg: p.green,
-                                title: '启动时自动检查更新',
-                                showChevron: false,
-                                trailing: Switch.adaptive(
-                                  key: SettingsPage.autoUpdateSwitchKey,
-                                  value: um.autoUpdateEnabled,
-                                  onChanged: (val) =>
-                                      um.setAutoUpdateEnabled(val),
-                                ),
-                                onTap: () => um.setAutoUpdateEnabled(
-                                  !um.autoUpdateEnabled,
-                                ),
-                              ),
-                            ],
-                          ),
                         ),
                         const SizedBox(height: 18),
                       ],

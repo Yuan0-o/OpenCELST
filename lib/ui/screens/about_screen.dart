@@ -23,7 +23,6 @@ class AboutScreen extends StatefulWidget {
   static const Key checkUpdateRowKey = ValueKey('about-check-update-row');
   static const Key versionBadgeKey = ValueKey('about-version-badge');
   static const Key autoUpdateSwitchKey = ValueKey('about-auto-update-switch');
-  static const Key shizukuSwitchKey = ValueKey('about-shizuku-switch');
 
   final AuthController authController;
   final AppUpdateManager? updateManager;
@@ -70,9 +69,6 @@ class _AboutScreenState extends State<AboutScreen> {
   AppUpdateManager get _manager =>
       widget.updateManager ?? AppUpdateManager.shared;
 
-  bool get _isAndroid =>
-      !_isWeb && (widget.isAndroidOverride ?? _manager.isAndroid);
-
   String get _currentLabel => formatAppVersionLabel(
         version: widget.currentVersion,
       );
@@ -82,8 +78,6 @@ class _AboutScreenState extends State<AboutScreen> {
     super.initState();
     if (!_isWeb && !_manager.initialized) {
       _manager.initialize();
-    } else if (_isAndroid) {
-      _manager.refreshShizukuStatus();
     }
   }
 
@@ -130,30 +124,6 @@ class _AboutScreenState extends State<AboutScreen> {
       onOpenExternalUrl: (url) => _openOrCopyUrl(url),
       onCopyUrl: (url) => _copyUrl(url),
     );
-  }
-
-  Future<void> _toggleShizuku(bool enabled) async {
-    final status = await _manager.setShizukuEnabled(enabled);
-    if (!mounted) return;
-    if (!enabled) {
-      CelstToast.show(context, '已关闭 Shizuku 自动更新，将使用系统安装器');
-      return;
-    }
-    switch (status) {
-      case ShizukuStatus.ready:
-        CelstToast.show(context, 'Shizuku 已授权，更新将静默安装升级');
-        break;
-      case ShizukuStatus.permissionRequired:
-        CelstToast.show(context, '未授予 Shizuku 权限，更新时将自动回退系统安装器');
-        break;
-      case ShizukuStatus.notRunning:
-        CelstToast.show(context, 'Shizuku 未启动，更新时将自动回退系统安装器');
-        break;
-      case ShizukuStatus.notInstalled:
-      case ShizukuStatus.unsupported:
-        CelstToast.show(context, '已开启开关；未检测到 Shizuku，更新时将自动回退系统安装器');
-        break;
-    }
   }
 
   Future<void> _checkForUpdates() async {
@@ -406,21 +376,6 @@ class _AboutScreenState extends State<AboutScreen> {
                                 !_manager.autoUpdateEnabled,
                               ),
                             ),
-                            if (_isAndroid)
-                              CelstGroupedRow(
-                                icon: Icons.security_rounded,
-                                iconBg: p.indigo,
-                                title: 'Shizuku 自动更新',
-                                subtitle: _manager.shizukuStatusSubtitle(),
-                                showChevron: false,
-                                trailing: Switch.adaptive(
-                                  key: AboutScreen.shizukuSwitchKey,
-                                  value: _manager.shizukuEnabled,
-                                  onChanged: _toggleShizuku,
-                                ),
-                                onTap: () =>
-                                    _toggleShizuku(!_manager.shizukuEnabled),
-                              ),
                           ],
                         ),
                       ),

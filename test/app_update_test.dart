@@ -422,18 +422,15 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(AboutScreen.autoUpdateSwitchKey), findsOneWidget);
-        expect(find.byKey(AboutScreen.shizukuSwitchKey), findsOneWidget);
-        expect(find.text('Shizuku 自动更新'), findsOneWidget);
+        expect(find.text('自动检测更新'), findsOneWidget);
+        expect(find.text('Shizuku 自动更新'), findsNothing);
+        expect(find.text('Shizuku 静默安装'), findsNothing);
 
         await tester.tap(find.byKey(AboutScreen.autoUpdateSwitchKey));
         await tester.pumpAndSettle();
         expect(androidMgr.autoUpdateEnabled, isFalse);
 
-        await tester.tap(find.byKey(AboutScreen.shizukuSwitchKey));
-        await tester.pumpAndSettle();
-        expect(androidMgr.shizukuEnabled, isTrue);
-
-        // Non-Android native SettingsPage keeps auto-update switch and has no Shizuku toggle.
+        // Non-Android native SettingsPage has neither auto-update nor Shizuku toggles.
         await tester.pumpWidget(
           MaterialApp(
             theme: CelstColors.darkTheme(),
@@ -446,11 +443,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(SettingsPage.autoUpdateSwitchKey), findsOneWidget);
+        expect(find.text('启动时自动检查更新'), findsNothing);
+        expect(find.text('软件更新'), findsNothing);
         expect(find.text('Shizuku 自动更新'), findsNothing);
         expect(find.text('Shizuku 静默安装'), findsNothing);
 
-        // Android SettingsPage keeps Shizuku inside AdvancedSettingsPage.
+        // Android SettingsPage keeps Shizuku inside AdvancedSettingsPage and has no duplicate auto-update toggle.
         await tester.pumpWidget(
           MaterialApp(
             theme: CelstColors.theme(),
@@ -463,7 +461,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(SettingsPage.autoUpdateSwitchKey), findsOneWidget);
+        expect(find.text('启动时自动检查更新'), findsNothing);
+        expect(find.text('软件更新'), findsNothing);
         expect(find.text('Shizuku 自动更新'), findsNothing);
         expect(find.text('Shizuku 静默安装'), findsNothing);
 

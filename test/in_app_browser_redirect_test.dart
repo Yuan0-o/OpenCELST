@@ -1249,6 +1249,9 @@ void main() {
       expect(darkJs, contains('data-oc-auto-dark'));
       expect(darkJs, isNot(contains('filter: invert')));
       expect(darkJs, contains('data-oc-dark-surface'));
+      expect(darkJs, contains('.b_scopebar ul::after'));
+      expect(darkJs, contains('#progLoadGif'));
+      expect(darkJs, contains('__ocRefreshDarkSurfaces'));
 
       final lightJs = buildBrowserThemeSyncJs(isDark: false);
       expect(lightJs, contains('var isDark=false;'));
