@@ -6,17 +6,23 @@ import sys
 import unittest
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT_DIR / "tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import split_real_paper_partb as sp  # noqa: E402
+if np is not None:
+    import split_real_paper_partb as sp  # noqa: E402
+else:
+    sp = None  # type: ignore[assignment]
 
 
-def _make_speech_pattern(duration_sec: float, seed: int) -> np.ndarray:
+def _make_speech_pattern(duration_sec: float, seed: int) -> "np.ndarray":
     rng = np.random.default_rng(seed)
     n = int(round(duration_sec * sp.FRAME_HZ))
     # Build modulated syllabic energy with pauses
@@ -37,7 +43,7 @@ def _make_speech_pattern(duration_sec: float, seed: int) -> np.ndarray:
     return env
 
 
-def _concat_with_silence(*segments: tuple[str, float, np.ndarray | None]) -> np.ndarray:
+def _concat_with_silence(*segments: tuple[str, float, "np.ndarray | None"]) -> "np.ndarray":
     chunks = []
     for kind, dur, data in segments:
         if kind == "sil":
@@ -48,6 +54,7 @@ def _concat_with_silence(*segments: tuple[str, float, np.ndarray | None]) -> np.
     return np.concatenate(chunks)
 
 
+@unittest.skipUnless(np is not None, "numpy not installed in CI stdlib env")
 class SplitRealPaperPartBTests(unittest.TestCase):
     def test_split_3q_normal(self) -> None:
         reply = _make_speech_pattern(25.0, seed=1)
