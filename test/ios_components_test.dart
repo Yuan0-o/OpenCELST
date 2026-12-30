@@ -898,4 +898,216 @@ void main() {
       }
     }
   });
+
+  testWidgets(
+      'Page transitions preserve underlying stateful route without unmount or blank reset',
+      (tester) async {
+    for (final spec in [
+      (label: 'normal-light', theme: CelstColors.theme()),
+      (label: 'normal-dark', theme: CelstColors.darkTheme()),
+      (
+        label: 'featured-light',
+        theme: CelstColors.theme(featuredTheme: FeaturedThemeConfig.newYear2027),
+      ),
+      (
+        label: 'featured-dark',
+        theme:
+            CelstColors.darkTheme(featuredTheme: FeaturedThemeConfig.newYear2027),
+      ),
+    ]) {
+      final navKey = GlobalKey<NavigatorState>();
+      final rootCounters = _ProbeCounters();
+      final route2Counters = _ProbeCounters();
+      final route3Counters = _ProbeCounters();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('state-preserve-${spec.label}'),
+          navigatorKey: navKey,
+          theme: spec.theme,
+          builder: (context, child) => CelstAmbientBackground(
+            animate: true,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Scaffold(
+            body: _TransitionStateProbe(
+              label: 'Root',
+              counters: rootCounters,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(rootCounters.initCount, 1, reason: '${spec.label}: root mounted');
+      expect(rootCounters.disposeCount, 0, reason: '${spec.label}: root alive');
+
+      // Mutate root state to ensure state survives transitions.
+      await tester.tap(find.text('Root:0'));
+      await tester.pump();
+      expect(find.text('Root:1'), findsOneWidget, reason: spec.label);
+
+      // Push Route 2 over Root.
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            backgroundColor: Colors.transparent,
+            body: _TransitionStateProbe(
+              label: 'Route2',
+              counters: route2Counters,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        rootCounters.initCount,
+        1,
+        reason: '${spec.label}: root not remounted during push',
+      );
+      expect(
+        rootCounters.disposeCount,
+        0,
+        reason: '${spec.label}: root not disposed during push',
+      );
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        rootCounters.initCount,
+        1,
+        reason: '${spec.label}: root not remounted after push settles',
+      );
+      expect(
+        rootCounters.disposeCount,
+        0,
+        reason: '${spec.label}: root not disposed after push settles',
+      );
+      expect(route2Counters.initCount, 1, reason: '${spec.label}: route2 mounted');
+      expect(route2Counters.disposeCount, 0, reason: '${spec.label}: route2 alive');
+
+      await tester.tap(find.text('Route2:0'));
+      await tester.pump();
+      expect(find.text('Route2:1'), findsOneWidget, reason: spec.label);
+
+      // Push Route 3 over Route 2.
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            backgroundColor: Colors.transparent,
+            body: _TransitionStateProbe(
+              label: 'Route3',
+              counters: route3Counters,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(rootCounters.initCount, 1, reason: '${spec.label}: push3 root init');
+      expect(rootCounters.disposeCount, 0, reason: '${spec.label}: push3 root dispose');
+      expect(route2Counters.initCount, 1, reason: '${spec.label}: push3 r2 init');
+      expect(route2Counters.disposeCount, 0, reason: '${spec.label}: push3 r2 dispose');
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(rootCounters.initCount, 1, reason: '${spec.label}: settled3 root init');
+      expect(rootCounters.disposeCount, 0, reason: '${spec.label}: settled3 root dispose');
+      expect(route2Counters.initCount, 1, reason: '${spec.label}: settled3 r2 init');
+      expect(route2Counters.disposeCount, 0, reason: '${spec.label}: settled3 r2 dispose');
+
+      // Pop Route 3 back to Route 2.
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(route2Counters.initCount, 1, reason: '${spec.label}: after pop3 r2 init');
+      expect(route2Counters.disposeCount, 0, reason: '${spec.label}: after pop3 r2 dispose');
+      expect(find.text('Route2:1'), findsOneWidget, reason: '${spec.label}: r2 state kept');
+
+      // Pop Route 2 back to Root.
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(rootCounters.initCount, 1, reason: '${spec.label}: popping r2 root init');
+      expect(rootCounters.disposeCount, 0, reason: '${spec.label}: popping r2 root dispose');
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(rootCounters.initCount, 1, reason: '${spec.label}: settled pop2 root init');
+      expect(rootCounters.disposeCount, 0, reason: '${spec.label}: settled pop2 root dispose');
+      expect(find.text('Root:1'), findsOneWidget, reason: '${spec.label}: root state kept');
+
+      // Interrupted push -> 80ms -> pop -> settle.
+      final interruptCounters = _ProbeCounters();
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            backgroundColor: Colors.transparent,
+            body: _TransitionStateProbe(
+              label: 'Interrupt',
+              counters: interruptCounters,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(rootCounters.initCount, 1, reason: '${spec.label}: interrupt root init');
+      expect(rootCounters.disposeCount, 0, reason: '${spec.label}: interrupt root dispose');
+      expect(find.text('Root:1'), findsOneWidget, reason: '${spec.label}: interrupt root state');
+      expect(tester.takeException(), isNull, reason: spec.label);
+    }
+  });
+}
+
+class _ProbeCounters {
+  int initCount = 0;
+  int disposeCount = 0;
+}
+
+class _TransitionStateProbe extends StatefulWidget {
+  final String label;
+  final _ProbeCounters counters;
+
+  const _TransitionStateProbe({
+    required this.label,
+    required this.counters,
+  });
+
+  @override
+  State<_TransitionStateProbe> createState() => _TransitionStateProbeState();
+}
+
+class _TransitionStateProbeState extends State<_TransitionStateProbe> {
+  int _value = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.counters.initCount++;
+  }
+
+  @override
+  void dispose() {
+    widget.counters.disposeCount++;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: GestureDetector(
+        onTap: () => setState(() => _value++),
+        child: Text('${widget.label}:$_value'),
+      ),
+    );
+  }
 }

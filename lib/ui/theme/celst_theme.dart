@@ -1187,19 +1187,20 @@ class _CelstIosPageTransitionState extends State<_CelstIosPageTransition> {
       child: sliding,
       builder: (ctx, c) {
         final progress = _secondaryCurve.value.clamp(0.0, 1.0);
-        if (progress <= 0.0) {
-          return c!;
-        }
+        final active = progress > 0.0;
         final visibleFraction = (1.0 - progress).clamp(0.0, 1.0);
-        final palette = CelstColors.of(ctx);
+        final palette = active ? CelstColors.of(ctx) : null;
         return ClipRect(
-          clipper: _CelstTransitionSplitClipper(visibleFraction),
+          clipBehavior: active ? Clip.hardEdge : Clip.none,
+          clipper: active ? _CelstTransitionSplitClipper(visibleFraction) : null,
           child: CustomPaint(
-            foregroundPainter: _CelstTransitionEdgeShadowPainter(
-              visibleFraction: visibleFraction,
-              progress: progress,
-              isDark: palette.isDark,
-            ),
+            foregroundPainter: palette != null
+                ? _CelstTransitionEdgeShadowPainter(
+                    visibleFraction: visibleFraction,
+                    progress: progress,
+                    isDark: palette.isDark,
+                  )
+                : null,
             child: c,
           ),
         );

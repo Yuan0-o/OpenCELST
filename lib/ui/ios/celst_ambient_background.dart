@@ -174,6 +174,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
       fit: StackFit.expand,
       children: [
         RepaintBoundary(
+          key: const ValueKey('celst-ambient-mesh'),
           child: ValueListenableBuilder<double>(
             valueListenable: _elapsed,
             builder: (context, elapsedSec, _) {
@@ -215,6 +216,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
         ),
         if (bgConfig != null && bgImageUrl != null && !inTestBinding)
           IgnorePointer(
+            key: const ValueKey('celst-ambient-featured-bg'),
             child: AnimatedSwitcher(
               duration: disableAnim
                   ? Duration.zero
@@ -233,7 +235,10 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
               ),
             ),
           ),
-        widget.child,
+        KeyedSubtree(
+          key: const ValueKey('celst-ambient-child'),
+          child: widget.child,
+        ),
       ],
     );
   }
