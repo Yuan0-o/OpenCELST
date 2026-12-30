@@ -374,6 +374,78 @@ def _strip_comments_preserve_len(text: str) -> str:
     return "".join(out)
 
 
+API_UPLOADS_MIN_BYTES = 25 * 1024 * 1024
+_CLIENT_MAX_BODY_SIZE_RE = re.compile(
+    r"(?m)(^[ \t]*client_max_body_size\s+)([^;{}\n]+?)(\s*;)"
+)
+_API_UPLOADS_INCLUDE_RE = re.compile(
+    rf"(?m)^[ \t]*include\s+[^\s;]*{re.escape(API_UPLOADS_SNIPPET_NAME)}\s*;\n?"
+)
+
+
+def _mask_nested_blocks_preserve_len(body: str) -> str:
+    """Strip comments and mask characters inside nested `{ ... }` (depth > 0), preserving newlines and length."""
+    clean = _strip_comments_preserve_len(body)
+    out = list(clean)
+    depth = 0
+    in_quote: str | None = None
+    i = 0
+    n = len(clean)
+    while i < n:
+        ch = clean[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                if depth > 0:
+                    if out[i] != "\n":
+                        out[i] = " "
+                    if out[i + 1] != "\n":
+                        out[i + 1] = " "
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            if depth > 0 and out[i] != "\n":
+                out[i] = " "
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            if depth > 0 and out[i] != "\n":
+                out[i] = " "
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+            if out[i] != "\n":
+                out[i] = " "
+            i += 1
+            continue
+        if ch == "}":
+            if depth > 0:
+                depth -= 1
+            if out[i] != "\n":
+                out[i] = " "
+            i += 1
+            continue
+        if depth > 0 and out[i] != "\n":
+            out[i] = " "
+        i += 1
+    return "".join(out)
+
+
+def _parse_nginx_size_bytes(raw: str) -> int | None:
+    """Parse Nginx size literals like `0`, `10m`, `25M`, `1024k`, `1g` into bytes."""
+    m = re.fullmatch(r"(\d+)\s*([kKmMgG]?)", raw.strip())
+    if not m:
+        return None
+    value = int(m.group(1))
+    unit = m.group(2).lower()
+    if value == 0:
+        return 0
+    mult = {"": 1, "k": 1024, "m": 1024 * 1024, "g": 1024 * 1024 * 1024}[unit]
+    return value * mult
+
+
 def _extract_top_level_root(body: str) -> str | None:
     """Extract the first `root <dir>;` directive at server-block depth (not inside nested locations)."""
     clean = _strip_comments_preserve_len(body)
@@ -694,6 +766,36 @@ def inject_nginx_snippet_into_text(
                         matched_domains.append(name)
                     if extra not in snippets_to_add:
                         snippets_to_add.append(extra)
+        if any(Path(s).name == API_UPLOADS_SNIPPET_NAME for s in snippets_to_add):
+            body_start = repaired_block.find("{") + 1
+            if body_start > 0 and repaired_block.endswith("}"):
+                repaired_body = repaired_block[body_start:-1]
+                top_level_body = _mask_nested_blocks_preserve_len(repaired_body)
+                if _CLIENT_MAX_BODY_SIZE_RE.search(top_level_body):
+                    snippets_to_add = [
+                        s
+                        for s in snippets_to_add
+                        if Path(s).name != API_UPLOADS_SNIPPET_NAME
+                    ]
+                    repaired_block = _API_UPLOADS_INCLUDE_RE.sub("", repaired_block)
+                    body_start = repaired_block.find("{") + 1
+                    repaired_body = repaired_block[body_start:-1]
+                    top_level_body = _mask_nested_blocks_preserve_len(repaired_body)
+                    matches = list(_CLIENT_MAX_BODY_SIZE_RE.finditer(top_level_body))
+                    for cm in reversed(matches):
+                        size_bytes = _parse_nginx_size_bytes(cm.group(2))
+                        if (
+                            size_bytes is not None
+                            and size_bytes != 0
+                            and size_bytes < API_UPLOADS_MIN_BYTES
+                        ):
+                            abs_start = body_start + cm.start(2)
+                            abs_end = body_start + cm.end(2)
+                            repaired_block = (
+                                repaired_block[:abs_start]
+                                + "25m"
+                                + repaired_block[abs_end:]
+                            )
         missing = [s for s in snippets_to_add if not _has_include(repaired_block, s)]
         if not missing and repaired_block == orig_block:
             continue

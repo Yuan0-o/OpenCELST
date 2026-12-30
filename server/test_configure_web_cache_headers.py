@@ -277,6 +277,80 @@ server {
             self.assertIn("client_max_body_size 25m;", api_uploads_path.read_text(encoding="utf-8"))
             self.assertIn(cwc.API_UPLOADS_SNIPPET_NAME, (sites / "api.conf").read_text(encoding="utf-8"))
 
+    def test_api_uploads_avoids_duplicate_client_max_body_size(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            nroot = Path(td) / "nginx"
+            sites = nroot / "sites-enabled"
+            sites.mkdir(parents=True)
+            api_conf = sites / "api.conf"
+            stale_inc = f"    include {nroot}/snippets/{cwc.API_UPLOADS_SNIPPET_NAME};\n"
+            api_conf.write_text(
+                "server {\n"
+                "    server_name api.opencelst.cv;\n"
+                "    client_max_body_size 10m;\n"
+                + stale_inc
+                + "    location / { proxy_pass http://127.0.0.1:8000; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cwc.apply_nginx_cache_headers(
+                nginx_root=nroot,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            text1 = api_conf.read_text(encoding="utf-8")
+            self.assertNotIn(cwc.API_UPLOADS_SNIPPET_NAME, text1)
+            self.assertIn("client_max_body_size 25m;", text1)
+            self.assertNotIn("client_max_body_size 10m;", text1)
+
+            # Second run is idempotent.
+            res2 = cwc.apply_nginx_cache_headers(
+                nginx_root=nroot,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertEqual(res2["changed_files"], [])
+            self.assertFalse(res2["reloaded"])
+
+            # Existing larger (>= 25m) or unlimited (0) values are preserved without snippet include.
+            for keep in ("100m", "0"):
+                api_conf.write_text(
+                    "server {\n"
+                    "    server_name api.opencelst.cv;\n"
+                    f"    client_max_body_size {keep};\n"
+                    "    location / { proxy_pass http://127.0.0.1:8000; }\n"
+                    "}\n",
+                    encoding="utf-8",
+                )
+                cwc.apply_nginx_cache_headers(
+                    nginx_root=nroot,
+                    validate_cmd=[sys.executable, "-c", "pass"],
+                    reload_cmd=[sys.executable, "-c", "pass"],
+                )
+                kept_text = api_conf.read_text(encoding="utf-8")
+                self.assertIn(f"client_max_body_size {keep};", kept_text)
+                self.assertNotIn(cwc.API_UPLOADS_SNIPPET_NAME, kept_text)
+
+            # Nested location-only client_max_body_size still injects server-level snippet.
+            api_conf.write_text(
+                "server {\n"
+                "    server_name api.opencelst.cv;\n"
+                "    location /upload {\n"
+                "        client_max_body_size 10m;\n"
+                "        proxy_pass http://127.0.0.1:8000;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cwc.apply_nginx_cache_headers(
+                nginx_root=nroot,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            nested_text = api_conf.read_text(encoding="utf-8")
+            self.assertIn(cwc.API_UPLOADS_SNIPPET_NAME, nested_text)
+            self.assertIn("client_max_body_size 10m;", nested_text)
+
     def test_cli_discover_roots_and_missing_flag(self) -> None:
         self.assertEqual(cwc.main([]), 2)
         with tempfile.TemporaryDirectory() as td:
