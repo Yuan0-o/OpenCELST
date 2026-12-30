@@ -251,6 +251,23 @@ class RepoAndDartContractTests(unittest.TestCase):
                     hits.append(f"{rel}: contains {term!r}")
         self.assertEqual(hits, [], msg="Unexpected forbidden wording found:\n" + "\n".join(hits))
 
+    def test_readme_has_no_v_version_references(self) -> None:
+        text = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
+        v_tokens = re.findall(
+            r"(?<![A-Za-z0-9_/])v(?:[0-9]+(?:\.[0-9]+)*|[xX]\.[yY]\.[zZ])(?![A-Za-z0-9_])",
+            text,
+            flags=re.I,
+        )
+        schema_tokens = re.findall(r"Schema\s*v\d+", text, flags=re.I)
+        explicit_versions = re.findall(r"(?<![0-9.])(?:0\.0\.1|1\.0\.0)(?![0-9.])", text)
+        self.assertEqual(v_tokens, [], msg=f"README.md must not contain v-version tokens: {v_tokens}")
+        self.assertEqual(schema_tokens, [], msg=f"README.md must not contain Schema version tokens: {schema_tokens}")
+        self.assertEqual(
+            explicit_versions,
+            [],
+            msg=f"README.md must not contain explicit app version numbers: {explicit_versions}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
