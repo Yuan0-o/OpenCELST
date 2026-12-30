@@ -375,9 +375,23 @@ void main() {
     await tester.tap(find.text('选择评分模型'));
     await tester.pumpAndSettle();
 
-    expect(find.text('搜索模型名称'), findsOneWidget);
-    expect(find.text('gpt-4o'), findsOneWidget);
-    expect(find.text('claude-3-7'), findsOneWidget);
-    expect(find.text('gemini-2.5'), findsOneWidget);
+    final dlg = find.byType(AlertDialog);
+    expect(dlg, findsOneWidget);
+    expect(
+      find.descendant(of: dlg, matching: find.text('搜索模型名称')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dlg, matching: find.text('gpt-4o')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dlg, matching: find.text('claude-3-7')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dlg, matching: find.text('gemini-2.5')),
+      findsOneWidget,
+    );
   });
 }

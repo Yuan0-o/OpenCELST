@@ -935,7 +935,13 @@ void main() {
       await _pumpTicks(tester, count: 6);
       expect(find.byType(SoundCheckScreen), findsNothing);
       expect(find.byKey(AiPaperReadyDialog.dialogKey), findsOneWidget);
-      expect(find.textContaining('待提示新卷'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(AiPaperReadyDialog.dialogKey),
+          matching: find.textContaining('待提示新卷'),
+        ),
+        findsOneWidget,
+      );
     });
   });
 
