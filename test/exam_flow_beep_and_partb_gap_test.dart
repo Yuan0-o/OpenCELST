@@ -281,12 +281,7 @@ void main() {
       player.emitComplete();
       await _pumpUntilBeepFinishes(tester, ticks: 32);
 
-      expect(
-        recorder.startCount,
-        1,
-        reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
-      );
+      expect(recorder.startCount, 1);
       expect(find.byType(PartAVideoPlayer), findsOneWidget);
 
       final beepIdx = events.indexOf('playBeep');
@@ -350,12 +345,7 @@ void main() {
 
       player.emitComplete();
       await _pumpUntilBeepFinishes(tester, ticks: 26);
-      expect(
-        recorder.startCount,
-        1,
-        reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
-      );
+      expect(recorder.startCount, 1);
       expect(find.byType(PartAVideoPlayer), findsOneWidget);
 
       await _unmount(tester, player, recorder);
@@ -404,12 +394,7 @@ void main() {
       expect(recorder.startCount, 0);
       player.emitComplete();
       await _pumpUntilBeepFinishes(tester, ticks: 26);
-      expect(
-        recorder.startCount,
-        1,
-        reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
-      );
+      expect(recorder.startCount, 1);
       final askBeepIdx = events.indexOf('playBeep');
       final askStartIdx = events.indexOf('recorder.start');
       expect(askBeepIdx, greaterThanOrEqualTo(0));
@@ -485,12 +470,7 @@ void main() {
       expect(recorder.startCount, 0);
       player.emitComplete();
       await _pumpUntilBeepFinishes(tester, ticks: 26);
-      expect(
-        recorder.startCount,
-        1,
-        reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
-      );
+      expect(recorder.startCount, 1);
       final ansBeepIdx = events.indexOf('playBeep');
       final ansStartIdx = events.indexOf('recorder.start');
       expect(ansBeepIdx, greaterThanOrEqualTo(0));
@@ -549,12 +529,7 @@ void main() {
       expect(recorder.startCount, 0);
       player.emitComplete();
       await _pumpUntilBeepFinishes(tester, ticks: 26);
-      expect(
-        recorder.startCount,
-        1,
-        reason:
-            'events=$events playBeep=${player.playBeepCount} stop=${player.stopCount} paused=${find.text("已暂停").evaluate().isNotEmpty} prep=${find.text("准备录音").evaluate().isNotEmpty} rec=${find.text("录音中").evaluate().isNotEmpty} trace=${ExamFlowScreen.debugBeepTrace}',
-      );
+      expect(recorder.startCount, 1);
       final cBeepIdx = events.indexOf('playBeep');
       final cStartIdx = events.indexOf('recorder.start');
       expect(cBeepIdx, greaterThanOrEqualTo(0));
