@@ -1095,6 +1095,7 @@ class CelstPageTransitionCoordinator {
         _browserPopPending = false;
       }
     });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   /// Consumes the pending Web browser-pop flag for a single [CelstPageRoute].
@@ -1167,12 +1168,20 @@ class CelstPageRoute<T> extends MaterialPageRoute<T> {
     super.fullscreenDialog = false,
   });
 
+  bool _snapImmediateReverse = false;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      _snapImmediateReverse ? Duration.zero : super.reverseTransitionDuration;
+
   @override
   bool didPop(T? result) {
     final snapImmediate =
         CelstPageTransitionCoordinator.consumeBrowserPopForPageRoute();
     if (snapImmediate && controller != null) {
+      _snapImmediateReverse = true;
       controller!.reverseDuration = Duration.zero;
+      controller!.reset();
     }
     return super.didPop(result);
   }
