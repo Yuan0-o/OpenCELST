@@ -169,6 +169,73 @@ class PreviewEmailsTests(unittest.TestCase):
             self.assertIn("可重复/最多 2 人", buf.getvalue())
             self.assertIn("可叠加", buf.getvalue())
 
+            # Passing --max-uses 10 without --reusable auto-enables multi-account mode
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "generate", "--days", "30", "--max-uses", "10"])
+            self.assertEqual(rc, 0)
+            gen10_out = buf.getvalue()
+            self.assertIn("可重复/最多 10 人/每号限1次", gen10_out)
+            code10 = re.search(r"Premium-[A-Za-z0-9-]+", gen10_out).group(0)  # type: ignore[union-attr]
+
+            # show-code before redemption
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "show-code", code10])
+            self.assertEqual(rc, 0)
+            self.assertIn("已用 0 / 上限 10（剩余 10）", buf.getvalue())
+            self.assertIn("暂无兑换记录", buf.getvalue())
+
+            # Redeem once and verify show-code + set-code-uses validation
+            s = ac.AccountStore(db_path, secret="cli-test")
+            otp = s.create_email_code(email="cli10@example.com", purpose="bind_signup", current_ts=1_760_000_000)
+            u10 = s.register_user(
+                username="CliTenOne",
+                password="password1",
+                email="cli10@example.com",
+                email_code=otp,
+                current_ts=1_760_000_000,
+            )
+            s.redeem_pro_code(user_id=u10["user_id"], code=code10, current_ts=1_760_000_010)
+            s.close()
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "show-code", code10])
+            self.assertEqual(rc, 0)
+            show_out = buf.getvalue()
+            self.assertIn("已用 1 / 上限 10（剩余 9）", show_out)
+            self.assertIn("CliTenOne", show_out)
+
+            # set-code-uses update, seal to 1, and reject negative / < use_count
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "set-code-uses", code10, "--max-uses", "15"])
+            self.assertEqual(rc, 0)
+            self.assertIn("已用 1 / 上限 15（剩余 14）", buf.getvalue())
+
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "set-code-uses", code10, "--max-uses", "1"])
+            self.assertEqual(rc, 0)
+            self.assertIn("状态：redeemed", buf.getvalue())
+            self.assertIn("已用 1 / 上限 1（剩余 0）", buf.getvalue())
+
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(mp.main(["--db", str(db_path), "set-code-uses", code10, "--max-uses", "-1"]), 1)
+
+            # Test rejecting shrinking below actual used count (2 users redeemed -> max_uses=1 fails)
+            s = ac.AccountStore(db_path, secret="cli-test")
+            s.update_redeem_code_max_uses(code10, max_uses=5, current_ts=1_760_000_020)
+            otp2 = s.create_email_code(email="cli10b@example.com", purpose="bind_signup", current_ts=1_760_000_020)
+            u10b = s.register_user(
+                username="CliTenTwo",
+                password="password1",
+                email="cli10b@example.com",
+                email_code=otp2,
+                current_ts=1_760_000_020,
+            )
+            s.redeem_pro_code(user_id=u10b["user_id"], code=code10, current_ts=1_760_000_025)
+            s.close()
+            with redirect_stderr(io.StringIO()) as err_buf:
+                self.assertEqual(mp.main(["--db", str(db_path), "set-code-uses", code10, "--max-uses", "1"]), 1)
+            self.assertIn("不能小于已使用次数", err_buf.getvalue())
+
             with redirect_stdout(io.StringIO()) as buf:
                 rc = mp.main(["--db", str(db_path), "generate", "--days", "15", "--non-stackable", "--note", "特价不可叠加"])
             self.assertEqual(rc, 0)

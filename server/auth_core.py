@@ -5832,6 +5832,103 @@ class AccountStore:
             self._conn.commit()
             return count
 
+    def _format_redeem_code_row(
+        self,
+        r: sqlite3.Row,
+        *,
+        redeemed_username: Optional[str] = None,
+    ) -> dict[str, Any]:
+        keys = set(r.keys())
+        if r["redeemed_at"] is not None:
+            row_status = "redeemed"
+        elif r["revoked_at"] is not None:
+            row_status = "revoked"
+        else:
+            row_status = "unused"
+        is_reusable = bool(r["reusable"]) if "reusable" in keys else False
+        max_uses = int(r["max_uses"]) if "max_uses" in keys and r["max_uses"] is not None else 1
+        use_count = (
+            int(r["use_count"])
+            if "use_count" in keys and r["use_count"] is not None
+            else (1 if r["redeemed_at"] is not None else 0)
+        )
+        remaining_uses: Optional[int]
+        if is_reusable and max_uses <= 0:
+            remaining_uses = None
+        else:
+            remaining_uses = max(0, max_uses - use_count)
+        resolved_username = redeemed_username
+        if resolved_username is None and "redeemed_username" in keys:
+            resolved_username = r["redeemed_username"]
+        return {
+            "code_hash_prefix": str(r["code_hash"])[:12],
+            "code_hint": str(r["code_hint"]),
+            "duration_days": int(r["duration_days"]),
+            "note": str(r["note"] or ""),
+            "reusable": is_reusable,
+            "max_uses": max_uses,
+            "use_count": use_count,
+            "remaining_uses": remaining_uses,
+            "stackable": bool(r["stackable"]) if "stackable" in keys and r["stackable"] is not None else True,
+            "status": row_status,
+            "created_at": int(r["created_at"]),
+            "redeemed_by": r["redeemed_by"],
+            "redeemed_username": resolved_username,
+            "redeemed_at": int(r["redeemed_at"]) if r["redeemed_at"] is not None else None,
+            "revoked_at": int(r["revoked_at"]) if r["revoked_at"] is not None else None,
+        }
+
+    def _resolve_redeem_code_row_locked(self, code_or_hash_prefix: str) -> sqlite3.Row:
+        raw = str(code_or_hash_prefix or "").strip()
+        if not raw:
+            raise AuthError("请提供兑换码或哈希前缀")
+        try:
+            norm = normalize_redeem_code(raw)
+            code_h = hash_redeem_code(norm)
+            row = self._conn.execute(
+                "SELECT * FROM pro_redeem_codes WHERE code_hash = ?",
+                (code_h,),
+            ).fetchone()
+            if row is not None:
+                return row
+        except AuthError:
+            pass
+        if re.fullmatch(r"[0-9a-fA-F]{8,64}", raw):
+            prefix = raw.lower()
+            matches = self._conn.execute(
+                "SELECT * FROM pro_redeem_codes WHERE code_hash LIKE ? LIMIT 2",
+                (f"{prefix}%",),
+            ).fetchall()
+            if len(matches) == 2:
+                raise AuthError("哈希前缀命中多条兑换码，请提供更长前缀或完整兑换码", status_code=400)
+            if len(matches) == 1:
+                return matches[0]
+        raise AuthError("未找到指定兑换码", status_code=404)
+
+    def _resolve_redeem_code_limits(
+        self,
+        *,
+        reusable: bool = False,
+        max_uses: Optional[int] = None,
+    ) -> tuple[int, int]:
+        if max_uses is not None:
+            if isinstance(max_uses, bool):
+                raise AuthError("最大使用次数需为 0（不限）或正整数")
+            try:
+                parsed_max = int(max_uses)
+            except (TypeError, ValueError) as exc:
+                raise AuthError("最大使用次数需为 0（不限）或正整数") from exc
+            if parsed_max < 0:
+                raise AuthError("最大使用次数需为 0（不限）或正整数")
+            if reusable and parsed_max == 1:
+                raise AuthError("可重复兑换码的 max_uses 需为 0（不限）或 >= 2")
+            if parsed_max == 1:
+                return 0, 1
+            return 1, parsed_max
+        if reusable:
+            return 1, 0
+        return 0, 1
+
     def _create_redeem_code_locked(
         self,
         *,
@@ -5845,12 +5942,12 @@ class AccountStore:
         days = int(duration_days)
         clean_note = str(note or "").strip()[:120]
         ts = int(current_ts)
-        is_reusable = 1 if reusable else 0
+        is_reusable, resolved_max = self._resolve_redeem_code_limits(
+            reusable=reusable,
+            max_uses=max_uses,
+        )
         is_stackable = 1 if stackable else 0
-        if is_reusable:
-            resolved_max = 0 if max_uses is None or int(max_uses) <= 0 else int(max_uses)
-        else:
-            resolved_max = 1
+        remaining_uses = None if (is_reusable and resolved_max == 0) else resolved_max
         for _attempt in range(20):
             formatted = generate_redeem_code()
             norm = normalize_redeem_code(formatted)
@@ -5877,6 +5974,7 @@ class AccountStore:
                     "note": clean_note,
                     "reusable": bool(is_reusable),
                     "max_uses": resolved_max,
+                    "remaining_uses": remaining_uses,
                     "stackable": bool(is_stackable),
                     "created_at": ts,
                 }
@@ -5893,14 +5991,15 @@ class AccountStore:
         stackable: bool = True,
         current_ts: Optional[int] = None,
     ) -> list[dict[str, Any]]:
+        if isinstance(count, bool) or isinstance(duration_days, bool):
+            raise AuthError("参数格式无效")
         cnt = int(count)
         days = int(duration_days)
         if cnt < 1 or cnt > 500:
             raise AuthError("单次生成数量需在 1–500 之间")
         if days < 1 or days > 3650:
             raise AuthError("有效期天数需在 1–3650 之间")
-        if reusable and max_uses is not None and int(max_uses) == 1:
-            raise AuthError("可重复兑换码的 max_uses 需为 0（不限）或 >= 2")
+        self._resolve_redeem_code_limits(reusable=reusable, max_uses=max_uses)
         clean_note = str(note or "").strip()[:120]
         ts = now_ts() if current_ts is None else int(current_ts)
         created: list[dict[str, Any]] = []
@@ -5923,6 +6022,7 @@ class AccountStore:
                         "note": item["note"],
                         "reusable": item["reusable"],
                         "max_uses": item["max_uses"],
+                        "remaining_uses": item["remaining_uses"],
                         "stackable": item["stackable"],
                         "created_at": item["created_at"],
                     }
@@ -5952,33 +6052,138 @@ class AccountStore:
                 """,
                 (lim,),
             ).fetchall()
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            if r["redeemed_at"] is not None:
-                row_status = "redeemed"
-            elif r["revoked_at"] is not None:
-                row_status = "revoked"
-            else:
-                row_status = "unused"
-            out.append(
-                {
-                    "code_hash_prefix": str(r["code_hash"])[:12],
-                    "code_hint": str(r["code_hint"]),
-                    "duration_days": int(r["duration_days"]),
-                    "note": str(r["note"] or ""),
-                    "reusable": bool(r["reusable"]) if "reusable" in r.keys() else False,
-                    "max_uses": int(r["max_uses"]) if "max_uses" in r.keys() and r["max_uses"] is not None else 1,
-                    "use_count": int(r["use_count"]) if "use_count" in r.keys() and r["use_count"] is not None else (1 if r["redeemed_at"] is not None else 0),
-                    "stackable": bool(r["stackable"]) if "stackable" in r.keys() and r["stackable"] is not None else True,
-                    "status": row_status,
-                    "created_at": int(r["created_at"]),
-                    "redeemed_by": r["redeemed_by"],
-                    "redeemed_username": r["redeemed_username"],
-                    "redeemed_at": int(r["redeemed_at"]) if r["redeemed_at"] is not None else None,
-                    "revoked_at": int(r["revoked_at"]) if r["revoked_at"] is not None else None,
-                }
+        return [self._format_redeem_code_row(r) for r in rows]
+
+    def get_redeem_code_detail(
+        self,
+        code_or_hash_prefix: str,
+        *,
+        uses_limit: int = 200,
+    ) -> dict[str, Any]:
+        lim = max(1, min(int(uses_limit), 500))
+        with self._lock:
+            row = self._resolve_redeem_code_row_locked(code_or_hash_prefix)
+            code_h = str(row["code_hash"])
+            joined = self._conn.execute(
+                """
+                SELECT c.*, u.username AS redeemed_username
+                FROM pro_redeem_codes c
+                LEFT JOIN users u ON u.user_id = c.redeemed_by
+                WHERE c.code_hash = ?
+                """,
+                (code_h,),
+            ).fetchone()
+            assert joined is not None
+            use_rows = self._conn.execute(
+                """
+                SELECT u_use.user_id, u_use.redeemed_at, u.username, u.email_lower
+                FROM pro_redeem_code_uses u_use
+                LEFT JOIN users u ON u.user_id = u_use.user_id
+                WHERE u_use.code_hash = ?
+                ORDER BY u_use.redeemed_at ASC
+                LIMIT ?
+                """,
+                (code_h, lim),
+            ).fetchall()
+        detail = self._format_redeem_code_row(joined)
+        detail["uses"] = [
+            {
+                "user_id": str(ur["user_id"]),
+                "username": ur["username"],
+                "email": ur["email_lower"],
+                "redeemed_at": int(ur["redeemed_at"]),
+            }
+            for ur in use_rows
+        ]
+        return detail
+
+    def update_redeem_code_max_uses(
+        self,
+        code_or_hash_prefix: str,
+        *,
+        max_uses: int,
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        if isinstance(max_uses, bool):
+            raise AuthError("最大使用次数需为 0（不限）或正整数")
+        try:
+            new_max = int(max_uses)
+        except (TypeError, ValueError) as exc:
+            raise AuthError("最大使用次数需为 0（不限）或正整数") from exc
+        if new_max < 0:
+            raise AuthError("最大使用次数需为 0（不限）或正整数")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            row = self._resolve_redeem_code_row_locked(code_or_hash_prefix)
+            if str(row["code_hint"] or "").upper().startswith("PRO-"):
+                raise AuthError(LEGACY_PRO_CODE_REVOKED_MSG, status_code=400)
+            if row["revoked_at"] is not None:
+                raise ConflictError("该兑换码已作废，无法修改使用次数")
+            code_h = str(row["code_hash"])
+            if row["redeemed_by"] is not None:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO pro_redeem_code_uses (code_hash, user_id, redeemed_at) VALUES (?, ?, ?)",
+                    (code_h, str(row["redeemed_by"]), int(row["redeemed_at"] or ts)),
+                )
+            uses_table_count = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM pro_redeem_code_uses WHERE code_hash = ?",
+                    (code_h,),
+                ).fetchone()[0]
             )
-        return out
+            actual_used = max(
+                int(row["use_count"] or 0),
+                uses_table_count,
+                1 if row["redeemed_at"] is not None else 0,
+            )
+            if new_max > 0 and new_max < actual_used:
+                raise ConflictError(
+                    f"该兑换码已被使用 {actual_used} 次，最大使用次数不能小于已使用次数（可设为 {actual_used} 立即封顶，或使用 revoke-code 作废）"
+                )
+            new_reusable = 0 if new_max == 1 else 1
+            if new_max == 0 or actual_used < new_max:
+                new_redeemed_by: Optional[str] = None
+                new_redeemed_at: Optional[int] = None
+            else:
+                if row["redeemed_by"] is not None and row["redeemed_at"] is not None:
+                    new_redeemed_by = str(row["redeemed_by"])
+                    new_redeemed_at = int(row["redeemed_at"])
+                else:
+                    last_use = self._conn.execute(
+                        """
+                        SELECT user_id, redeemed_at FROM pro_redeem_code_uses
+                        WHERE code_hash = ?
+                        ORDER BY redeemed_at DESC
+                        LIMIT 1
+                        """,
+                        (code_h,),
+                    ).fetchone()
+                    if last_use is not None:
+                        new_redeemed_by = str(last_use["user_id"])
+                        new_redeemed_at = int(last_use["redeemed_at"])
+                    else:
+                        new_redeemed_by = None
+                        new_redeemed_at = ts
+            self._conn.execute(
+                """
+                UPDATE pro_redeem_codes
+                SET reusable = ?, max_uses = ?, use_count = ?, redeemed_by = ?, redeemed_at = ?
+                WHERE code_hash = ?
+                """,
+                (new_reusable, new_max, actual_used, new_redeemed_by, new_redeemed_at, code_h),
+            )
+            self._conn.commit()
+            updated = self._conn.execute(
+                """
+                SELECT c.*, u.username AS redeemed_username
+                FROM pro_redeem_codes c
+                LEFT JOIN users u ON u.user_id = c.redeemed_by
+                WHERE c.code_hash = ?
+                """,
+                (code_h,),
+            ).fetchone()
+            assert updated is not None
+            return self._format_redeem_code_row(updated)
 
     def revoke_redeem_code(self, code_or_hash_prefix: str, *, current_ts: Optional[int] = None) -> bool:
         raw = str(code_or_hash_prefix or "").strip()
@@ -6107,9 +6312,12 @@ class AccountStore:
                     (code_h, uid),
                 ).fetchone()
                 if used_by_me:
-                    raise ConflictError("你已使用过该兑换码，每个账号仅可兑换一次")
+                    raise ConflictError(
+                        "你已使用过该兑换码，每个账号仅可兑换一次",
+                        extra={"code": "pro_code_already_used_by_user"},
+                    )
                 if max_uses > 0 and use_count >= max_uses:
-                    raise ConflictError("该兑换码使用次数已达上限")
+                    raise ConflictError("该兑换券已被使用", extra={"code": "pro_code_used"})
                 if not is_stackable and is_pro:
                     raise ConflictError(
                         "该兑换码为特殊说明不可叠加类型，需等待当前 Premium 到期后再使用",
@@ -6122,7 +6330,10 @@ class AccountStore:
                     )
                 except sqlite3.IntegrityError:
                     self._conn.rollback()
-                    raise ConflictError("你已使用过该兑换码，每个账号仅可兑换一次")
+                    raise ConflictError(
+                        "你已使用过该兑换码，每个账号仅可兑换一次",
+                        extra={"code": "pro_code_already_used_by_user"},
+                    )
                 next_count = use_count + 1
                 if max_uses > 0 and next_count >= max_uses:
                     cur = self._conn.execute(
@@ -6153,7 +6364,7 @@ class AccountStore:
                     )
                 if cur.rowcount != 1:
                     self._conn.rollback()
-                    raise ConflictError("该兑换码使用次数已达上限")
+                    raise ConflictError("该兑换券已被使用", extra={"code": "pro_code_used"})
             duration_days = int(code_row["duration_days"])
             had_active_pro = raw_exp is not None and int(raw_exp) > ts
             previous_expires_at = int(raw_exp) if had_active_pro else None
@@ -6892,3 +7103,126 @@ class AccountStore:
             "ip_blacklist": ip_bl,
             "email_blacklist": email_bl,
         }
+
+    def purge_orphaned_account_data(
+        self,
+        *,
+        assistant_assets_dir: Optional[Path] = None,
+        feedback_dir: Optional[Path] = None,
+        current_ts: Optional[int] = None,
+    ) -> dict[str, int]:
+        """Safely purge orphaned rows/files left by previously deleted accounts and expired temp records.
+
+        Never deletes any existing row from ``users``.
+        """
+        import shutil
+
+        ts = now_ts() if current_ts is None else int(current_ts)
+        cutoff = ts - 86400
+        counts: dict[str, int] = {
+            "sessions_orphan": 0,
+            "sessions_expired": 0,
+            "ai_paper_generations": 0,
+            "exam_attempts": 0,
+            "exam_records": 0,
+            "user_ip_activity": 0,
+            "invite_codes": 0,
+            "pro_redeem_code_uses": 0,
+            "email_codes_orphan": 0,
+            "email_codes_expired": 0,
+            "avatars": 0,
+            "assistant_asset_dirs": 0,
+            "feedback_files": 0,
+        }
+        db_removed = 0
+        valid_uids: set[str] = set()
+        valid_avatars: set[str] = set()
+
+        with self._lock:
+            for r in self._conn.execute("SELECT user_id, avatar_file FROM users").fetchall():
+                valid_uids.add(str(r["user_id"]))
+                av = r["avatar_file"]
+                if av:
+                    valid_avatars.add(Path(str(av)).name)
+
+            orphan_specs = (
+                ("sessions_orphan", "DELETE FROM sessions WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("sessions_expired", "DELETE FROM sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)"),
+                ("ai_paper_generations", "DELETE FROM ai_paper_generations WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("exam_attempts", "DELETE FROM exam_attempts WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("exam_records", "DELETE FROM exam_records WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("user_ip_activity", "DELETE FROM user_ip_activity WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("invite_codes", "DELETE FROM invite_codes WHERE owner_user_id NOT IN (SELECT user_id FROM users)"),
+                ("pro_redeem_code_uses", "DELETE FROM pro_redeem_code_uses WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("email_codes_orphan", "DELETE FROM email_codes WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT user_id FROM users)"),
+                ("email_codes_expired", "DELETE FROM email_codes WHERE expires_at < ?"),
+            )
+            for key, sql in orphan_specs:
+                if key == "sessions_expired":
+                    cur = self._conn.execute(sql, (cutoff, cutoff))
+                elif key == "email_codes_expired":
+                    cur = self._conn.execute(sql, (cutoff,))
+                else:
+                    cur = self._conn.execute(sql)
+                rc = max(0, int(cur.rowcount or 0))
+                counts[key] = rc
+                db_removed += rc
+
+            if db_removed > 0:
+                self._conn.commit()
+                try:
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.Error:
+                    pass
+                try:
+                    self._conn.execute("VACUUM")
+                except sqlite3.Error:
+                    pass
+
+        if self.avatar_dir.is_dir():
+            for p in list(self.avatar_dir.iterdir()):
+                if not p.is_file():
+                    continue
+                if p.name not in valid_avatars:
+                    try:
+                        p.unlink(missing_ok=True)
+                        counts["avatars"] += 1
+                    except OSError:
+                        pass
+
+        if assistant_assets_dir is not None:
+            assets_root = Path(assistant_assets_dir)
+            if assets_root.is_dir():
+                valid_hashes = {
+                    hashlib.sha256(f"oc-aure:{uid}".encode("utf-8")).hexdigest()[:32]
+                    for uid in valid_uids
+                }
+                hex32_re = re.compile(r"^[0-9a-f]{32}$")
+                for p in list(assets_root.iterdir()):
+                    if p.is_dir() and hex32_re.match(p.name) and p.name not in valid_hashes:
+                        shutil.rmtree(p, ignore_errors=True)
+                        counts["assistant_asset_dirs"] += 1
+
+        if feedback_dir is not None:
+            fb_root = Path(feedback_dir)
+            if fb_root.is_dir():
+                for p in list(fb_root.iterdir()):
+                    if not p.is_file() or p.suffix != ".json":
+                        continue
+                    try:
+                        rec = json.loads(p.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(rec, dict):
+                        continue
+                    owner_uid = str(rec.get("owner_user_id") or "").strip()
+                    if owner_uid and owner_uid not in valid_uids:
+                        try:
+                            p.unlink(missing_ok=True)
+                            counts["feedback_files"] += 1
+                        except OSError:
+                            pass
+
+        counts["total_db_removed"] = db_removed
+        counts["active_users"] = len(valid_uids)
+        return counts

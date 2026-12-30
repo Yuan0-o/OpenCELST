@@ -3348,6 +3348,16 @@ Welcome to CELST.
         ),
         5000,
       );
+
+      final reExportedBytes = PaperRepository.exportToZipBytes(imported);
+      final reImported = PaperRepository.importFromZipBytes(
+        reExportedBytes,
+        fileName: 'reexported.zip',
+      );
+      expect(reImported.id, imported.id);
+      expect(reImported.title, imported.title);
+      expect(reImported.partAVideoBytes, fakeMp4);
+      expect(reImported.audioAssets.keys, contains('media/partC/story.mp3'));
       expect(
         imported.effectiveReplyGapMs(
           const RolePlayAskItem(

@@ -11,6 +11,7 @@ BUNDLE_DIR=""
 BUILD_NUMBER=""
 SECRETS_FILE=""
 BOOTSTRAP_VAULT_FILE=""
+ALLOW_DESTRUCTIVE_BANK_RESET="${ALLOW_DESTRUCTIVE_BANK_RESET:-0}"
 API_SERVICE="${VPS_API_SERVICE:-opencelst-api}"
 
 while [ $# -gt 0 ]; do
@@ -30,6 +31,10 @@ while [ $# -gt 0 ]; do
     --bootstrap-vault)
       BOOTSTRAP_VAULT_FILE="$2"
       shift 2
+      ;;
+    --allow-bank-reset)
+      ALLOW_DESTRUCTIVE_BANK_RESET=1
+      shift 1
       ;;
     *)
       echo "Unknown argument: $1" >&2
@@ -750,7 +755,68 @@ PY_TOK
 )"
 fi
 run_priv mkdir -p "$RELEASES_ROOT"
-run_priv env RELEASES_ROOT="$RELEASES_ROOT" REPO_DIR="$REPO_DIR" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY' || echo "[warn] release mirror pre-sync skipped/partial (on-demand API mirror remains active)"
+HAS_R2_RELEASE_CREDS="$(run_priv env REPO_DIR="$REPO_DIR" python3 - <<'PY_HAS_R2'
+import os
+from pathlib import Path
+
+repo_dir = Path(os.environ.get("REPO_DIR", "/opt/opencelst"))
+env = dict(os.environ)
+for env_file in (Path("/etc/opencelst/secrets.env"), repo_dir / "server" / ".env"):
+    if not env_file.is_file():
+        continue
+    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k = k.strip()
+        if k.startswith("R2_") and not env.get(k):
+            env[k] = v.strip().strip('"').strip("'")
+has_r2 = bool(
+    (env.get("R2_RELEASE_ACCOUNT_ID") or env.get("R2_ACCOUNT_ID"))
+    and (env.get("R2_RELEASE_ACCESS_KEY_ID") or env.get("R2_ACCESS_KEY_ID"))
+    and (env.get("R2_RELEASE_SECRET_ACCESS_KEY") or env.get("R2_SECRET_ACCESS_KEY"))
+    and (env.get("R2_RELEASE_BUCKET") or env.get("R2_BUCKET"))
+)
+print("1" if has_r2 else "0", end="")
+PY_HAS_R2
+)"
+if [ "$HAS_R2_RELEASE_CREDS" = "1" ] && [ "${VPS_LOCAL_RELEASE_MIRROR:-0}" != "1" ]; then
+  echo "[releases] R2 mirror configured & VPS_LOCAL_RELEASE_MIRROR!=1; syncing straight to R2 without filling VPS disk ..."
+  if [ -f "${REPO_DIR}/tools/mirror_release_to_r2.py" ]; then
+    run_priv env REPO_DIR="$REPO_DIR" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY_R2_ONLY' || echo "[warn] R2 mirror sync skipped/partial"
+import os, subprocess, sys
+from pathlib import Path
+
+repo_dir = Path(os.environ.get("REPO_DIR", "/opt/opencelst"))
+env = dict(os.environ)
+for env_file in (Path("/etc/opencelst/secrets.env"), repo_dir / "server" / ".env"):
+    if not env_file.is_file():
+        continue
+    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k = k.strip()
+        if k.startswith(("R2_", "CF_API_TOKEN", "CF_ZONE_ID", "GH_TOKEN")) and not env.get(k):
+            env[k] = v.strip().strip('"').strip("'")
+cmd = [
+    sys.executable,
+    str(repo_dir / "tools" / "mirror_release_to_r2.py"),
+    "--sync-latest-both",
+    "--prune-stale",
+    "--purge-cf",
+    "--optional",
+]
+res = subprocess.run(cmd, env=env, check=False)
+if res.returncode != 0:
+    print(f"[warn] R2 mirror sync exited with code {res.returncode}", flush=True)
+PY_R2_ONLY
+  fi
+  run_priv find "$RELEASES_ROOT" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
+else
+  run_priv env RELEASES_ROOT="$RELEASES_ROOT" REPO_DIR="$REPO_DIR" GH_TOKEN="${B3_GH_TOKEN:-}" python3 - <<'PY' || echo "[warn] release mirror pre-sync skipped/partial (on-demand API mirror remains active)"
 import hashlib, json, os, re, shutil, sys, urllib.request
 from pathlib import Path
 
@@ -969,6 +1035,7 @@ if res.returncode != 0:
     print(f"[warn] R2 mirror sync exited with code {res.returncode}", flush=True)
 PY_R2
 fi
+fi
 
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
@@ -1067,26 +1134,75 @@ PY_RR
   }
 
   RESET_STAMP="${REPO_DIR}/server/data/.online_bank_reset_v3.json"
-  if [ ! -f "${RESET_STAMP}" ]; then
-    echo "[online-bank reset] Running one-shot purge of old exercises + rebuild of 80 latest-format ZIPs ..."
+  if [ ! -f "${RESET_STAMP}" ] && [ "${ALLOW_DESTRUCTIVE_BANK_RESET}" = "1" ]; then
+    BACKUP_DIR="${ONLINE_BANK_BACKUP_DIR:-${REPO_DIR}/server/data/backups/online-bank-reset-$(date -u +%Y%m%dT%H%M%SZ)}"
+    mkdir -p "${REPO_DIR}/server/data/backups"
+    if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
+      run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data/backups" 2>/dev/null || true
+    fi
+    echo "[online-bank reset] Step 1/3: Creating verified snapshot of local data + R2 exercises/ at ${BACKUP_DIR} ..."
     run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
-      --apply \
+      --backup-only \
+      --backup-dir "${BACKUP_DIR}" \
       --allow-unconfigured \
-      --also-purge-local-online-data \
       --data-dir "${REPO_DIR}/server/data" \
       --generated-dir "${REPO_DIR}/server/generated_papers"
-    run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
-      --out-dir "${REPO_DIR}/server/data/online_bank" \
-      --force \
-      --concurrency 2 \
-      --sync-catalog \
-      --catalog-dir "${REPO_DIR}/server/data"
-    run_as_api_user "${PY_AIGEN_BIN}" - "${RESET_STAMP}" "${REPO_DIR}/server/data" <<'PY_STAMP'
+    test -s "${BACKUP_DIR}/backup_manifest.json"
+
+    echo "[online-bank reset] Step 2/3: Running guarded purge of old exercises + rebuild of 80 latest-format ZIPs ..."
+    if ! (
+      run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
+        --apply \
+        --allow-unconfigured \
+        --also-purge-local-online-data \
+        --data-dir "${REPO_DIR}/server/data" \
+        --generated-dir "${REPO_DIR}/server/generated_papers" \
+      && run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
+        --out-dir "${REPO_DIR}/server/data/online_bank" \
+        --force \
+        --concurrency 2 \
+        --sync-catalog \
+        --prune-local-after-r2 \
+        --catalog-dir "${REPO_DIR}/server/data" \
+      && run_as_api_user "${PY_AIGEN_BIN}" - "${REPO_DIR}/server/data" <<'PY_VERIFY_80'
+import json, sys
+from pathlib import Path
+
+data_dir = Path(sys.argv[1])
+expected_ids = set()
+for i in range(1, 21):
+    base = f"bank-{i:03d}"
+    expected_ids.add(base)
+    for sec in ("part_a", "part_b", "part_c"):
+        expected_ids.add(f"{base}-{sec}")
+
+for rel in ("online_bank/manifest.json", "exercise_catalog.json"):
+    p = data_dir / rel
+    assert p.is_file(), f"Missing {p}"
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    ids = {str(x.get("id") or "") for x in (raw.get("items") or []) if isinstance(x, dict)}
+    missing = sorted(expected_ids - ids)
+    assert not missing, f"{rel} missing {len(missing)} bank IDs: {missing[:10]}"
+print(f"[online-bank reset verify OK] all {len(expected_ids)} bank IDs present in manifest & catalog", flush=True)
+PY_VERIFY_80
+    ); then
+      echo "[online-bank reset] ERROR: Purge/rebuild/verify failed! Rolling back from ${BACKUP_DIR} ..." >&2
+      run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/purge_r2_exercises.py" \
+        --restore-from "${BACKUP_DIR}" \
+        --allow-unconfigured \
+        --data-dir "${REPO_DIR}/server/data" \
+        --generated-dir "${REPO_DIR}/server/generated_papers"
+      exit 1
+    fi
+
+    echo "[online-bank reset] Step 3/3: Recording completion stamp (snapshot retained at ${BACKUP_DIR}) ..."
+    run_as_api_user "${PY_AIGEN_BIN}" - "${RESET_STAMP}" "${REPO_DIR}/server/data" "${BACKUP_DIR}" <<'PY_STAMP'
 import datetime as _dt, json, os, sys
 from pathlib import Path
 
 stamp_path = Path(sys.argv[1])
 data_dir = Path(sys.argv[2])
+backup_dir = sys.argv[3]
 cat_path = data_dir / "exercise_catalog.json"
 r2_count = 0
 local_count = 0
@@ -1100,6 +1216,7 @@ if cat_path.is_file():
 payload = {
     "version": 3,
     "completed_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "backup_dir": backup_dir,
     "total_catalog_items": total,
     "r2_count": r2_count,
     "local_count": local_count,
@@ -1112,11 +1229,15 @@ os.replace(tmp, stamp_path)
 print(f"[online-bank reset OK] {json.dumps(payload, ensure_ascii=False)}", flush=True)
 PY_STAMP
   else
+    if [ ! -f "${RESET_STAMP}" ]; then
+      echo "[online-bank reset] Skipping destructive purge/rebuild during routine deploy (set ALLOW_DESTRUCTIVE_BANK_RESET=1 or pass --allow-bank-reset to run with verified backup & rollback)."
+    fi
     run_r2_rearrange_if_needed
     run_as_api_user "${PY_AIGEN_BIN}" "${REPO_DIR}/tools/seed_online_bank.py" \
       --out-dir "${REPO_DIR}/server/data/online_bank" \
       --concurrency 2 \
       --sync-catalog \
+      --prune-local-after-r2 \
       --catalog-dir "${REPO_DIR}/server/data" || echo "[warn] seed_online_bank returned non-zero (continuing)"
   fi
 
@@ -2013,6 +2134,58 @@ if root.is_dir():
     assert not stale, f"stale release dirs remain in {root}: {stale} (allowed={sorted(allowed)})"
     print(f"[release retention OK] disk_tags={disk_tags} allowed={sorted(allowed)}", flush=True)
 PY
+
+echo "=== Purge Orphaned Account Data & Check VPS Memory Health ==="
+(
+  cd "${REPO_DIR}"
+  run_as_api_user "${PY_AIGEN_BIN}" - "${REPO_DIR}" <<'PY_HYGIENE'
+import json, sys
+from pathlib import Path
+
+repo_dir = Path(sys.argv[1])
+sys.path.insert(0, str(repo_dir))
+from server import auth_core
+
+data_dir = repo_dir / "server" / "data"
+db_path = data_dir / "accounts.db"
+if db_path.is_file():
+    store = auth_core.AccountStore(db_path=db_path, avatar_dir=data_dir / "avatars")
+    summary = store.purge_orphaned_account_data(
+        assistant_assets_dir=data_dir / "assistant_assets",
+        feedback_dir=data_dir / "feedback",
+    )
+    print(f"[orphan cleanup OK] {json.dumps(summary, ensure_ascii=False)}", flush=True)
+else:
+    print("[orphan cleanup] accounts.db not present; skipping", flush=True)
+PY_HYGIENE
+)
+if command -v free >/dev/null 2>&1; then
+  echo "--- VPS Memory (free -m) ---"
+  free -m || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  API_MEM_BYTES="$(systemctl show -p MemoryCurrent --value "$API_SERVICE" 2>/dev/null || true)"
+  API_MAIN_PID="$(systemctl show -p MainPID --value "$API_SERVICE" 2>/dev/null || true)"
+  API_RSS_KB=""
+  if [ -n "$API_MAIN_PID" ] && [ "$API_MAIN_PID" != "0" ] && [ -r "/proc/${API_MAIN_PID}/status" ]; then
+    API_RSS_KB="$(awk '/^VmRSS:/ {print $2}' "/proc/${API_MAIN_PID}/status" 2>/dev/null || true)"
+  fi
+  python3 - "$API_SERVICE" "$API_MEM_BYTES" "$API_RSS_KB" <<'PY_MEM'
+import sys
+
+svc, mem_raw, rss_raw = sys.argv[1], sys.argv[2].strip(), sys.argv[3].strip()
+parts = [f"service={svc}"]
+rss_mib = None
+if mem_raw.isdigit():
+    parts.append(f"MemoryCurrent={int(mem_raw) / (1024 * 1024):.1f}MiB")
+if rss_raw.isdigit():
+    rss_mib = int(rss_raw) / 1024.0
+    parts.append(f"VmRSS={rss_mib:.1f}MiB")
+print("[vps memory] " + " ".join(parts), flush=True)
+if rss_mib is not None and rss_mib > 380.0:
+    print(f"[warn] {svc} VmRSS {rss_mib:.1f}MiB exceeds MemoryHigh=380M", file=sys.stderr, flush=True)
+PY_MEM
+fi
 
 echo "=== Deploy Complete ==="
 echo "  commit:       ${DEPLOYED_SHA}"

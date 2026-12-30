@@ -112,6 +112,91 @@ class BuildCommunityPagesUnitTests(unittest.TestCase):
                     res = subprocess.run([node, "--check", str(js_path)], capture_output=True, text=True)
                     self.assertEqual(res.returncode, 0, msg=f"JS syntax error in script {i}: {res.stderr}")
 
+    def test_exercise_filter_pills_and_stale_guard(self) -> None:
+        html = (LANDING_DIR / "exercise" / "index.html").read_text(encoding="utf-8")
+        for sec, selected in (
+            ("all", "true"),
+            ("full", "false"),
+            ("part_a", "false"),
+            ("part_b", "false"),
+            ("part_c", "false"),
+        ):
+            self.assertRegex(
+                html,
+                rf'<button[^>]*class="ex-pill[^"]*"[^>]*role="tab"[^>]*aria-selected="{selected}"[^>]*data-sec="{sec}"',
+                msg=f"missing or invalid filter pill for {sec}",
+            )
+        self.assertIn("var exReqSeq = 0;", html)
+        self.assertIn("if (reqId !== exReqSeq) return;", html)
+        self.assertIn("function filterGroupsBySection(groups, sec)", html)
+        self.assertIn("renderGroups(filterGroupsBySection(res.groups || [], activeSec));", html)
+
+        node = shutil.which("node")
+        if node:
+            scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
+            with tempfile.TemporaryDirectory() as td:
+                for i, script in enumerate(scripts):
+                    if not script.strip():
+                        continue
+                    js_path = Path(td) / f"filter_{i}.js"
+                    js_path.write_text(script, encoding="utf-8")
+                    res = subprocess.run([node, "--check", str(js_path)], capture_output=True, text=True)
+                    self.assertEqual(res.returncode, 0, msg=f"JS syntax error in script {i}: {res.stderr}")
+
+    def test_exercise_page_uses_defined_dark_and_light_theme_tokens(self) -> None:
+        html = (LANDING_DIR / "exercise" / "index.html").read_text(encoding="utf-8")
+        for bad in ("var(--glass-thin", "var(--glass-regular", "var(--fg)"):
+            self.assertNotIn(bad, html, msg=f"unexpected undefined token {bad} in exercise/index.html")
+
+        for theme in ("dark", "light"):
+            m = re.search(rf"html\[data-theme={theme}\]\{{[^}}]*--ex-glass-thin:[^}}]*\}}", html)
+            self.assertIsNotNone(m, msg=f"missing scoped --ex-* block for {theme} theme")
+            block = m.group(0)
+            for tok in ("--ex-glass-thin:", "--ex-glass-regular:", "--ex-card-bg:", "--ex-modal-bg:"):
+                self.assertIn(tok, block, msg=f"missing {tok} in {theme} theme")
+
+        for sel, tok in (
+            (".ex-group{", "--ex-glass-regular"),
+            (".ex-card{", "--ex-card-bg"),
+            (".ex-pill{", "--ex-glass-thin"),
+            (".ex-search input{", "--ex-input-bg"),
+            (".ex-modal{", "--ex-modal-bg"),
+        ):
+            idx = html.find(sel)
+            self.assertNotEqual(idx, -1, msg=f"missing selector {sel}")
+            rule_end = html.find("}", idx)
+            self.assertIn(tok, html[idx:rule_end], msg=f"{sel} should reference {tok}")
+
+        rt_blocks = re.findall(r"@media \(prefers-reduced-transparency:\s*reduce\)\{([\s\S]*?)\n\}", html)
+        self.assertTrue(rt_blocks, msg="missing prefers-reduced-transparency rule")
+        rt_combined = "\n".join(rt_blocks)
+        self.assertIn(".ex-group", rt_combined)
+        self.assertIn(".ex-modal", rt_combined)
+
+    def test_exercise_search_bar_stretched_and_centered(self) -> None:
+        html = (LANDING_DIR / "exercise" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(
+            ".ex-controls{display:flex;flex-direction:column;gap:12px;align-items:center;margin:18px 0 26px}",
+            html,
+        )
+        self.assertIn(
+            ".ex-pills{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;width:100%}",
+            html,
+        )
+        self.assertIn(
+            ".ex-search{width:100%;max-width:640px;margin:0 auto;position:relative}",
+            html,
+        )
+        match = re.search(r"\.ex-search input\{([^}]*)\}", html)
+        self.assertIsNotNone(match, "missing .ex-search input CSS rule")
+        body = match.group(1)
+        self.assertTrue(
+            body.startswith("display:block;width:100%;height:44px;"),
+            msg=f"unexpected .ex-search input prefix: {body}",
+        )
+        self.assertIn("-webkit-tap-highlight-color:transparent", body)
+        self.assertIn("outline:none", body)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

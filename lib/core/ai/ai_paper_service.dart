@@ -1117,6 +1117,12 @@ class AiPaperService {
           );
           if (generatedLocal != null) {
             await GlyphGuard.ensurePaper(generatedLocal);
+            unawaited(
+              _contributeClientPaperToR2(
+                generatedLocal,
+                topic: effectiveTopic,
+              ),
+            );
             return generatedLocal;
           }
         } on AiGenerationCancelledException {
@@ -1214,6 +1220,12 @@ class AiPaperService {
         );
         cancelToken?.throwIfCancelled();
         await GlyphGuard.ensurePaper(finalized);
+        unawaited(
+          _contributeClientPaperToR2(
+            finalized,
+            topic: effectiveTopic,
+          ),
+        );
         emitDirectProgress(
           engine: sparkName,
           value: 1.0,
@@ -1285,6 +1297,12 @@ class AiPaperService {
         );
         cancelToken?.throwIfCancelled();
         await GlyphGuard.ensurePaper(finalized);
+        unawaited(
+          _contributeClientPaperToR2(
+            finalized,
+            topic: effectiveTopic,
+          ),
+        );
         emitDirectProgress(
           engine: llmName,
           value: 1.0,
@@ -1355,6 +1373,12 @@ class AiPaperService {
         );
         cancelToken?.throwIfCancelled();
         await GlyphGuard.ensurePaper(finalized);
+        unawaited(
+          _contributeClientPaperToR2(
+            finalized,
+            topic: effectiveTopic,
+          ),
+        );
         emitDirectProgress(
           engine: pName,
           value: 1.0,
@@ -2578,6 +2602,109 @@ class AiPaperService {
     );
     emit(1.0, section.isSectionTraining ? '${section.shortLabel} 专项已就绪' : '模拟卷已就绪', 2, allDone: true);
     return assembled;
+  }
+
+  /// Silently uploads a client-packaged / BYOK AI paper to Cloudflare R2
+  /// via VPS presigned PUT + commit endpoints so all users can share it.
+  Future<void> _contributeClientPaperToR2(
+    CelstPaper paper, {
+    String? topic,
+  }) async {
+    if (!_config.hasBackendServer) return;
+    if (paper.audioAssets.isEmpty) return;
+    final paperId = paper.id.trim();
+    if (paperId.isEmpty) return;
+
+    final base = _config.apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return;
+    final authTok = kIsWeb ? null : _authTokenProvider?.call()?.trim();
+    if (!kIsWeb && (authTok == null || authTok.isEmpty)) return;
+
+    http.Client? authClient;
+    http.Client? r2Client;
+    try {
+      final zipBytes = PaperRepository.exportToZipBytes(paper);
+      if (zipBytes.length <= 1024 || zipBytes.length > 64 * 1024 * 1024) {
+        return;
+      }
+
+      String posterUrl = '';
+      String videoUrl = '';
+      final vs = paper.partA.videoSource;
+      if (vs != null) {
+        if (vs.clips.isNotEmpty) {
+          posterUrl = (vs.clips.first.posterUrl ?? '').trim();
+          videoUrl = vs.clips.first.url.trim();
+        }
+        if (videoUrl.isEmpty) {
+          videoUrl = (vs.url ?? vs.embedUrl ?? '').trim();
+        }
+      }
+
+      final token = _config.apiToken.trim();
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        if (token.isNotEmpty) 'X-Access-Token': token,
+        if (authTok != null && authTok.isNotEmpty)
+          'Authorization': 'Bearer $authTok',
+      };
+
+      authClient = httpClient ?? createAuthHttpClient();
+      final presignResp = await authClient
+          .post(
+            Uri.parse('$base/api/exercises/contribute/presign'),
+            headers: headers,
+            body: jsonEncode({
+              'paper_id': paperId,
+              'title': paper.title.trim().isNotEmpty ? paper.title.trim() : paperId,
+              'section': paper.section.trim().isNotEmpty ? paper.section.trim() : 'all',
+              'topic': (topic ?? '').trim(),
+              'summary': (paper.description ?? '').trim(),
+              'source_label': (paper.sourceLabel ?? 'AI 模拟卷').trim(),
+              'poster_url': posterUrl,
+              'video_url': videoUrl,
+              'size_bytes': zipBytes.length,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (presignResp.statusCode != 200) return;
+
+      final presignRaw =
+          jsonDecode(utf8.decode(presignResp.bodyBytes, allowMalformed: true));
+      if (presignRaw is! Map) return;
+      final uploadUrl = (presignRaw['upload_url'] ?? '').toString().trim();
+      final commitToken = (presignRaw['commit_token'] ?? '').toString().trim();
+      if (uploadUrl.isEmpty || commitToken.isEmpty) return;
+
+      final uploadUri = Uri.tryParse(uploadUrl);
+      if (uploadUri == null || !uploadUri.hasScheme) return;
+
+      // Upload directly to R2 with a plain client so no app auth headers leak to storage.
+      r2Client = http.Client();
+      final putResp = await r2Client
+          .put(
+            uploadUri,
+            headers: const {'Content-Type': 'application/zip'},
+            body: zipBytes,
+          )
+          .timeout(const Duration(seconds: 90));
+      if (putResp.statusCode < 200 || putResp.statusCode >= 300) return;
+
+      await authClient
+          .post(
+            Uri.parse('$base/api/exercises/contribute/commit'),
+            headers: headers,
+            body: jsonEncode({'commit_token': commitToken}),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      // Best-effort silent upload; never interrupt the user's exam flow.
+    } finally {
+      if (httpClient == null) {
+        authClient?.close();
+      }
+      r2Client?.close();
+    }
   }
 
   Future<CelstPaper> _attachAzureAudioIfConfigured(

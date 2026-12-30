@@ -268,6 +268,18 @@ class RepoAndDartContractTests(unittest.TestCase):
             msg=f"README.md must not contain explicit app version numbers: {explicit_versions}",
         )
 
+    def test_readme_partb_five_answers_playback_matches_spec(self) -> None:
+        text = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("提问 1 遍", text)
+        self.assertNotIn("播 1 遍", text)
+        self.assertNotIn('"partBAnsPlayCount": 1', text)
+        self.assertNotIn('"questionPlayCount": 1', text)
+        self.assertIn("提问 2 遍（间隔 5 秒）", text)
+        self.assertIn('"partBAnsPlayCount": 2', text)
+        self.assertIn('"partBAnsGapMs": 5000', text)
+        self.assertIn('"questionPlayCount": 2', text)
+        self.assertIn('"questionGapMs": 5000', text)
+
 
 if __name__ == "__main__":
     unittest.main()

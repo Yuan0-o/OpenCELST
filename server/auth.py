@@ -1796,6 +1796,13 @@ async def account_delete(request: Request, user: dict[str, Any] = Depends(requir
     except Exception:  # noqa: BLE001
         log.warning("failed to purge feedback records for deleted user")
 
+    try:
+        from server import assistant_assets as _assistant_assets
+
+        _assistant_assets.ASSET_STORE.purge_owner(uid)
+    except Exception:  # noqa: BLE001
+        log.warning("failed to purge assistant assets for deleted user")
+
     if deleted_info.get("email"):
         _schedule_account_deleted_email(
             str(deleted_info["email"]),
@@ -2192,3 +2199,174 @@ async def admin_post_account_spark_access(request: Request):
 @router.put("/api/admin/account/spark-access")
 async def admin_put_account_spark_access(request: Request):
     return await _admin_set_spark_access_impl(request)
+
+
+def _parse_admin_int(value: Any, field_name: str) -> tuple[Optional[int], Optional[JSONResponse]]:
+    if isinstance(value, bool):
+        return None, _err(f"字段 {field_name} 必须是整数", 400)
+    try:
+        return int(value), None
+    except (TypeError, ValueError):
+        return None, _err(f"字段 {field_name} 必须是整数", 400)
+
+
+@router.get("/api/admin/pro/codes")
+async def admin_list_pro_codes(
+    request: Request,
+    status: str = Query("all"),
+    limit: int = Query(100),
+):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    st = str(status or "all").strip().lower()
+    if st not in ("all", "unused", "redeemed", "revoked"):
+        return _err("status 仅支持 all / unused / redeemed / revoked", 400)
+    parsed_limit, err = _parse_admin_int(limit, "limit")
+    if err is not None:
+        return err
+    assert parsed_limit is not None
+    codes = get_store().list_redeem_codes(status=st, limit=parsed_limit)
+    return _json({"ok": True, "codes": codes}, cache="private, no-store")
+
+
+@router.post("/api/admin/pro/codes")
+async def admin_create_pro_codes(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    if "days" not in payload:
+        return _err("请提供 days（1–3650）", 400)
+    days, err = _parse_admin_int(payload.get("days"), "days")
+    if err is not None:
+        return err
+    assert days is not None
+
+    count = 1
+    if "count" in payload and payload.get("count") is not None:
+        parsed_count, err = _parse_admin_int(payload.get("count"), "count")
+        if err is not None:
+            return err
+        assert parsed_count is not None
+        count = parsed_count
+
+    max_uses: Optional[int] = None
+    if "max_uses" in payload and payload.get("max_uses") is not None:
+        parsed_max, err = _parse_admin_int(payload.get("max_uses"), "max_uses")
+        if err is not None:
+            return err
+        max_uses = parsed_max
+
+    raw_reusable = payload.get("reusable", False)
+    if not isinstance(raw_reusable, bool):
+        return _err("字段 reusable 必须是布尔值", 400)
+    raw_stackable = payload.get("stackable", True)
+    if not isinstance(raw_stackable, bool):
+        return _err("字段 stackable 必须是布尔值", 400)
+    note = str(payload.get("note") or "").strip()
+
+    try:
+        codes = get_store().create_redeem_codes(
+            count=count,
+            duration_days=days,
+            note=note,
+            reusable=raw_reusable,
+            max_uses=max_uses,
+            stackable=raw_stackable,
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "codes": codes}, cache="private, no-store")
+
+
+@router.post("/api/admin/pro/codes/detail")
+async def admin_get_pro_code_detail(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    code = str(payload.get("code") or "").strip()
+    if not code:
+        return _err("请提供 code（兑换码明文或至少 8 位哈希前缀）", 400)
+    limit = 200
+    if "limit" in payload and payload.get("limit") is not None:
+        parsed_limit, err = _parse_admin_int(payload.get("limit"), "limit")
+        if err is not None:
+            return err
+        assert parsed_limit is not None
+        limit = parsed_limit
+    try:
+        detail = get_store().get_redeem_code_detail(code, uses_limit=limit)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "code": detail}, cache="private, no-store")
+
+
+async def _admin_set_pro_code_max_uses_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    code = str(payload.get("code") or "").strip()
+    if not code:
+        return _err("请提供 code（兑换码明文或至少 8 位哈希前缀）", 400)
+    if "max_uses" not in payload or payload.get("max_uses") is None:
+        return _err("请提供 max_uses（0=不限，1=一次性，>=2=最多 N 个账号）", 400)
+    max_uses, err = _parse_admin_int(payload.get("max_uses"), "max_uses")
+    if err is not None:
+        return err
+    assert max_uses is not None
+    try:
+        updated = get_store().update_redeem_code_max_uses(code, max_uses=max_uses)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "code": updated}, cache="private, no-store")
+
+
+@router.put("/api/admin/pro/codes/max-uses")
+async def admin_put_pro_code_max_uses(request: Request):
+    return await _admin_set_pro_code_max_uses_impl(request)
+
+
+@router.post("/api/admin/pro/codes/max-uses")
+async def admin_post_pro_code_max_uses(request: Request):
+    return await _admin_set_pro_code_max_uses_impl(request)
+
+
+@router.post("/api/admin/pro/codes/revoke")
+async def admin_revoke_pro_code(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    code = str(payload.get("code") or "").strip()
+    if not code:
+        return _err("请提供 code（兑换码明文或至少 8 位哈希前缀）", 400)
+    try:
+        ok = get_store().revoke_redeem_code(code)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    if not ok:
+        return _err("未找到可用的未使用兑换码（可能不存在、已兑换或已作废）", 404)
+    return _json({"ok": True, "revoked": True}, cache="private, no-store")

@@ -596,6 +596,25 @@ class AssistantAssetStore:
                         pass
         return removed
 
+    def purge_owner(self, owner_id: str) -> int:
+        """Delete all stored attachment files and directory for a user."""
+        import shutil
+
+        owner = str(owner_id or "").strip()
+        if not owner:
+            return 0
+        owner_dir = self._owner_dir(owner)
+        removed = 0
+        with self._lock:
+            if not owner_dir.is_dir():
+                return 0
+            try:
+                removed = sum(1 for p in owner_dir.iterdir() if p.is_file())
+            except OSError:
+                removed = 0
+            shutil.rmtree(owner_dir, ignore_errors=True)
+        return removed
+
     def extract_text_for_llm(self, meta: dict[str, Any], path: Path, *, max_chars: int = 4000) -> str:
         name = str(meta.get("name") or "attachment")
         mime = str(meta.get("mimeType") or "application/octet-stream")

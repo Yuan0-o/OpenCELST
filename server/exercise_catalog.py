@@ -46,6 +46,15 @@ def _norm_section(raw: str) -> str:
     return "all"
 
 
+def _norm_filter_section(raw: str) -> str:
+    s = (raw or "all").strip().lower()
+    if s in ("all", ""):
+        return "all"
+    if s in ("full", "part_a", "part_b", "part_c"):
+        return s
+    return "all"
+
+
 def _extract_date(raw: str) -> str:
     s = (raw or "").strip()
     m = re.match(r"^(\d{4}-\d{2}-\d{2})", s)
@@ -113,6 +122,7 @@ class ExerciseCatalog:
         zip_path: Optional[Path] = None,
         zip_bytes: Optional[bytes] = None,
         r2_client: Optional[r2_storage.R2StorageClient] = None,
+        prune_local_on_r2: bool = False,
     ) -> dict[str, Any]:
         pid = str(paper_id or "").strip()
         if not pid or not _SAFE_ID_RE.match(pid):
@@ -145,6 +155,28 @@ class ExerciseCatalog:
             if res.get("ok"):
                 r2_key = str(res.get("key") or target_key)
                 r2_url = str(res.get("publicUrl") or "")
+
+        if r2_key:
+            cached_dst = self.zips_dir / filename
+            if cached_dst.is_file():
+                same_as_caller = False
+                if zip_path is not None:
+                    try:
+                        same_as_caller = cached_dst.resolve() == Path(zip_path).resolve()
+                    except OSError:
+                        same_as_caller = False
+                if prune_local_on_r2 or not same_as_caller:
+                    try:
+                        cached_dst.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            if prune_local_on_r2:
+                if zip_path is not None and Path(zip_path).is_file():
+                    try:
+                        Path(zip_path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                local_copy_path = ""
 
         if raw_bytes and not r2_key and not local_copy_path:
             self._ensure_dirs()
@@ -192,6 +224,89 @@ class ExerciseCatalog:
             items.sort(key=lambda x: (str(x.get("date") or ""), str(x.get("createdAt") or ""), str(x.get("id") or "")), reverse=True)
             self._save_items_locked(items)
         if old_r2_key and r2_key and old_r2_key != r2_key:
+            try:
+                r2.delete_object(old_r2_key)
+            except Exception:
+                pass
+        return self._public_entry(entry)
+
+    def register_r2_object(
+        self,
+        *,
+        paper_id: str,
+        title: str,
+        r2_key: str,
+        size_bytes: int,
+        section: str = "all",
+        source_label: str = "AI 模拟卷",
+        topic: str = "",
+        summary: str = "",
+        created_at: str = "",
+        poster_url: str = "",
+        video_url: str = "",
+        r2_url: str = "",
+        r2_client: Optional[r2_storage.R2StorageClient] = None,
+    ) -> dict[str, Any]:
+        """Register an already-uploaded R2 object under `exercises/` with zero VPS disk storage."""
+        pid = str(paper_id or "").strip()
+        if not pid or not _SAFE_ID_RE.match(pid):
+            raise ValueError("Invalid paper_id")
+        clean_key = str(r2_key or "").strip().lstrip("/")
+        if not clean_key.startswith("exercises/") or ".." in clean_key or "\\" in clean_key:
+            raise ValueError("Invalid r2_key")
+        sz = int(size_bytes or 0)
+        if sz <= 0:
+            raise ValueError("size_bytes must be positive")
+        norm_sec = _norm_section(section)
+        iso_created = (created_at or "").strip() or _dt.datetime.now(SHANGHAI_TZ).isoformat(timespec="seconds")
+        date_str = _extract_date(iso_created)
+        filename = f"{pid}.zip"
+        r2 = r2_client if r2_client is not None else r2_storage.get_r2_client()
+        resolved_url = str(r2_url or "").strip()
+        if not resolved_url and r2.is_configured():
+            resolved_url = str(r2.public_url_for(clean_key) or "")
+
+        cached_dst = self.zips_dir / filename
+        if cached_dst.is_file():
+            try:
+                cached_dst.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        entry: dict[str, Any] = {
+            "id": pid,
+            "title": str(title or pid).strip(),
+            "date": date_str,
+            "createdAt": iso_created,
+            "section": norm_sec,
+            "sectionLabel": SECTION_LABELS.get(norm_sec, "全真整卷"),
+            "sourceLabel": str(source_label or "在线题库").strip(),
+            "topic": str(topic or "").strip(),
+            "summary": str(summary or "").strip(),
+            "filename": filename,
+            "sizeBytes": sz,
+            "r2Key": clean_key,
+            "r2Url": resolved_url,
+            "posterUrl": str(poster_url or "").strip(),
+            "videoUrl": str(video_url or "").strip(),
+            "localPath": "",
+            "downloadUrl": f"/api/exercises/{pid}/download",
+        }
+        old_r2_key = ""
+        with self._lock:
+            items = list(self._load_items_locked())
+            for x in items:
+                if str(x.get("id")) == pid:
+                    old_r2_key = str(x.get("r2Key") or "").strip()
+                    break
+            items = [x for x in items if str(x.get("id")) != pid]
+            items.append(entry)
+            items.sort(
+                key=lambda x: (str(x.get("date") or ""), str(x.get("createdAt") or ""), str(x.get("id") or "")),
+                reverse=True,
+            )
+            self._save_items_locked(items)
+        if old_r2_key and old_r2_key != clean_key and r2.is_configured():
             try:
                 r2.delete_object(old_r2_key)
             except Exception:
@@ -270,7 +385,7 @@ class ExerciseCatalog:
         section: str = "all",
         q: str = "",
     ) -> dict[str, Any]:
-        norm_sec = _norm_section(section)
+        filter_sec = _norm_filter_section(section)
         query = (q or "").strip().lower()
         p = max(1, int(page))
         ps = max(1, min(60, int(page_size)))
@@ -278,7 +393,11 @@ class ExerciseCatalog:
             raw_items = list(self._load_items_locked())
         filtered: list[dict[str, Any]] = []
         for it in raw_items:
-            if norm_sec != "all" and _norm_section(str(it.get("section") or "all")) != norm_sec:
+            item_sec = _norm_section(str(it.get("section") or "all"))
+            if filter_sec == "full":
+                if item_sec != "all":
+                    continue
+            elif filter_sec != "all" and item_sec != filter_sec:
                 continue
             if query:
                 hay = " ".join(
@@ -456,6 +575,7 @@ class ExerciseCatalog:
         *,
         r2_client: Optional[r2_storage.R2StorageClient] = None,
         extra_zip_dirs: Optional[list[Path]] = None,
+        prune_local: bool = True,
     ) -> int:
         """Upload any remaining local-only catalog items to R2."""
         r2 = r2_client if r2_client is not None else r2_storage.get_r2_client()
@@ -464,22 +584,35 @@ class ExerciseCatalog:
         with self._lock:
             raw_items = list(self._load_items_locked())
         migrated = 0
+        pruned_changed = False
         for item in raw_items:
             if not isinstance(item, dict):
                 continue
-            if str(item.get("r2Key") or "").strip():
-                continue
             pid = str(item.get("id") or "").strip()
-            if not pid or pid.startswith("ci-verify-"):
-                continue
             fn = str(item.get("filename") or f"{pid}.zip").strip()
             local_path = str(item.get("localPath") or "").strip()
             candidates: list[Path] = []
             if local_path:
                 candidates.append(Path(local_path))
-            candidates.append(self.zips_dir / fn)
+            if fn:
+                candidates.append(self.zips_dir / fn)
             for extra_dir in extra_zip_dirs or []:
-                candidates.append(Path(extra_dir) / fn)
+                if fn:
+                    candidates.append(Path(extra_dir) / fn)
+            if str(item.get("r2Key") or "").strip():
+                if prune_local:
+                    for cand in candidates:
+                        if cand.is_file():
+                            try:
+                                cand.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                    if local_path:
+                        item["localPath"] = ""
+                        pruned_changed = True
+                continue
+            if not pid or pid.startswith("ci-verify-"):
+                continue
             found_zip = next((cand for cand in candidates if cand.is_file()), None)
             if found_zip is None:
                 continue
@@ -495,7 +628,28 @@ class ExerciseCatalog:
                 video_url=str(item.get("videoUrl") or ""),
                 zip_path=found_zip,
                 r2_client=r2,
+                prune_local_on_r2=prune_local,
             )
             if entry.get("storage") == "r2":
                 migrated += 1
+        if pruned_changed:
+            with self._lock:
+                cur_items = list(self._load_items_locked())
+                cleared_ids = {
+                    str(it.get("id") or "").strip()
+                    for it in raw_items
+                    if isinstance(it, dict) and str(it.get("r2Key") or "").strip() and not str(it.get("localPath") or "").strip()
+                }
+                changed = False
+                for ci in cur_items:
+                    if (
+                        isinstance(ci, dict)
+                        and str(ci.get("id") or "").strip() in cleared_ids
+                        and str(ci.get("r2Key") or "").strip()
+                        and str(ci.get("localPath") or "").strip()
+                    ):
+                        ci["localPath"] = ""
+                        changed = True
+                if changed:
+                    self._save_items_locked(cur_items)
         return migrated

@@ -1149,6 +1149,50 @@ class CommunitySyncTests(unittest.TestCase):
         with mock.patch.dict(os.environ, missing_sk, clear=True):
             self.assertEqual(c._resolve_release_mirror_base(), "")
 
+    def test_sync_r2_release_mirrors_prunes_when_one_channel_missing_but_not_on_error(self) -> None:
+        c = self.community
+        import sys as _sys
+
+        tools_dir = str(ROOT_DIR / "tools")
+        if tools_dir not in _sys.path:
+            _sys.path.insert(0, tools_dir)
+        import mirror_release_to_r2 as mr2  # type: ignore
+
+        fake_client = mock.Mock()
+        fake_client.is_configured.return_value = True
+        fake_client.public_base_url = "https://download.opencelst.cv"
+
+        # Case 1: stable exists, preview raises ChannelNotFoundError -> must prune with allow_prune_missing_other=True
+        def sync_stable_only(*, channel, **_kwargs):
+            if channel == "preview":
+                raise mr2.ChannelNotFoundError("no preview")
+            return {"tag_name": "v1.2.0", "assets": [{"name": "OpenCELST-Setup-x64.exe"}]}
+
+        with (
+            mock.patch.object(mr2.StdlibR2MirrorClient, "from_env", return_value=fake_client),
+            mock.patch.object(mr2, "sync_github_release", side_effect=sync_stable_only),
+            mock.patch.object(mr2, "prune_release_mirror") as prune_mock,
+        ):
+            c._sync_r2_release_mirrors_sync(force=False)
+            prune_mock.assert_called_once()
+            self.assertEqual(prune_mock.call_args.kwargs["current_tag"], "v1.2.0")
+            self.assertEqual(prune_mock.call_args.kwargs["current_channel"], "stable")
+            self.assertTrue(prune_mock.call_args.kwargs["allow_prune_missing_other"])
+
+        # Case 2: stable exists, preview raises transient RuntimeError -> must NOT prune
+        def sync_transient_err(*, channel, **_kwargs):
+            if channel == "preview":
+                raise RuntimeError("github 502")
+            return {"tag_name": "v1.2.0", "assets": [{"name": "OpenCELST-Setup-x64.exe"}]}
+
+        with (
+            mock.patch.object(mr2.StdlibR2MirrorClient, "from_env", return_value=fake_client),
+            mock.patch.object(mr2, "sync_github_release", side_effect=sync_transient_err),
+            mock.patch.object(mr2, "prune_release_mirror") as prune_mock2,
+        ):
+            c._sync_r2_release_mirrors_sync(force=False)
+            prune_mock2.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

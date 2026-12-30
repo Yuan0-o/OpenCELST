@@ -3,6 +3,9 @@
 
 用法示例：
   python3 server/manage_pro.py generate --days 30 --count 5 --note "内测赠送"
+  python3 server/manage_pro.py generate --days 30 --max-uses 10 --note "活动券限10个账号"
+  python3 server/manage_pro.py show-code Premium-XXXX-XXXX-XXXX
+  python3 server/manage_pro.py set-code-uses Premium-XXXX-XXXX-XXXX --max-uses 20
   python3 server/manage_pro.py list-codes --status unused
   python3 server/manage_pro.py revoke-code Premium-XXXX-XXXX-XXXX
   python3 server/manage_pro.py grant --user Alice --days 30
@@ -125,14 +128,64 @@ def _cmd_generate(store: core.AccountStore, args: argparse.Namespace) -> int:
         stackable=stackable,
     )
     stack_label = "可叠加" if stackable else "不可叠加"
+    reusable_eff = bool(codes[0]["reusable"]) if codes else reusable
+    max_uses_eff = int(codes[0]["max_uses"]) if codes else (0 if max_uses is None else int(max_uses))
     reuse_label = ""
-    if reusable:
-        cap = "不限总人数" if (max_uses is None or int(max_uses) <= 0) else f"最多 {int(max_uses)} 人"
+    if reusable_eff:
+        cap = "不限总人数" if max_uses_eff <= 0 else f"最多 {max_uses_eff} 人"
         reuse_label = f"，可重复/{cap}/每号限1次"
     print(f"已生成 {len(codes)} 个 Premium 兑换码（有效期 +{args.days} 天，{stack_label}{reuse_label}）:")
     for item in codes:
         note_part = f"  [{item['note']}]" if item["note"] else ""
         print(f"  {item['code']}  (hash={item['code_hash_prefix']}){note_part}")
+    return 0
+
+
+def _format_code_usage(r: dict) -> str:
+    used = int(r.get("use_count") or 0)
+    max_u = int(r.get("max_uses") or 0)
+    if r.get("reusable") and max_u <= 0:
+        return f"已用 {used} / 不限"
+    rem = r.get("remaining_uses")
+    if rem is None:
+        rem = max(0, max_u - used)
+    return f"已用 {used} / 上限 {max_u}（剩余 {rem}）"
+
+
+def _cmd_show_code(store: core.AccountStore, args: argparse.Namespace) -> int:
+    detail = store.get_redeem_code_detail(args.code, uses_limit=args.limit)
+    stack_label = "可叠加" if detail.get("stackable", True) else "不可叠加"
+    mode_label = "多账号可重复（每号限1次）" if detail.get("reusable") else "一次性"
+    print(
+        f"兑换码：{detail['code_hint']}  (hash={detail['code_hash_prefix']})\n"
+        f"状态：{detail['status']}  面额：+{detail['duration_days']}天  [{mode_label} / {stack_label}]\n"
+        f"使用进度：{_format_code_usage(detail)}"
+    )
+    if detail.get("note"):
+        print(f"备注：{detail['note']}")
+    if detail.get("revoked_at"):
+        print(f"作废时间：{core.format_shanghai_time(detail['revoked_at'])} UTC+8")
+    uses = detail.get("uses") or []
+    print(f"兑换记录 ({len(uses)})：")
+    if not uses:
+        print("  暂无兑换记录")
+    else:
+        for u in uses:
+            who = u.get("username") or u["user_id"]
+            em = u.get("email") or "未绑邮箱"
+            print(
+                f"  - {who} (ID: {u['user_id']})  邮箱={em}  时间={core.format_shanghai_time(u['redeemed_at'])} UTC+8"
+            )
+    return 0
+
+
+def _cmd_set_code_uses(store: core.AccountStore, args: argparse.Namespace) -> int:
+    updated = store.update_redeem_code_max_uses(args.code, max_uses=args.max_uses)
+    mode_label = "多账号可重复（每号限1次）" if updated.get("reusable") else "一次性"
+    print(
+        f"已更新兑换码最大使用次数：{updated['code_hint']}  (hash={updated['code_hash_prefix']})\n"
+        f"状态：{updated['status']}  类型：{mode_label}  使用进度：{_format_code_usage(updated)}"
+    )
     return 0
 
 
@@ -570,12 +623,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--count", type=int, default=1, help="生成数量（默认 1，最多 500）")
     p_gen.add_argument("--note", default="", help="可选备注")
     p_gen.add_argument("--reusable", action="store_true", help="显式标记为可重复兑换码（默认一次性，每账号限用1次）")
-    p_gen.add_argument("--max-uses", type=int, default=None, help="可重复兑换码最大总使用次数（0=不限，>=2）")
+    p_gen.add_argument(
+        "--max-uses",
+        type=int,
+        default=None,
+        help="最大可用账号数（1=一次性，0=不限总人数，>=2 自动启用多账号可重复且每号限1次）",
+    )
     p_gen.add_argument("--non-stackable", action="store_true", help="显式标记为不可叠加兑换码（默认可叠加，未到期会员不可叠加使用）")
 
     p_list = sub.add_parser("list-codes", help="列出兑换码状态")
     p_list.add_argument("--status", choices=["all", "unused", "redeemed", "revoked"], default="all")
     p_list.add_argument("--limit", type=int, default=100)
+
+    p_show_code = sub.add_parser("show-code", help="查看单个兑换码的使用进度与兑换账号列表")
+    p_show_code.add_argument("code", help="兑换码明文或至少 8 位哈希前缀")
+    p_show_code.add_argument("--limit", type=int, default=200, help="最多显示的兑换记录条数（默认 200）")
+
+    p_set_uses = sub.add_parser("set-code-uses", help="修改兑换码最大可用账号数（每号仍限1次）")
+    p_set_uses.add_argument("code", help="兑换码明文或至少 8 位哈希前缀")
+    p_set_uses.add_argument(
+        "--max-uses",
+        type=int,
+        required=True,
+        help="新的最大可用账号数（0=不限总人数，1=一次性，>=2=最多 N 个账号，不可小于已使用次数）",
+    )
 
     p_rev = sub.add_parser("revoke-code", help="作废未使用的兑换码（支持明文码或哈希前缀）")
     p_rev.add_argument("code", help="兑换码明文或至少 8 位哈希前缀")
@@ -675,6 +746,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_generate(store, args)
         if args.command == "list-codes":
             return _cmd_list_codes(store, args)
+        if args.command == "show-code":
+            return _cmd_show_code(store, args)
+        if args.command == "set-code-uses":
+            return _cmd_set_code_uses(store, args)
         if args.command == "revoke-code":
             return _cmd_revoke_code(store, args)
         if args.command == "grant":

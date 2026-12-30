@@ -512,6 +512,7 @@ def _sync_r2_release_mirrors_sync(force: bool = False) -> None:
     repo = public_repo()
     manifests: dict[str, dict[str, Any]] = {}
     tags: dict[str, str] = {}
+    missing_channels: set[str] = set()
     for ch in ("stable", "preview"):
         try:
             m = mr2.sync_github_release(
@@ -530,10 +531,16 @@ def _sync_r2_release_mirrors_sync(force: bool = False) -> None:
             t = str(m.get("tag_name") or "").strip()
             if t:
                 tags[ch] = t
+        except mr2.ChannelNotFoundError:
+            missing_channels.add(ch)
+            log.info("R2 release channel absent on GitHub: %s", ch)
         except Exception as exc:  # noqa: BLE001
             log.warning("R2 release sync failed for %s: %s", ch, exc)
-    if "stable" in tags and "preview" in tags:
+    all_channels_resolved = (set(tags.keys()) | missing_channels) == {"stable", "preview"}
+    if tags and all_channels_resolved:
         for ch in ("stable", "preview"):
+            if ch not in tags:
+                continue
             other_ch = "preview" if ch == "stable" else "stable"
             uploaded = [
                 str(a.get("name") or "").strip()
@@ -545,7 +552,8 @@ def _sync_r2_release_mirrors_sync(force: bool = False) -> None:
                 current_tag=tags[ch],
                 current_channel=ch,
                 uploaded_names=uploaded,
-                keep_tags=[tags[other_ch]],
+                keep_tags=([tags[other_ch]] if other_ch in tags else []),
+                allow_prune_missing_other=(other_ch in missing_channels),
                 purge_cf=bool(cf_token and cf_zone),
                 cf_api_token=cf_token,
                 cf_zone_id=cf_zone,

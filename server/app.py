@@ -16,16 +16,19 @@ import asyncio
 import base64
 import datetime
 import gc
+import hashlib
 import hmac
 import json
 import os
 import random
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -1458,6 +1461,202 @@ def download_exercise_zip(paper_id: str):
     raise HTTPException(status_code=404, detail="试卷压缩包暂不可用")
 
 
+_CONTRIBUTE_FALLBACK_SECRET = secrets.token_bytes(32)
+_CONTRIBUTE_MIN_BYTES = 1024
+_CONTRIBUTE_MAX_BYTES = 64 * 1024 * 1024
+_CONTRIBUTE_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,120}$")
+
+
+def _contribute_signing_secret() -> bytes:
+    raw = (
+        os.environ.get("AUTH_SECRET", "").strip()
+        or os.environ.get("FEEDBACK_KEY_PEPPER", "").strip()
+    )
+    if raw:
+        return hashlib.sha256(raw.encode("utf-8")).digest()
+    return _CONTRIBUTE_FALLBACK_SECRET
+
+
+def _sign_contribute_token(payload: dict[str, Any]) -> str:
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    b64_body = base64.urlsafe_b64encode(body).decode("ascii").rstrip("=")
+    sig = hmac.new(_contribute_signing_secret(), b64_body.encode("ascii"), hashlib.sha256).digest()
+    b64_sig = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{b64_body}.{b64_sig}"
+
+
+def _verify_contribute_token(token: str) -> dict[str, Any]:
+    raw = str(token or "").strip()
+    if "." not in raw:
+        raise ValueError("invalid commit_token format")
+    b64_body, b64_sig = raw.split(".", 1)
+    if not b64_body or not b64_sig:
+        raise ValueError("invalid commit_token format")
+    expected_sig = hmac.new(_contribute_signing_secret(), b64_body.encode("ascii"), hashlib.sha256).digest()
+    expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(b64_sig, expected_b64):
+        raise ValueError("invalid commit_token signature")
+    pad = "=" * ((4 - len(b64_body) % 4) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(b64_body + pad).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("invalid commit_token payload") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("invalid commit_token payload")
+    try:
+        exp = float(payload.get("exp") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid commit_token exp") from exc
+    if exp < time.time():
+        raise ValueError("commit_token expired")
+    return payload
+
+
+@app.post("/api/exercises/contribute/presign")
+async def presign_exercise_contribution(
+    request: Request,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token, request=request)
+    user = auth.require_current_user(request)
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="请求体必须是有效的 JSON 对象") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    paper_id = str(body.get("paper_id") or "").strip()
+    if not paper_id or not _CONTRIBUTE_ID_RE.match(paper_id):
+        raise HTTPException(status_code=400, detail="非法的 paper_id")
+    title = str(body.get("title") or "").strip()[:160]
+    if not title:
+        raise HTTPException(status_code=400, detail="title 不能为空")
+    raw_section = str(body.get("section") or "all").strip().lower()
+    section = "all" if raw_section in ("full", "all", "") else raw_section
+    if section not in ("all", "part_a", "part_b", "part_c"):
+        raise HTTPException(status_code=400, detail="非法的 section")
+    try:
+        size_bytes = int(body.get("size_bytes") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="非法的 size_bytes") from exc
+    if size_bytes <= _CONTRIBUTE_MIN_BYTES or size_bytes > _CONTRIBUTE_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="题包大小须在 1KB 到 64MB 之间")
+
+    r2 = r2_storage.get_r2_client()
+    if not r2.is_configured():
+        return JSONResponse(
+            {"ok": False, "detail": "R2 对象存储未配置"},
+            status_code=503,
+            headers=_NO_CACHE_HEADERS,
+        )
+
+    now_sh = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    date_str = now_sh.strftime("%Y-%m-%d")
+    created_at = now_sh.isoformat(timespec="seconds")
+    r2_key = f"exercises/{date_str}/{paper_id}.zip"
+    upload_url = r2.presigned_put_url(
+        r2_key,
+        expires=300,
+        content_type="application/zip",
+    )
+    if not upload_url:
+        return JSONResponse(
+            {"ok": False, "detail": "无法生成 R2 上传签名地址"},
+            status_code=503,
+            headers=_NO_CACHE_HEADERS,
+        )
+
+    topic = str(body.get("topic") or "").strip()[:120]
+    summary = str(body.get("summary") or "").strip()[:300]
+    source_label = str(body.get("source_label") or "AI 模拟卷").strip()[:60] or "AI 模拟卷"
+    poster_url = str(body.get("poster_url") or "").strip()[:500]
+    video_url = str(body.get("video_url") or "").strip()[:500]
+    commit_token = _sign_contribute_token(
+        {
+            "user_id": str(user["user_id"]),
+            "paper_id": paper_id,
+            "r2_key": r2_key,
+            "title": title,
+            "section": section,
+            "topic": topic,
+            "summary": summary,
+            "source_label": source_label,
+            "poster_url": poster_url,
+            "video_url": video_url,
+            "created_at": created_at,
+            "exp": int(time.time()) + 600,
+        }
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "paper_id": paper_id,
+            "r2_key": r2_key,
+            "upload_url": upload_url,
+            "content_type": "application/zip",
+            "expires_in": 300,
+            "commit_token": commit_token,
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.post("/api/exercises/contribute/commit")
+async def commit_exercise_contribution(
+    request: Request,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token, request=request)
+    user = auth.require_current_user(request)
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="请求体必须是有效的 JSON 对象") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    try:
+        payload = _verify_contribute_token(str(body.get("commit_token") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"无效的提交凭证: {exc}") from exc
+
+    if str(payload.get("user_id") or "") != str(user["user_id"]):
+        raise HTTPException(status_code=403, detail="无权提交其他账号的试卷")
+
+    r2 = r2_storage.get_r2_client()
+    if not r2.is_configured():
+        return JSONResponse(
+            {"ok": False, "detail": "R2 对象存储未配置"},
+            status_code=503,
+            headers=_NO_CACHE_HEADERS,
+        )
+
+    r2_key = str(payload.get("r2_key") or "").strip()
+    meta = r2.head_object(r2_key)
+    if not isinstance(meta, dict) or not meta.get("exists"):
+        raise HTTPException(status_code=400, detail="R2 上未找到已上传的题包对象")
+    actual_size = int(meta.get("size") or 0)
+    if actual_size <= _CONTRIBUTE_MIN_BYTES or actual_size > _CONTRIBUTE_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="已上传题包大小不合法")
+
+    entry = EXERCISE_CATALOG.register_r2_object(
+        paper_id=str(payload["paper_id"]),
+        title=str(payload["title"]),
+        r2_key=r2_key,
+        size_bytes=actual_size,
+        section=str(payload.get("section") or "all"),
+        source_label=str(payload.get("source_label") or "AI 模拟卷"),
+        topic=str(payload.get("topic") or ""),
+        summary=str(payload.get("summary") or ""),
+        created_at=str(payload.get("created_at") or ""),
+        poster_url=str(payload.get("poster_url") or ""),
+        video_url=str(payload.get("video_url") or ""),
+        r2_client=r2,
+    )
+    return JSONResponse({"ok": True, "item": entry}, headers=_NO_CACHE_HEADERS)
+
+
 @app.get("/api/papers/online-feed")
 def get_online_papers_feed():
     payload = FEED_MANAGER.get_public_feed()
@@ -1690,6 +1889,9 @@ def list_papers():
 def get_paper_file(filename: str):
     if "/" in filename or ".." in filename or not filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="非法文件名")
+    redirect = _r2_redirect_for_filename(filename)
+    if redirect is not None:
+        return redirect
     target = GENERATED_DIR / filename
     if not target.exists():
         raise HTTPException(status_code=404, detail="试卷不存在")
@@ -2068,6 +2270,20 @@ def _publish_generated_paper(staged_zip: Path, manifest: dict, topic: str) -> Pa
     try:
         sec_raw = str(manifest.get("section") or "full").strip().lower()
         bank_kind = sec_raw if sec_raw in ("part_a", "part_b", "part_c") else "full"
+        poster_url = ""
+        video_url = ""
+        part_a = manifest.get("partA")
+        if isinstance(part_a, dict):
+            vs = part_a.get("videoSource")
+            if isinstance(vs, dict):
+                clips = vs.get("clips")
+                if isinstance(clips, list) and clips and isinstance(clips[0], dict):
+                    poster_url = str(clips[0].get("posterUrl") or "").strip()
+                    video_url = str(clips[0].get("url") or "").strip()
+                if not poster_url:
+                    poster_url = str(vs.get("posterUrl") or "").strip()
+                if not video_url:
+                    video_url = str(vs.get("url") or "").strip()
         EXERCISE_CATALOG.register_paper(
             paper_id=paper_id,
             title=str(manifest.get("title") or paper_id),
@@ -2078,7 +2294,10 @@ def _publish_generated_paper(staged_zip: Path, manifest: dict, topic: str) -> Pa
             created_at=datetime.datetime.now(
                 datetime.timezone(datetime.timedelta(hours=8))
             ).isoformat(timespec="seconds"),
+            poster_url=poster_url,
+            video_url=video_url,
             zip_path=final_zip,
+            prune_local_on_r2=True,
         )
     except Exception:
         pass
@@ -3225,11 +3444,27 @@ async def generate_paper(
             await watcher
         except asyncio.CancelledError:
             pass
-    return Response(
-        content=zip_path.read_bytes(),
-        media_type="application/zip",
-        headers=resp_headers,
-    )
+    if zip_path.is_file():
+        return Response(
+            content=zip_path.read_bytes(),
+            media_type="application/zip",
+            headers=resp_headers,
+        )
+    redirect = _r2_redirect_for_filename(zip_path.name)
+    if redirect is not None:
+        return redirect
+    raw = EXERCISE_CATALOG.get_item_raw(Path(zip_path.name).stem)
+    if isinstance(raw, dict):
+        r2_key = str(raw.get("r2Key") or "").strip()
+        if r2_key:
+            data = r2_storage.get_r2_client().download_bytes(r2_key)
+            if data:
+                return Response(
+                    content=data,
+                    media_type="application/zip",
+                    headers=resp_headers,
+                )
+    raise HTTPException(status_code=404, detail="生成的题包文件不存在")
 
 
 async def _execute_paper_job(
@@ -3569,9 +3804,8 @@ def download_generate_paper_job(
     if snapshot["status"] != "succeeded":
         raise HTTPException(status_code=409, detail="出卷任务尚未完成")
     info = PAPER_JOBS.get_download_info(job_id)
-    if info is None or not info[0].exists():
-        raise HTTPException(status_code=404, detail="生成的题包文件不存在")
-    zip_path, headers = info
+    zip_path: Optional[Path] = info[0] if info is not None else None
+    headers: dict[str, str] = info[1] if info is not None else {}
     clean_headers = _sanitize_http_headers(
         {k: v for k, v in headers.items() if str(k).lower() != "content-disposition"}
     )
@@ -3583,6 +3817,35 @@ def download_generate_paper_job(
             "Access-Control-Allow-Credentials": "true",
             "Vary": "Origin",
         }
+    paper_id = str(snapshot.get("paper_id") or "").strip()
+    if paper_id:
+        from fastapi.responses import RedirectResponse
+
+        raw = EXERCISE_CATALOG.get_item_raw(paper_id)
+        if isinstance(raw, dict):
+            r2_url = str(raw.get("r2Url") or "").strip()
+            filename = str(raw.get("filename") or f"{paper_id}.zip")
+            if r2_url:
+                return RedirectResponse(
+                    url=_append_r2_cache_buster(r2_url, raw),
+                    status_code=302,
+                    headers={**clean_headers, **_NO_CACHE_HEADERS, **cors_headers},
+                )
+            r2_key = str(raw.get("r2Key") or "").strip()
+            if r2_key:
+                presigned = r2_storage.get_r2_client().presigned_get_url(
+                    r2_key,
+                    expires=300,
+                    content_disposition=f'attachment; filename="{filename}"',
+                )
+                if presigned:
+                    return RedirectResponse(
+                        url=presigned,
+                        status_code=302,
+                        headers={**clean_headers, **_NO_CACHE_HEADERS, **cors_headers},
+                    )
+    if zip_path is None or not zip_path.exists():
+        raise HTTPException(status_code=404, detail="生成的题包文件不存在")
     return FileResponse(
         zip_path,
         media_type="application/zip",

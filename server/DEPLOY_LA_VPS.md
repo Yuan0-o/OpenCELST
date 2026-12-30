@@ -141,6 +141,35 @@ python3 server/manage_pro.py spark-access --user Alice --default
 
 ---
 
+## 附：Premium 兑换券多账号次数配置与管理
+
+每张兑换券均可单独设置最多可被多少个不同账号使用（**同一账号永久仅限使用 1 次**）。达到上限后，后续新账号兑换会返回 `该兑换券已被使用`；已兑换过的账号再次尝试会返回 `你已使用过该兑换码，每个账号仅可兑换一次`。
+
+### CLI（`server/manage_pro.py`）
+```bash
+# 生成一张可被 10 个不同账号使用的 30 天兑换券（传 --max-uses >= 2 或 0 自动启用多账号模式）
+python3 server/manage_pro.py generate --days 30 --max-uses 10 --note "活动券"
+
+# 查看兑换券列表、单券使用进度与已兑换账号列表（支持明文码或哈希前缀）
+python3 server/manage_pro.py list-codes --status all
+python3 server/manage_pro.py show-code Premium-XXXX-XXXX-XXXX
+
+# 动态调整已有兑换券的最大可用账号数（0=不限，1=一次性，>=2=最多 N 个账号，不可小于已用次数）
+python3 server/manage_pro.py set-code-uses Premium-XXXX-XXXX-XXXX --max-uses 20
+
+# 作废未满额/未使用的兑换券
+python3 server/manage_pro.py revoke-code Premium-XXXX-XXXX-XXXX
+```
+
+### 管理 API（需配置 `ACCOUNT_ADMIN_TOKEN` / `ADMIN_TOKEN`，请求头 `X-Admin-Token`）
+- `GET /api/admin/pro/codes?status=all&limit=100`：列出兑换券及使用进度（`use_count` / `max_uses` / `remaining_uses`）
+- `POST /api/admin/pro/codes`：JSON `{"days": 30, "count": 1, "max_uses": 10, "stackable": true, "note": "活动券"}`
+- `POST /api/admin/pro/codes/detail`：JSON `{"code": "Premium-XXXX-XXXX-XXXX", "limit": 200}` 查看单券详情与已兑换账号列表
+- `PUT` / `POST /api/admin/pro/codes/max-uses`：JSON `{"code": "Premium-XXXX-XXXX-XXXX", "max_uses": 20}` 动态调整最大可用账号数
+- `POST /api/admin/pro/codes/revoke`：JSON `{"code": "Premium-XXXX-XXXX-XXXX"}` 作废兑换券
+
+---
+
 ## CI 全绿自动部署（GitHub Actions -> VPS）
 
 推送 `main` 后，只有前 7 个构建/测试/发布 Job **全部绿灯**，第 8 个 Job `8. Auto-Deploy to VPS (App + API + Sites)` 才会自动执行：
@@ -171,6 +200,28 @@ python3 server/manage_pro.py spark-access --user Alice --default
 | `VPS_APP_WEB_ROOT` / `VPS_LANDING_ROOT` / `VPS_DOWNLOAD_ROOT` / `VPS_ISSUE_ROOT` / `VPS_CHANGELOG_ROOT` / `VPS_LICENSE_ROOT` | 可选 | 各站点根目录（默认自动从 Nginx/Caddy 配置探测） |
 | `CF_API_TOKEN` / `CF_ZONE_ID` | 可选 | 自动清理 Cloudflare 边缘缓存（需 `Zone.Cache Purge` 权限） |
 | `FEEDBACK_GH_TOKEN` / `GH_WEBHOOK_SECRET` / `FEEDBACK_REPO` | 可选 | 自动安全同步到 VPS `server/.env`（分别写入 `GH_TOKEN` / `GH_WEBHOOK_SECRET` / `FEEDBACK_REPO`，不会覆盖已有 `FEEDBACK_KEY_PEPPER`） |
+
+### 在线题库迁移保护、备份与回滚
+
+- **日常代码部署默认不执行破坏性重置**：`server/deploy_remote.sh` 默认 `ALLOW_DESTRUCTIVE_BANK_RESET=0`，即使不存在 `.online_bank_reset_v3.json`，普通部署也不会清空旧题库或自定义资源，仅执行增量校准与同步。
+- **独立生成并校验完整快照（本地数据 + R2 `exercises/`）**，备份清单 `backup_manifest.json` 会记录所有文件的 SHA-256，并显式盘点自定义/非托管资源（`custom_r2_keys` / `custom_local_files` / `custom_catalog_ids`）：
+  ```bash
+  server/.venv/bin/python3 tools/purge_r2_exercises.py \
+    --backup-only \
+    --backup-dir server/data/backups/manual-$(date -u +%Y%m%dT%H%M%SZ) \
+    --data-dir server/data \
+    --generated-dir server/generated_papers
+  ```
+- **显式执行受保护的题库重置迁移（先备份、失败自动回滚、快照保留）**：
+  传入 `--allow-bank-reset` 或设置环境变量 `ALLOW_DESTRUCTIVE_BANK_RESET=1`（可选 `ONLINE_BANK_BACKUP_DIR` 指定备份目录）。脚本会先创建并校验 `backup_manifest.json`（备份失败立即中止、零删除）；清理、重建 80 个 ZIP 或 80 题完整性校验任一步骤失败时，自动调用 `--restore-from` 回滚本地与 R2 资源；迁移成功后仍保留快照目录以便核对或找回自定义资源。
+- **手动从快照恢复**：
+  ```bash
+  server/.venv/bin/python3 tools/purge_r2_exercises.py \
+    --restore-from server/data/backups/<backup-dir> \
+    --data-dir server/data \
+    --generated-dir server/generated_papers
+  ```
+  （恢复前会严格校验所有文件大小与 SHA-256，校验失败直接中止而不改动线上数据；如需保留迁移后新增的额外文件，可附加 `--keep-extra-on-restore`。）
 
 ---
 

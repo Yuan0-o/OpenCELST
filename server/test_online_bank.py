@@ -170,6 +170,41 @@ class OnlineBankManagerTests(unittest.TestCase):
             os.utime(mp, ns=(st2.st_atime_ns, st2.st_mtime_ns + 5_000_000))
             self.assertEqual(mgr.list_items(kind="full", shuffle=False)[0]["title"], "V2-External")
 
+    def test_list_items_includes_r2_offloaded_entries_without_local_zip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "bank"
+            mgr = ob.OnlineBankManager(base)
+            mgr.save_manifest(
+                {
+                    "version": 1,
+                    "items": [
+                        {
+                            "id": "bank-r2-only",
+                            "kind": "full",
+                            "section": "all",
+                            "title": "R2 Offloaded Exam",
+                            "filename": "bank-r2-only.zip",
+                            "r2_key": "exercises/2026-12-31/bank-r2-only.zip",
+                            "r2_url": "https://dl.example.com/exercises/2026-12-31/bank-r2-only.zip",
+                            "size_bytes": 654321,
+                            "created_at": "2026-12-31",
+                        },
+                        {
+                            "id": "bank-missing-no-r2",
+                            "kind": "full",
+                            "section": "all",
+                            "title": "Ghost",
+                            "filename": "bank-missing-no-r2.zip",
+                        },
+                    ],
+                }
+            )
+            items = mgr.list_items(kind="full", shuffle=False, limit=10)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["id"], "bank-r2-only")
+            self.assertEqual(items[0]["sizeBytes"], 654321)
+            self.assertEqual(items[0]["createdAt"], "2026-12-31")
+
 
 if __name__ == "__main__":
     unittest.main()

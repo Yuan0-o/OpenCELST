@@ -731,6 +731,83 @@ class SeedOnlineBankTests(unittest.TestCase):
             self.assertEqual(rebuild_calls, {"video": 1, "tts": 1})
             self.assertEqual(len(rebuilt_m["items"]), 80)
 
+    def test_sync_prune_local_after_r2_skips_tts_rebuild_on_rescan(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data_dir = root / "data"
+            out_dir = data_dir / "online_bank"
+            bank = sob.online_bank.OnlineBankManager(out_dir)
+            items = []
+            for spec in sob.SEED_SPECS:
+                sid = spec["id"]
+                fzip = out_dir / "full" / f"{sid}.zip"
+                _write_valid_full_zip(fzip, spec)
+                base_meta = {
+                    "topic": spec["topic"],
+                    "difficulty": spec["difficulty"],
+                    "difficulty_label": spec["difficulty_label"],
+                    "source_label": "Pexels",
+                    "created_at": "2026-12-31",
+                }
+                items.append({"id": sid, "title": spec["title"], "kind": "full", "section": "all", "filename": f"{sid}.zip", **base_meta})
+                for sec in ("part_a", "part_b", "part_c"):
+                    pzip = out_dir / sec / f"{sid}-{sec}.zip"
+                    sob._extract_part_zip(fzip, sec, spec, pzip)
+                    items.append({"id": f"{sid}-{sec}", "title": f"{spec['topic']} · {sec}", "kind": sec, "section": sec, "filename": f"{sid}-{sec}.zip", **base_meta})
+            bank.save_manifest({"version": 1, "items": items})
+
+            class _FakeR2:
+                def __init__(self):
+                    self.uploaded = []
+
+                def is_configured(self):
+                    return True
+
+                def upload_bytes(self, key, data, content_type="application/zip"):
+                    self.uploaded.append((key, len(data)))
+                    return {"ok": True, "key": key, "publicUrl": f"https://r2.example.com/{key}"}
+
+                def delete_object(self, key):
+                    return True
+
+            fake_r2 = _FakeR2()
+            summary = sob.sync_bank_to_catalog(
+                out_dir,
+                data_dir,
+                r2_client=fake_r2,
+                prune_local_after_r2=True,
+            )
+            self.assertEqual(summary["total"], 80)
+            self.assertEqual(summary["r2_count"], 80)
+            self.assertEqual(summary["local_count"], 0)
+            self.assertEqual(len(fake_r2.uploaded), 80)
+            # All local ZIPs must have been deleted
+            remaining_zips = list(out_dir.rglob("*.zip"))
+            self.assertEqual(remaining_zips, [])
+            # Manifest records r2_key & schema_version
+            m_after = bank._load_manifest_locked()
+            self.assertTrue(all(x.get("r2_key") and int(x.get("schema_version") or 0) >= sob.BANK_PACK_SCHEMA_VERSION for x in m_after["items"]))
+
+            # Repeat seed_bank must skip all 20 specs without calling TTS/video!
+            with (
+                mock.patch.object(sob, "_pick_unique_video", side_effect=AssertionError("must not rebuild video")),
+                mock.patch.object(sob.part_a_video, "build_part_a_audio_and_playlist", side_effect=AssertionError("must not rebuild partA")),
+                mock.patch.object(sob, "_run_tts_pack", side_effect=AssertionError("must not rebuild TTS")),
+            ):
+                res = asyncio.run(sob.seed_bank(out_dir, force=False, catalog_dir=data_dir))
+            self.assertEqual(len(res["items"]), 80)
+
+            # Repeat sync_bank_to_catalog stays accurate with zero local ZIPs
+            summary2 = sob.sync_bank_to_catalog(
+                out_dir,
+                data_dir,
+                r2_client=fake_r2,
+                prune_local_after_r2=True,
+            )
+            self.assertEqual(summary2["total"], 80)
+            self.assertEqual(summary2["r2_count"], 80)
+            self.assertEqual(summary2["synced"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

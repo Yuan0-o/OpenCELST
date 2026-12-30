@@ -1341,6 +1341,8 @@ server {{
     def test_deploy_remote_online_bank_reset_and_r2_sync_contract(self) -> None:
         deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
         self.assertIn("purge_r2_exercises.py", deploy_sh)
+        self.assertIn("ALLOW_DESTRUCTIVE_BANK_RESET", deploy_sh)
+        self.assertIn("--allow-bank-reset", deploy_sh)
         self.assertIn("--also-purge-local-online-data", deploy_sh)
         self.assertIn("--allow-unconfigured", deploy_sh)
         self.assertIn("--sync-catalog", deploy_sh)
@@ -1351,6 +1353,15 @@ server {{
         d_start = deploy_sh.index("=== [D]")
         d0_block = deploy_sh[d0_start:d_start]
         self.assertLess(d0_block.index("chown -R"), d0_block.index("purge_r2_exercises.py"))
+        reset_block = d0_block[d0_block.index('RESET_STAMP='):]
+        self.assertIn('ALLOW_DESTRUCTIVE_BANK_RESET}" = "1"', reset_block)
+        self.assertIn("--backup-only", reset_block)
+        self.assertIn("--backup-dir", reset_block)
+        self.assertIn("backup_manifest.json", reset_block)
+        self.assertIn("--restore-from", reset_block)
+        self.assertLess(reset_block.index("--backup-only"), reset_block.index("--apply"))
+        self.assertLess(reset_block.index("backup_manifest.json"), reset_block.index("--apply"))
+        self.assertLess(reset_block.index("--apply"), reset_block.index("--restore-from"))
         self.assertIn("online-2026-12-29-", d0_block)
         # Ensure non-reset path runs rearrange_r2_papers before seed_online_bank.py
         else_start = d0_block.index("  else\n")
@@ -1367,6 +1378,35 @@ server {{
         self.assertIn("timeout-minutes: 45", deploy_job_block)
         self.assertIn("ServerAliveInterval=30", deploy_job_block)
         self.assertIn("ServerAliveCountMax=10", deploy_job_block)
+        self.assertIn("--prune-local-after-r2", reset_block)
+        self.assertIn("--prune-local-after-r2", else_block)
+
+    def test_sync_release_to_r2_workflow_contract(self) -> None:
+        wf_path = ROOT_DIR / ".github" / "workflows" / "sync_release_to_r2.yml"
+        self.assertTrue(wf_path.is_file())
+        wf = wf_path.read_text(encoding="utf-8")
+        self.assertIn("release:", wf)
+        self.assertIn("published", wf)
+        self.assertIn("released", wf)
+        self.assertIn("edited", wf)
+        self.assertIn("mirror_release_to_r2.py", wf)
+        self.assertIn("--sync-latest-both", wf)
+        self.assertIn("--prune-stale", wf)
+
+    def test_deploy_remote_orphan_cleanup_memory_and_no_secret_dart_defines(self) -> None:
+        deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
+        self.assertIn("purge_orphaned_account_data", deploy_sh)
+        self.assertIn("assistant_assets", deploy_sh)
+        self.assertIn("free -m", deploy_sh)
+        self.assertIn("VmRSS", deploy_sh)
+        self.assertIn("MemoryHigh=380M", deploy_sh)
+
+        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        dart_define_lines = [ln for ln in wf.splitlines() if "--dart-define=" in ln]
+        self.assertTrue(dart_define_lines)
+        for ln in dart_define_lines:
+            for secret_name in ("XF_KEY_POOL_B64", "SPARK_API_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID"):
+                self.assertNotIn(secret_name, ln, f"Secret {secret_name} must never be passed via --dart-define: {ln}")
 
 
 if __name__ == "__main__":

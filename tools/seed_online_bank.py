@@ -49,6 +49,8 @@ except Exception as exc:  # pragma: no cover - graceful local fallback
     print(f"[seed_online_bank] load_runtime_env skipped: {exc}", flush=True)
 
 
+BANK_PACK_SCHEMA_VERSION = 2
+
 DEFAULT_FLOW: dict[str, int] = {
     "partAPrepSec": 60,
     "partAListenAgainCountdownSec": 5,
@@ -757,13 +759,35 @@ def _try_upgrade_pack_in_place(
     return spec_entries
 
 
+def _is_r2_offloaded_up_to_date(
+    entry: Optional[dict[str, Any]],
+    catalog_item: Optional[dict[str, Any]] = None,
+) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    try:
+        schema_ver = int(entry.get("schema_version") or 0)
+    except (TypeError, ValueError):
+        schema_ver = 0
+    if schema_ver < BANK_PACK_SCHEMA_VERSION:
+        return False
+    r2_key = str(entry.get("r2_key") or entry.get("r2Key") or "").strip()
+    if not r2_key:
+        return False
+    if catalog_item is not None and not str(catalog_item.get("r2Key") or "").strip():
+        return False
+    return True
+
+
 async def seed_bank(
     out_dir: Path,
     *,
     force: bool = False,
     concurrency: int = 1,
+    catalog_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
     bank = online_bank.OnlineBankManager(out_dir)
+    catalog_obj = exercise_catalog.ExerciseCatalog(catalog_dir) if catalog_dir is not None else None
     existing_manifest = bank._load_manifest_locked() if not force else {"version": 1, "items": []}
     existing_by_id = {
         str(item.get("id")): item
@@ -800,18 +824,28 @@ async def seed_bank(
             "part_c": out_dir / "part_c" / f"{sid}-part_c.zip",
         }
 
-        all_exist = (
+        local_all_exist = (
             not force
             and _is_pack_up_to_date(full_zip, "full")
             and all(_is_pack_up_to_date(pp, sec) for sec, pp in part_files.items())
             and sid in existing_by_id
             and all(f"{sid}-{sec}" in existing_by_id for sec in part_files)
         )
-        if all_exist:
+        r2_all_exist = False
+        if not force and not local_all_exist:
+            all_ids = (sid, *(f"{sid}-{sec}" for sec in ("part_a", "part_b", "part_c")))
+            r2_all_exist = all(
+                _is_r2_offloaded_up_to_date(
+                    existing_by_id.get(item_id),
+                    catalog_obj.get_item_raw(item_id) if catalog_obj is not None else None,
+                )
+                for item_id in all_ids
+            )
+        if local_all_exist or r2_all_exist:
             print(f"[seed_online_bank] skip existing {sid}", flush=True)
             entries_by_index[idx] = [
                 existing_by_id[sid],
-                *(existing_by_index.get(idx, []) if False else [existing_by_id[f"{sid}-{sec}"] for sec in ("part_a", "part_b", "part_c")]),
+                *[existing_by_id[f"{sid}-{sec}"] for sec in ("part_a", "part_b", "part_c")],
             ]
             continue
 
@@ -976,6 +1010,7 @@ def sync_bank_to_catalog(
     *,
     force_r2_upload: bool = False,
     r2_client: Any = None,
+    prune_local_after_r2: bool = False,
 ) -> dict[str, Any]:
     """Register/upgrade all seeded bank items into `ExerciseCatalog` (and R2 if configured)."""
     bank = online_bank.OnlineBankManager(out_dir)
@@ -987,6 +1022,13 @@ def sync_bank_to_catalog(
     synced = 0
     r2_count = 0
     local_count = 0
+    manifest_changed = False
+    bank_manifest = bank._load_manifest_locked()
+    bank_items_by_id = {
+        str(x.get("id") or ""): x
+        for x in (bank_manifest.get("items") or [])
+        if isinstance(x, dict) and x.get("id")
+    }
 
     for kind in ("full", "part_a", "part_b", "part_c"):
         section = "all" if kind == "full" else kind
@@ -997,11 +1039,25 @@ def sync_bank_to_catalog(
             if not pid or not fn:
                 continue
             zp = bank.zip_path_for(kind, fn)
+            existing = catalog.get_item_raw(pid)
             if zp is None or not zp.is_file():
+                if existing is not None and str(existing.get("r2Key") or "").strip():
+                    total += 1
+                    r2_count += 1
+                    m_entry = bank_items_by_id.get(pid)
+                    if m_entry is not None:
+                        desired = {
+                            "r2_key": str(existing.get("r2Key") or ""),
+                            "r2_url": str(existing.get("r2Url") or ""),
+                            "size_bytes": int(existing.get("sizeBytes") or 0),
+                            "schema_version": BANK_PACK_SCHEMA_VERSION,
+                        }
+                        if any(m_entry.get(k) != v for k, v in desired.items()):
+                            m_entry.update(desired)
+                            manifest_changed = True
                 continue
             total += 1
             file_size = zp.stat().st_size
-            existing = catalog.get_item_raw(pid)
             needs_register = (
                 existing is None
                 or force_r2_upload
@@ -1023,15 +1079,45 @@ def sync_bank_to_catalog(
                     video_url=str(it.get("videoUrl") or ""),
                     zip_path=zp,
                     r2_client=r2,
+                    prune_local_on_r2=prune_local_after_r2,
                 )
                 synced += 1
                 storage_kind = entry.get("storage")
+                raw_after = catalog.get_item_raw(pid)
             else:
                 storage_kind = "r2" if str(existing.get("r2Key") or "").strip() else "local"
+                raw_after = existing
+                if storage_kind == "r2" and prune_local_after_r2:
+                    if zp.is_file():
+                        try:
+                            zp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    if str(existing.get("localPath") or "").strip():
+                        with catalog._lock:
+                            cat_items = list(catalog._load_items_locked())
+                            for ci in cat_items:
+                                if str(ci.get("id") or "") == pid:
+                                    ci["localPath"] = ""
+                            catalog._save_items_locked(cat_items)
             if storage_kind == "r2":
                 r2_count += 1
+                m_entry = bank_items_by_id.get(pid)
+                if m_entry is not None and isinstance(raw_after, dict):
+                    desired = {
+                        "r2_key": str(raw_after.get("r2Key") or ""),
+                        "r2_url": str(raw_after.get("r2Url") or ""),
+                        "size_bytes": int(raw_after.get("sizeBytes") or file_size),
+                        "schema_version": BANK_PACK_SCHEMA_VERSION,
+                    }
+                    if any(m_entry.get(k) != v for k, v in desired.items()):
+                        m_entry.update(desired)
+                        manifest_changed = True
             else:
                 local_count += 1
+
+    if manifest_changed:
+        bank.save_manifest(bank_manifest)
 
     summary = {
         "total": total,
@@ -1072,15 +1158,37 @@ def main() -> int:
         default="",
         help="Target ExerciseCatalog data directory (defaults to out-dir parent).",
     )
+    parser.add_argument(
+        "--prune-local-after-r2",
+        action="store_true",
+        help="Delete local ZIP copies after confirming R2 upload so VPS disk stays clean.",
+    )
     args = parser.parse_args()
     out_dir = Path(args.out_dir).resolve()
-    asyncio.run(seed_bank(out_dir, force=args.force, concurrency=args.concurrency))
-    if args.sync_catalog:
-        catalog_dir = Path(args.catalog_dir).resolve() if args.catalog_dir else out_dir.parent
-        sync_bank_to_catalog(out_dir, catalog_dir, force_r2_upload=args.force)
+    catalog_dir = (
+        Path(args.catalog_dir).resolve()
+        if args.catalog_dir
+        else (out_dir.parent if args.sync_catalog else None)
+    )
+    asyncio.run(
+        seed_bank(
+            out_dir,
+            force=args.force,
+            concurrency=args.concurrency,
+            catalog_dir=catalog_dir,
+        )
+    )
+    if args.sync_catalog and catalog_dir is not None:
+        sync_bank_to_catalog(
+            out_dir,
+            catalog_dir,
+            force_r2_upload=args.force,
+            prune_local_after_r2=args.prune_local_after_r2,
+        )
         cat = exercise_catalog.ExerciseCatalog(catalog_dir)
         migrated_extra = cat.migrate_local_items_to_r2(
             extra_zip_dirs=[REPO_ROOT / "server" / "generated_papers"],
+            prune_local=args.prune_local_after_r2,
         )
         if migrated_extra:
             print(f"[seed_online_bank] migrated {migrated_extra} remaining local catalog item(s) to R2", flush=True)

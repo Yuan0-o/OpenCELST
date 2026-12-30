@@ -32,6 +32,9 @@ class _FakeR2:
             return {"ok": True, "key": key, "publicUrl": f"https://r2.example.com/{key}"}
         return {"ok": False, "status": 500}
 
+    def public_url_for(self, key: str) -> str:
+        return f"https://r2.example.com/{key.lstrip('/')}"
+
     def delete_object(self, key: str, *, timeout: float = 15.0) -> bool:
         self.deleted.append(key)
         return True
@@ -58,6 +61,16 @@ class ExerciseCatalogTests(unittest.TestCase):
         self.assertEqual(ec._norm_section("part_b"), "part_b")
         self.assertEqual(ec._norm_section("part_c"), "part_c")
         self.assertEqual(ec._norm_section("something_else"), "all")
+
+        self.assertEqual(ec._norm_filter_section(""), "all")
+        self.assertEqual(ec._norm_filter_section("all"), "all")
+        self.assertEqual(ec._norm_filter_section("ALL"), "all")
+        self.assertEqual(ec._norm_filter_section("full"), "full")
+        self.assertEqual(ec._norm_filter_section(" FULL "), "full")
+        self.assertEqual(ec._norm_filter_section("part_a"), "part_a")
+        self.assertEqual(ec._norm_filter_section("Part_B"), "part_b")
+        self.assertEqual(ec._norm_filter_section("part_c"), "part_c")
+        self.assertEqual(ec._norm_filter_section("unknown"), "all")
 
         self.assertEqual(ec._extract_date("2026-12-28T09:10:11+08:00"), "2026-12-28")
         self.assertEqual(ec._extract_date("2026-01-02"), "2026-01-02")
@@ -186,12 +199,29 @@ class ExerciseCatalogTests(unittest.TestCase):
             self.assertEqual([x["id"] for x in res_all["groups"][1]["items"]], ["p3", "p2"])
 
             # Section filter
+            res_all_sec = cat.list_grouped_by_date(section="all")
+            self.assertEqual(res_all_sec["totalItems"], 4)
+            res_full = cat.list_grouped_by_date(section="full")
+            self.assertEqual(res_full["totalItems"], 1)
+            self.assertEqual(res_full["groups"][0]["items"][0]["id"], "p4")
+            res_full_upper = cat.list_grouped_by_date(section="FULL")
+            self.assertEqual(res_full_upper["totalItems"], 1)
+            self.assertEqual(res_full_upper["groups"][0]["items"][0]["id"], "p4")
+            res_a = cat.list_grouped_by_date(section="part_a")
+            self.assertEqual(res_a["totalItems"], 1)
+            self.assertEqual(res_a["groups"][0]["items"][0]["id"], "p1")
             res_b = cat.list_grouped_by_date(section="part_b")
             self.assertEqual(res_b["totalItems"], 1)
             self.assertEqual(res_b["groups"][0]["items"][0]["id"], "p2")
+            res_c = cat.list_grouped_by_date(section="part_c")
+            self.assertEqual(res_c["totalItems"], 1)
+            self.assertEqual(res_c["groups"][0]["items"][0]["id"], "p3")
 
             # Case-insensitive search across title/topic/sourceLabel/id
             self.assertEqual(cat.list_grouped_by_date(q="SOLAR")["totalItems"], 2)
+            res_full_solar = cat.list_grouped_by_date(section="full", q="solar")
+            self.assertEqual(res_full_solar["totalItems"], 1)
+            self.assertEqual(res_full_solar["groups"][0]["items"][0]["id"], "p4")
             self.assertEqual(cat.list_grouped_by_date(q="pexels")["totalItems"], 1)
             self.assertEqual(cat.list_grouped_by_date(q="p2")["totalItems"], 1)
 
@@ -431,6 +461,123 @@ class ExerciseCatalogTests(unittest.TestCase):
             # Idempotent on repeat run
             self.assertEqual(cat.migrate_local_items_to_r2(r2_client=r2_on, extra_zip_dirs=[gen_dir]), 0)
             self.assertEqual(len(r2_on.uploaded), 1)
+            # Local ZIP was pruned after confirmed R2 migration
+            self.assertFalse(zp.exists())
+            raw_migrated = cat.get_item_raw("celst-ai-local-1")
+            self.assertIsNotNone(raw_migrated)
+            assert raw_migrated is not None
+            self.assertEqual(raw_migrated["localPath"], "")
+
+    def test_register_paper_prune_local_and_register_r2_object(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cat = ec.ExerciseCatalog(root / "data")
+            zp_ok = root / "ok.zip"
+            zp_ok.write_bytes(b"PK\x03\x04ok")
+            zp_fail = root / "fail.zip"
+            zp_fail.write_bytes(b"PK\x03\x04fail")
+            zp_off = root / "off.zip"
+            zp_off.write_bytes(b"PK\x03\x04off")
+
+            r2_ok = _FakeR2(configured=True, upload_ok=True)
+            entry_ok = cat.register_paper(
+                paper_id="prune-ok",
+                title="Pruned OK",
+                created_at="2026-12-30T10:00:00+08:00",
+                zip_path=zp_ok,
+                r2_client=r2_ok,
+                prune_local_on_r2=True,
+            )
+            self.assertEqual(entry_ok["storage"], "r2")
+            self.assertFalse(zp_ok.exists())
+            self.assertEqual(cat.get_item_raw("prune-ok")["localPath"], "")  # type: ignore[index]
+
+            # R2 failure or unconfigured preserves local ZIP
+            cat.register_paper(
+                paper_id="prune-fail",
+                title="Pruned Fail",
+                created_at="2026-12-30T10:00:00+08:00",
+                zip_path=zp_fail,
+                r2_client=_FakeR2(configured=True, upload_ok=False),
+                prune_local_on_r2=True,
+            )
+            self.assertTrue(zp_fail.is_file())
+            cat.register_paper(
+                paper_id="prune-off",
+                title="Pruned Off",
+                created_at="2026-12-30T10:00:00+08:00",
+                zip_path=zp_off,
+                r2_client=_FakeR2(configured=False),
+                prune_local_on_r2=True,
+            )
+            self.assertTrue(zp_off.is_file())
+
+            # register_r2_object validates inputs and deletes replaced old R2 key
+            with self.assertRaises(ValueError):
+                cat.register_r2_object(paper_id="bad", title="Bad", r2_key="releases/a.zip", size_bytes=2048, r2_client=r2_ok)
+            with self.assertRaises(ValueError):
+                cat.register_r2_object(paper_id="bad", title="Bad", r2_key="exercises/a.zip", size_bytes=0, r2_client=r2_ok)
+
+            stale_cached = cat.zips_dir / "direct-r2-1.zip"
+            stale_cached.write_bytes(b"stale")
+            reg1 = cat.register_r2_object(
+                paper_id="direct-r2-1",
+                title="Direct R2 1",
+                r2_key="exercises/2026-12-30/direct-r2-1.zip",
+                size_bytes=4096,
+                r2_client=r2_ok,
+            )
+            self.assertEqual(reg1["storage"], "r2")
+            self.assertEqual(reg1["r2Url"], "https://r2.example.com/exercises/2026-12-30/direct-r2-1.zip")
+            self.assertFalse(stale_cached.exists())
+            self.assertEqual(cat.get_item_raw("direct-r2-1")["localPath"], "")  # type: ignore[index]
+
+            cat.register_r2_object(
+                paper_id="direct-r2-1",
+                title="Direct R2 1 v2",
+                r2_key="exercises/2026-12-31/direct-r2-1.zip",
+                size_bytes=8192,
+                r2_client=r2_ok,
+            )
+            self.assertIn("exercises/2026-12-30/direct-r2-1.zip", r2_ok.deleted)
+
+    def test_migrate_local_items_to_r2_prunes_leftover_copies_for_existing_r2_items(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cat = ec.ExerciseCatalog(root / "data")
+            extra_dir = root / "generated_papers"
+            extra_dir.mkdir(parents=True)
+            r2_ok = _FakeR2(configured=True, upload_ok=True)
+
+            # Register an item already on R2, then simulate leftover local copies & stale localPath
+            cat.register_r2_object(
+                paper_id="already-r2",
+                title="Already R2",
+                r2_key="exercises/2026-12-30/already-r2.zip",
+                size_bytes=4096,
+                r2_client=r2_ok,
+            )
+            leftover_extra = extra_dir / "already-r2.zip"
+            leftover_extra.write_bytes(b"PK\x03\x04extra")
+            leftover_zips = cat.zips_dir / "already-r2.zip"
+            leftover_zips.write_bytes(b"PK\x03\x04zips")
+            leftover_custom = root / "custom-already-r2.zip"
+            leftover_custom.write_bytes(b"PK\x03\x04custom")
+            with cat._lock:
+                items = list(cat._load_items_locked())
+                items[0]["localPath"] = str(leftover_custom)
+                cat._save_items_locked(items)
+
+            migrated = cat.migrate_local_items_to_r2(
+                r2_client=r2_ok,
+                extra_zip_dirs=[extra_dir],
+                prune_local=True,
+            )
+            self.assertEqual(migrated, 0)
+            self.assertFalse(leftover_extra.exists())
+            self.assertFalse(leftover_zips.exists())
+            self.assertFalse(leftover_custom.exists())
+            self.assertEqual(cat.get_item_raw("already-r2")["localPath"], "")  # type: ignore[index]
 
 
 if __name__ == "__main__":

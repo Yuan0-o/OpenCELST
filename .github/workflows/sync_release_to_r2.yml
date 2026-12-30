@@ -1,0 +1,61 @@
+name: Sync GitHub Release to Cloudflare R2
+
+on:
+  release:
+    types: [published, released, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sync-release-to-r2
+  cancel-in-progress: false
+
+jobs:
+  sync-r2:
+    name: Mirror Latest Stable & Preview to R2 (Prune Old)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch optional R2 mirror secrets from VPS vault
+        if: ${{ env.HAS_VAULT == 'true' }}
+        env:
+          HAS_VAULT: ${{ secrets.OPENCELST_VAULT_KEY != '' }}
+          OPENCELST_VAULT_KEY: ${{ secrets.OPENCELST_VAULT_KEY }}
+        run: |
+          python3 tools/fetch_ci_secrets.py --scope r2_mirror --optional || echo "[r2 mirror] optional vault scope unavailable; falling back to repository secrets"
+      - name: Sync latest stable & preview installers to R2 and prune stale versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SECRET_R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          SECRET_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          SECRET_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SECRET_R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          SECRET_R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          SECRET_R2_RELEASE_ACCOUNT_ID: ${{ secrets.R2_RELEASE_ACCOUNT_ID }}
+          SECRET_R2_RELEASE_ACCESS_KEY_ID: ${{ secrets.R2_RELEASE_ACCESS_KEY_ID }}
+          SECRET_R2_RELEASE_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASE_SECRET_ACCESS_KEY }}
+          SECRET_R2_RELEASE_BUCKET: ${{ secrets.R2_RELEASE_BUCKET }}
+          SECRET_R2_RELEASE_PUBLIC_BASE_URL: ${{ secrets.R2_RELEASE_PUBLIC_BASE_URL }}
+          SECRET_CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          SECRET_CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+        run: |
+          for k in \
+            R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET R2_PUBLIC_BASE_URL \
+            R2_RELEASE_ACCOUNT_ID R2_RELEASE_ACCESS_KEY_ID R2_RELEASE_SECRET_ACCESS_KEY R2_RELEASE_BUCKET R2_RELEASE_PUBLIC_BASE_URL \
+            CF_API_TOKEN CF_ZONE_ID; do
+            sk="SECRET_${k}"
+            if [ -z "${!k:-}" ] && [ -n "${!sk:-}" ]; then
+              export "${k}=${!sk}"
+            fi
+          done
+          python3 tools/mirror_release_to_r2.py \
+            --sync-latest-both \
+            --repo "${{ github.repository }}" \
+            --verify-public \
+            --purge-cf \
+            --prune-stale \
+            --optional

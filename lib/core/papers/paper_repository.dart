@@ -196,6 +196,32 @@ class PaperRepository {
     return importFromZipBytes(bodyBytes, fileName: effectiveFileName);
   }
 
+  /// Encodes a [CelstPaper] and its in-memory [CelstPaper.audioAssets] into a standard `.zip` archive.
+  static Uint8List exportToZipBytes(CelstPaper paper) {
+    final archive = Archive();
+    final manifestBytes = Uint8List.fromList(utf8.encode(jsonEncode(paper.toJson())));
+    archive.addFile(ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+
+    final addedPaths = <String>{'manifest.json'};
+    paper.audioAssets.forEach((rawPath, data) {
+      var normalized = rawPath.replaceAll('\\', '/').trim();
+      while (normalized.startsWith('./')) {
+        normalized = normalized.substring(2);
+      }
+      if (normalized.isEmpty ||
+          normalized.startsWith('/') ||
+          normalized.contains('..') ||
+          normalized.contains('__MACOSX/') ||
+          addedPaths.contains(normalized)) {
+        return;
+      }
+      addedPaths.add(normalized);
+      archive.addFile(ArchiveFile(normalized, data.length, data));
+    });
+
+    return Uint8List.fromList(ZipEncoder().encode(archive));
+  }
+
   /// Decodes and strictly validates a `.zip` archive in memory.
   static CelstPaper importFromZipBytes(
     Uint8List zipBytes, {

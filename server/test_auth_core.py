@@ -4047,6 +4047,381 @@ class AuthCoreTests(unittest.TestCase):
             else:
                 sys.modules.pop("server.auth", None)
 
+    def test_multi_account_voucher_ten_uses_adjust_and_admin_api(self) -> None:
+        import asyncio
+        import importlib
+        import json
+        import types
+        from unittest.mock import patch
+
+        t0 = 1_760_000_000
+        # Passing max_uses=10 without reusable=True auto-enables multi-account mode
+        voucher = self.store.create_redeem_codes(
+            count=1, duration_days=30, max_uses=10, note="十人券", current_ts=t0
+        )[0]
+        self.assertTrue(voucher["reusable"])
+        self.assertEqual(voucher["max_uses"], 10)
+        self.assertEqual(voucher["remaining_uses"], 10)
+
+        # Invalid max_uses values rejected
+        for bad_max in (-1, True):
+            with self.assertRaises(ac.AuthError):
+                self.store.create_redeem_codes(count=1, duration_days=7, max_uses=bad_max, current_ts=t0)  # type: ignore[arg-type]
+
+        # Register 12 distinct email-bound accounts
+        users = []
+        for idx in range(12):
+            em = f"tenv_{idx}@example.com"
+            otp = self.store.create_email_code(email=em, purpose="bind_signup", current_ts=t0)
+            users.append(
+                self.store.register_user(
+                    username=f"TenV{idx:02d}",
+                    password="password1",
+                    email=em,
+                    email_code=otp,
+                    current_ts=t0,
+                )
+            )
+
+        # Accounts 1..10 redeem successfully; account 1 retrying mid-way is blocked
+        self.store.redeem_pro_code(user_id=users[0]["user_id"], code=voucher["code"], current_ts=t0 + 1)
+        with self.assertRaises(ac.ConflictError) as ctx_dup_mid:
+            self.store.redeem_pro_code(user_id=users[0]["user_id"], code=voucher["code"], current_ts=t0 + 2)
+        self.assertEqual(str(ctx_dup_mid.exception), "你已使用过该兑换码，每个账号仅可兑换一次")
+        self.assertEqual(ctx_dup_mid.exception.extra.get("code"), "pro_code_already_used_by_user")
+
+        for idx in range(1, 10):
+            self.store.redeem_pro_code(user_id=users[idx]["user_id"], code=voucher["code"], current_ts=t0 + 10 + idx)
+
+        detail_full = self.store.get_redeem_code_detail(voucher["code"])
+        self.assertEqual(detail_full["status"], "redeemed")
+        self.assertEqual(detail_full["use_count"], 10)
+        self.assertEqual(detail_full["max_uses"], 10)
+        self.assertEqual(detail_full["remaining_uses"], 0)
+        self.assertEqual(len(detail_full["uses"]), 10)
+
+        # Account 1 retrying AFTER exhausted still gets the per-account message
+        with self.assertRaises(ac.ConflictError) as ctx_dup_after:
+            self.store.redeem_pro_code(user_id=users[0]["user_id"], code=voucher["code"], current_ts=t0 + 50)
+        self.assertEqual(str(ctx_dup_after.exception), "你已使用过该兑换码，每个账号仅可兑换一次")
+
+        # Accounts 11 and 12 get "该兑换券已被使用"
+        for idx in (10, 11):
+            with self.assertRaises(ac.ConflictError) as ctx_exhausted:
+                self.store.redeem_pro_code(user_id=users[idx]["user_id"], code=voucher["code"], current_ts=t0 + 60 + idx)
+            self.assertEqual(str(ctx_exhausted.exception), "该兑换券已被使用")
+            self.assertEqual(ctx_exhausted.exception.extra.get("code"), "pro_code_used")
+
+        # Backend cannot shrink max_uses below actual used count
+        with self.assertRaises(ac.ConflictError):
+            self.store.update_redeem_code_max_uses(voucher["code"], max_uses=9, current_ts=t0 + 70)
+        with self.assertRaises(ac.AuthError):
+            self.store.update_redeem_code_max_uses(voucher["code"], max_uses=-2, current_ts=t0 + 70)
+        with self.assertRaises(ac.AuthError):
+            self.store.update_redeem_code_max_uses(voucher["code"], max_uses=False, current_ts=t0 + 70)  # type: ignore[arg-type]
+
+        # Re-open from 10 -> 12 using hash prefix: account 1 still blocked, accounts 11 & 12 succeed
+        reopened = self.store.update_redeem_code_max_uses(
+            voucher["code_hash_prefix"], max_uses=12, current_ts=t0 + 80
+        )
+        self.assertEqual(reopened["status"], "unused")
+        self.assertEqual(reopened["max_uses"], 12)
+        self.assertEqual(reopened["use_count"], 10)
+        self.assertEqual(reopened["remaining_uses"], 2)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=users[0]["user_id"], code=voucher["code"], current_ts=t0 + 81)
+        self.store.redeem_pro_code(user_id=users[10]["user_id"], code=voucher["code"], current_ts=t0 + 82)
+        self.store.redeem_pro_code(user_id=users[11]["user_id"], code=voucher["code"], current_ts=t0 + 83)
+        self.assertEqual(self.store.get_redeem_code_detail(voucher["code"])["status"], "redeemed")
+
+        # Shrink an unlimited code to exact actual used count seals it immediately
+        unlim = self.store.create_redeem_codes(count=1, duration_days=7, max_uses=0, current_ts=t0)[0]
+        self.assertTrue(unlim["reusable"])
+        self.assertEqual(unlim["max_uses"], 0)
+        self.assertIsNone(unlim["remaining_uses"])
+        self.store.redeem_pro_code(user_id=users[0]["user_id"], code=unlim["code"], current_ts=t0 + 90)
+        sealed = self.store.update_redeem_code_max_uses(unlim["code"], max_uses=1, current_ts=t0 + 91)
+        self.assertEqual(sealed["status"], "redeemed")
+        self.assertEqual(sealed["remaining_uses"], 0)
+        self.assertFalse(sealed["reusable"])
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=users[1]["user_id"], code=unlim["code"], current_ts=t0 + 92)
+
+        # Upgrading a legacy single-use redeemed code (without pro_redeem_code_uses row) backfills and blocks reuse
+        legacy_single = self.store.create_redeem_codes(count=1, duration_days=5, current_ts=t0)[0]
+        self.store.redeem_pro_code(user_id=users[0]["user_id"], code=legacy_single["code"], current_ts=t0 + 95)
+        with self.store._lock:
+            self.store._conn.execute(
+                "DELETE FROM pro_redeem_code_uses WHERE code_hash = ?",
+                (ac.hash_redeem_code(ac.normalize_redeem_code(legacy_single["code"])),),
+            )
+            self.store._conn.commit()
+        upgraded = self.store.update_redeem_code_max_uses(legacy_single["code"], max_uses=3, current_ts=t0 + 96)
+        self.assertEqual(upgraded["status"], "unused")
+        self.assertEqual(upgraded["use_count"], 1)
+        self.assertEqual(upgraded["remaining_uses"], 2)
+        with self.assertRaises(ac.ConflictError):
+            self.store.redeem_pro_code(user_id=users[0]["user_id"], code=legacy_single["code"], current_ts=t0 + 97)
+        self.store.redeem_pro_code(user_id=users[1]["user_id"], code=legacy_single["code"], current_ts=t0 + 98)
+
+        # Revoked code cannot have max_uses changed
+        rev_code = self.store.create_redeem_codes(count=1, duration_days=5, max_uses=5, current_ts=t0)[0]
+        self.assertTrue(self.store.revoke_redeem_code(rev_code["code"], current_ts=t0 + 99))
+        with self.assertRaises(ac.ConflictError):
+            self.store.update_redeem_code_max_uses(rev_code["code"], max_uses=10, current_ts=t0 + 100)
+
+        # Pure-stdlib stub test for /api/admin/pro/codes* endpoints
+        stubs: dict[str, types.ModuleType] = {}
+
+        class _StubJSONResponse:
+            def __init__(self, content, status_code=200, headers=None):
+                self.body = json.dumps(content, ensure_ascii=False).encode("utf-8")
+                self.status_code = status_code
+                self.content = content
+                self.headers = headers or {}
+
+        class _StubRouter:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def get(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def post(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def delete(self, *args, **kwargs):
+                return lambda fn: fn
+
+            def put(self, *args, **kwargs):
+                return lambda fn: fn
+
+        class _StubRequest:
+            def __init__(self, body=None, headers=None):
+                self._body = body if body is not None else {}
+                self.headers = {k.lower(): v for k, v in (headers or {}).items()}
+                self.cookies = {}
+                self.client = types.SimpleNamespace(host="127.0.0.1")
+                self.url = types.SimpleNamespace(scheme="https", hostname="api.opencelst.cv", port=443)
+
+            async def json(self):
+                return self._body
+
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+        if "fastapi" not in sys.modules:
+            fa_mod = types.ModuleType("fastapi")
+            fa_mod.APIRouter = _StubRouter
+            fa_mod.Depends = lambda dep=None: dep
+            fa_mod.HTTPException = Exception
+            fa_mod.Query = lambda default=None, **_kw: default
+            fa_mod.Request = _StubRequest
+            stubs["fastapi"] = fa_mod
+            fa_resp = types.ModuleType("fastapi.responses")
+            fa_resp.JSONResponse = _StubJSONResponse
+            fa_resp.FileResponse = _StubJSONResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+
+                async def _run_admin():
+                    with patch.object(auth_mod, "get_store", return_value=self.store):
+                        with patch.dict(os.environ, {}, clear=True):
+                            self.assertEqual(
+                                (await auth_mod.admin_list_pro_codes(_StubRequest())).status_code,
+                                503,
+                            )
+                        hdr = {"x-admin-token": "adm-pro-secret"}
+                        with patch.dict(os.environ, {"ACCOUNT_ADMIN_TOKEN": "adm-pro-secret"}, clear=True):
+                            self.assertEqual(
+                                (await auth_mod.admin_list_pro_codes(_StubRequest())).status_code,
+                                401,
+                            )
+                            self.assertEqual(
+                                (await auth_mod.admin_list_pro_codes(_StubRequest(headers=hdr), status="bad")).status_code,
+                                400,
+                            )
+                            self.assertEqual(
+                                (await auth_mod.admin_create_pro_codes(_StubRequest({"days": True}, hdr))).status_code,
+                                400,
+                            )
+                            r_create = await auth_mod.admin_create_pro_codes(
+                                _StubRequest({"days": 14, "max_uses": 10, "note": "api-ten"}, hdr)
+                            )
+                            self.assertEqual(r_create.status_code, 200)
+                            created_code = json.loads(r_create.body.decode("utf-8"))["codes"][0]
+                            self.assertTrue(created_code["reusable"])
+                            self.assertEqual(created_code["max_uses"], 10)
+                            self.assertEqual(created_code["remaining_uses"], 10)
+
+                            r_list = await auth_mod.admin_list_pro_codes(
+                                _StubRequest(headers=hdr), status="unused", limit=50
+                            )
+                            self.assertEqual(r_list.status_code, 200)
+                            self.assertTrue(
+                                any(c["code_hash_prefix"] == created_code["code_hash_prefix"] for c in json.loads(r_list.body.decode("utf-8"))["codes"])
+                            )
+
+                            r_upd = await auth_mod.admin_put_pro_code_max_uses(
+                                _StubRequest({"code": created_code["code"], "max_uses": 25}, hdr)
+                            )
+                            self.assertEqual(r_upd.status_code, 200)
+                            self.assertEqual(json.loads(r_upd.body.decode("utf-8"))["code"]["max_uses"], 25)
+
+                            r_bad_bool = await auth_mod.admin_post_pro_code_max_uses(
+                                _StubRequest({"code": created_code["code"], "max_uses": True}, hdr)
+                            )
+                            self.assertEqual(r_bad_bool.status_code, 400)
+
+                            r_det = await auth_mod.admin_get_pro_code_detail(
+                                _StubRequest({"code": created_code["code_hash_prefix"]}, hdr)
+                            )
+                            self.assertEqual(r_det.status_code, 200)
+                            self.assertEqual(json.loads(r_det.body.decode("utf-8"))["code"]["max_uses"], 25)
+
+                            r_rev = await auth_mod.admin_revoke_pro_code(
+                                _StubRequest({"code": created_code["code"]}, hdr)
+                            )
+                            self.assertEqual(r_rev.status_code, 200)
+                            self.assertTrue(json.loads(r_rev.body.decode("utf-8"))["revoked"])
+                            r_rev2 = await auth_mod.admin_revoke_pro_code(
+                                _StubRequest({"code": created_code["code"]}, hdr)
+                            )
+                            self.assertEqual(r_rev2.status_code, 404)
+
+                asyncio.run(_run_admin())
+        finally:
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
+            else:
+                sys.modules.pop("server.auth", None)
+
+    def test_purge_orphaned_account_data_preserves_active_users(self) -> None:
+        import hashlib
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            avatars = root / "avatars"
+            avatars.mkdir()
+            assets = root / "assistant_assets"
+            assets.mkdir()
+            feedback = root / "feedback"
+            feedback.mkdir()
+            store = ac.AccountStore(db_path=root / "accounts.db", avatar_dir=avatars)
+            t0 = 1_798_600_000
+            active = store.register_user(username="KeepUser", password="password123", current_ts=t0)
+            uid = str(active["user_id"])
+
+            # Active user avatar / asset dir / feedback file / session
+            active_av = avatars / f"{uid}_1.png"
+            active_av.write_bytes(b"active-av")
+            orphan_av = avatars / "99999999_1.png"
+            orphan_av.write_bytes(b"orphan-av")
+            active_hash = hashlib.sha256(f"oc-aure:{uid}".encode("utf-8")).hexdigest()[:32]
+            orphan_hash = hashlib.sha256(b"oc-aure:99999999").hexdigest()[:32]
+            (assets / active_hash).mkdir()
+            (assets / active_hash / "ast_ok.bin").write_bytes(b"ok")
+            (assets / orphan_hash).mkdir()
+            (assets / orphan_hash / "ast_old.bin").write_bytes(b"old")
+            (feedback / "OC-KEEP0001.json").write_text(json.dumps({"owner_user_id": uid}), encoding="utf-8")
+            (feedback / "OC-ORPH0001.json").write_text(json.dumps({"owner_user_id": "99999999"}), encoding="utf-8")
+            (feedback / "OC-ANON0001.json").write_text(json.dumps({"owner_user_id": ""}), encoding="utf-8")
+
+            with store._lock:
+                store._conn.execute("UPDATE users SET avatar_file = ? WHERE user_id = ?", (active_av.name, uid))
+                store._conn.commit()
+                store._conn.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    store._conn.execute(
+                        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                        ("tok-active", uid, t0, t0 + 86400 * 30),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                        ("tok-orphan", "99999999", t0, t0 + 86400 * 30),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                        ("tok-expired", uid, t0 - 86400 * 5, t0 - 86400 * 2),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO ai_paper_generations (user_id, paper_id, status, created_at, updated_at) VALUES (?, ?, 'succeeded', ?, ?)",
+                        ("99999999", "p-orphan", t0, t0),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO exam_attempts (user_id, paper_id, day_key, created_at) VALUES (?, ?, '2026-12-30', ?)",
+                        ("99999999", "p-orphan", t0),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO exam_records (id, user_id, paper_id, paper_title, payload_json, created_at) VALUES (?, ?, ?, ?, '{}', '2026-12-30T00:00:00Z')",
+                        ("rec-orphan", "99999999", "p1", "T1"),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO exam_records (id, user_id, paper_id, paper_title, payload_json, created_at) VALUES (?, ?, ?, ?, '{}', '2026-12-30T00:00:00Z')",
+                        ("rec-keep", uid, "p1", "T1"),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO user_ip_activity (user_id, ip_bucket, ip_hash, seen_at) VALUES (?, '1.2.3', 'h', ?)",
+                        ("99999999", t0),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO invite_codes (code, owner_user_id, created_at) VALUES (?, ?, ?)",
+                        ("INV-ORPH", "99999999", t0),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO pro_redeem_code_uses (code_hash, user_id, redeemed_at) VALUES (?, ?, ?)",
+                        ("ch-1", "99999999", t0),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO email_codes (purpose, user_id, email, email_lower, code_hash, created_at, expires_at) VALUES ('bind_account', ?, 'a@b.com', 'a@b.com', 'h1', ?, ?)",
+                        ("99999999", t0, t0 + 1800),
+                    )
+                    store._conn.execute(
+                        "INSERT INTO email_codes (purpose, user_id, email, email_lower, code_hash, created_at, expires_at) VALUES ('bind_signup', NULL, 'c@d.com', 'c@d.com', 'h2', ?, ?)",
+                        (t0 - 86400 * 5, t0 - 86400 * 2),
+                    )
+                    store._conn.commit()
+                finally:
+                    store._conn.execute("PRAGMA foreign_keys = ON")
+
+            summary = store.purge_orphaned_account_data(
+                assistant_assets_dir=assets,
+                feedback_dir=feedback,
+                current_ts=t0,
+            )
+            self.assertEqual(summary["active_users"], 1)
+            self.assertEqual(summary["sessions_orphan"], 1)
+            self.assertEqual(summary["sessions_expired"], 1)
+            self.assertEqual(summary["ai_paper_generations"], 1)
+            self.assertEqual(summary["exam_attempts"], 1)
+            self.assertEqual(summary["exam_records"], 1)
+            self.assertEqual(summary["user_ip_activity"], 1)
+            self.assertEqual(summary["invite_codes"], 1)
+            self.assertEqual(summary["pro_redeem_code_uses"], 1)
+            self.assertEqual(summary["email_codes_orphan"], 1)
+            self.assertEqual(summary["email_codes_expired"], 1)
+            self.assertEqual(summary["avatars"], 1)
+            self.assertEqual(summary["assistant_asset_dirs"], 1)
+            self.assertEqual(summary["feedback_files"], 1)
+
+            self.assertTrue(active_av.is_file())
+            self.assertFalse(orphan_av.exists())
+            self.assertTrue((assets / active_hash).is_dir())
+            self.assertFalse((assets / orphan_hash).exists())
+            self.assertTrue((feedback / "OC-KEEP0001.json").is_file())
+            self.assertTrue((feedback / "OC-ANON0001.json").is_file())
+            self.assertFalse((feedback / "OC-ORPH0001.json").exists())
+            with store._lock:
+                self.assertEqual(store._conn.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1)
+                self.assertEqual(store._conn.execute("SELECT COUNT(*) FROM exam_records").fetchone()[0], 1)
+                self.assertEqual(store._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

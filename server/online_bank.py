@@ -181,21 +181,39 @@ class OnlineBankManager:
                     continue
                 fn = str(item.get("filename") or "").strip()
                 zp = self.zip_path_for(norm_kind, fn)
-                if zp is None:
+                r2_ref = str(
+                    item.get("r2_key")
+                    or item.get("r2Key")
+                    or item.get("r2_url")
+                    or item.get("r2Url")
+                    or ""
+                ).strip()
+                if zp is None and not r2_ref:
                     continue
                 iid = str(item.get("id") or "").strip()
                 if not iid or iid in seen_ids:
                     continue
                 seen_ids.add(iid)
                 diff = str(item.get("difficulty") or "standard").strip().lower()
-                st = zp.stat()
+                if zp is not None:
+                    st = zp.stat()
+                    size_bytes = st.st_size
+                    fallback_created = ""
+                else:
+                    try:
+                        size_bytes = int(item.get("size_bytes") or item.get("sizeBytes") or 0)
+                    except (TypeError, ValueError):
+                        size_bytes = 0
+                    fallback_created = ""
                 created_at = str(item.get("created_at") or item.get("createdAt") or "").strip()
-                if not created_at:
+                if not created_at and zp is not None:
                     import datetime as _dt
 
                     created_at = _dt.datetime.fromtimestamp(
                         st.st_mtime, tz=_dt.timezone(_dt.timedelta(hours=8))
                     ).strftime("%Y-%m-%d")
+                elif not created_at:
+                    created_at = fallback_created
                 raw_source = str(item.get("source_label") or item.get("sourceLabel") or "").strip()
                 if not raw_source or raw_source == "在线题库":
                     vid_u = str(item.get("video_url") or item.get("videoUrl") or "").lower()
@@ -235,7 +253,7 @@ class OnlineBankManager:
                         "createdAt": created_at,
                         "category": "online_bank",
                         "isModule": norm_kind != "full",
-                        "sizeBytes": st.st_size,
+                        "sizeBytes": size_bytes,
                     }
                 )
         if shuffle and len(out) > 1:
