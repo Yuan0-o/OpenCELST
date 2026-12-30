@@ -1193,6 +1193,79 @@ class CommunitySyncTests(unittest.TestCase):
             c._sync_r2_release_mirrors_sync(force=False)
             prune_mock2.assert_not_called()
 
+    def test_sync_release_mirrors_r2_only_skips_vps_disk_and_prunes_local_dirs(self) -> None:
+        c = self.community
+        stable_rel = {
+            "tag_name": "latest",
+            "name": "OpenCELST Stable",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": 123,
+                    "digest": "",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/latest/OpenCELST-Setup-x64.exe",
+                }
+            ],
+        }
+        preview_rel = {
+            "tag_name": "preview",
+            "name": "OpenCELST Preview",
+            "draft": False,
+            "prerelease": True,
+            "assets": [
+                {
+                    "name": "app-arm64-v8a-release.apk",
+                    "size": 456,
+                    "digest": "",
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
+                }
+            ],
+        }
+
+        async def fake_gh(_method, path, **_kwargs):
+            if path.endswith("/releases/latest"):
+                return _StubResponse(200, stable_rel)
+            if path.endswith("/releases/tags/preview"):
+                return _StubResponse(200, preview_rel)
+            return _StubResponse(404, {})
+
+        class _ForbidDownloadClient:
+            def __init__(self, **_kwargs) -> None:
+                raise AssertionError("must not download to VPS disk in R2-only mode")
+
+        async def run():
+            for env_patch in ({"VPS_LOCAL_RELEASE_MIRROR": "0"}, {}):
+                with tempfile.TemporaryDirectory() as td:
+                    mirror_root = Path(td)
+                    (mirror_root / "latest").mkdir()
+                    (mirror_root / "latest" / "old.exe").write_bytes(b"old")
+                    (mirror_root / "preview").mkdir()
+                    (mirror_root / "preview" / "old.apk").write_bytes(b"old")
+                    env_clean = {k: v for k, v in os.environ.items() if k != "VPS_LOCAL_RELEASE_MIRROR"}
+                    env_clean.update(env_patch)
+                    with (
+                        mock.patch.dict(os.environ, env_clean, clear=True),
+                        mock.patch.object(c, "RELEASES_MIRROR_DIR", mirror_root),
+                        mock.patch.object(c, "gh", side_effect=fake_gh),
+                        mock.patch.object(c, "_resolve_release_mirror_base", return_value="https://download.opencelst.cv"),
+                        mock.patch.object(c, "_sync_r2_release_mirrors_sync") as r2_sync_mock,
+                        mock.patch.object(c.httpx, "AsyncClient", _ForbidDownloadClient),
+                    ):
+                        res = await c.sync_release_mirrors(force=False)
+                        self.assertTrue(res["ok"])
+                        self.assertTrue(res["r2_only"])
+                        self.assertEqual(res["downloaded"], [])
+                        self.assertEqual(sorted(res["pruned_tags"]), ["latest", "preview"])
+                        self.assertFalse((mirror_root / "latest").exists())
+                        self.assertFalse((mirror_root / "preview").exists())
+                        r2_sync_mock.assert_called_once_with(False)
+                        self.assertFalse(c._release_mirror_needs_sync("stable"))
+                        self.assertFalse(c._release_mirror_needs_sync("preview"))
+
+        asyncio.run(run())
+
 
 if __name__ == "__main__":
     unittest.main()

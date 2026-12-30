@@ -368,6 +368,12 @@ def _resolve_release_mirror_base() -> str:
     return ""
 
 
+def _local_release_mirror_enabled() -> bool:
+    if os.environ.get("VPS_LOCAL_RELEASE_MIRROR", "0").strip().lower() in ("1", "true", "yes"):
+        return True
+    return not bool(_resolve_release_mirror_base())
+
+
 def _sha256_file_sync(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -410,6 +416,8 @@ def _prune_stale_release_mirror_dirs() -> list[str]:
 
 
 def _release_mirror_needs_sync(channel: str) -> bool:
+    if not _local_release_mirror_enabled():
+        return False
     if not _autosync_enabled() or not RELEASES_MIRROR_DIR.is_dir():
         return False
     info = _release_cache.get(channel, {}).get("data")
@@ -572,6 +580,68 @@ async def sync_release_mirrors(force: bool = False) -> dict[str, Any]:
         channel_ok: dict[str, bool] = {"stable": False, "preview": False}
         purge_urls: list[str] = []
         errors: list[str] = []
+
+        if not _local_release_mirror_enabled():
+            r2_base = _resolve_release_mirror_base()
+            for ch in ("stable", "preview"):
+                try:
+                    rel = await _fetch_channel_release_raw(ch, token)
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = f"fetch {ch} failed: {type(exc).__name__}"
+                    log.warning("release mirror %s", err_msg)
+                    errors.append(err_msg)
+                    continue
+                if not isinstance(rel, dict):
+                    continue
+                tag = str(rel.get("tag_name") or "").strip()
+                if not tag or not _SAFE_RELEASE_SEG_RE.match(tag) or ".." in tag:
+                    errors.append(f"invalid {ch} tag: {tag!r}")
+                    continue
+                resolved_tags[ch] = tag
+                if ch == "stable":
+                    _cl["release_at"] = core.effective_release_time(rel)
+                    _cl["release_fetched"] = now
+                _release_cache[ch] = {
+                    "data": core.summarize_release(
+                        rel,
+                        channel=ch,
+                        mirror_base_url=r2_base,
+                        local_mirror_root=RELEASES_MIRROR_DIR,
+                    ),
+                    "fetched": now,
+                }
+            if RELEASES_MIRROR_DIR.is_dir():
+                for child in list(RELEASES_MIRROR_DIR.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                        pruned_tags.append(child.name)
+                        log.info("release mirror (R2-only) removed leftover local dir: %s", child.name)
+            try:
+                await asyncio.to_thread(_sync_r2_release_mirrors_sync, force)
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"r2 sync error: {type(exc).__name__}: {exc}"
+                log.warning("release mirror %s", err_msg)
+                errors.append(err_msg)
+            _release_mirror_state.update(
+                {
+                    "last_sync_at": _now_iso(),
+                    "stable_tag": resolved_tags.get("stable", ""),
+                    "preview_tag": resolved_tags.get("preview", ""),
+                    "pruned_tags": pruned_tags,
+                    "pruned_files": pruned_files,
+                    "last_error": "; ".join(errors[:5]),
+                }
+            )
+            return {
+                "ok": not errors,
+                "stable_tag": resolved_tags.get("stable", ""),
+                "preview_tag": resolved_tags.get("preview", ""),
+                "downloaded": [],
+                "pruned_files": [],
+                "pruned_tags": pruned_tags,
+                "errors": errors,
+                "r2_only": True,
+            }
 
         try:
             RELEASES_MIRROR_DIR.mkdir(parents=True, exist_ok=True)

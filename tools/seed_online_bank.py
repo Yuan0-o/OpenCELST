@@ -21,6 +21,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
@@ -50,6 +51,7 @@ except Exception as exc:  # pragma: no cover - graceful local fallback
 
 
 BANK_PACK_SCHEMA_VERSION = 2
+TTS_PACK_TIMEOUT_SEC = 240.0
 
 DEFAULT_FLOW: dict[str, int] = {
     "partAPrepSec": 60,
@@ -488,7 +490,13 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
     return True
 
 
-async def _run_tts_pack(work_dir: Path, staged_dir: Path, topic: str) -> Path:
+async def _run_tts_pack(
+    work_dir: Path,
+    staged_dir: Path,
+    topic: str,
+    *,
+    timeout_sec: float = TTS_PACK_TIMEOUT_SEC,
+) -> Path:
     cmd = [
         sys.executable,
         str(REPO_ROOT / "tools" / "tts_packager.py"),
@@ -507,7 +515,22 @@ async def _run_tts_pack(work_dir: Path, staged_dir: Path, topic: str) -> Path:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    out_bytes, _ = await proc.communicate()
+    try:
+        out_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_sec)
+    except asyncio.TimeoutError as exc:
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.communicate()
+        raise RuntimeError(f"tts_packager timed out after {timeout_sec:.0f}s for {topic}") from exc
     if proc.returncode != 0:
         raise RuntimeError(
             f"tts_packager failed (rc={proc.returncode}): "
@@ -879,6 +902,8 @@ async def seed_bank(
     eff_concurrency = max(1, int(concurrency))
     sem = asyncio.Semaphore(eff_concurrency)
     save_lock = asyncio.Lock()
+    total_pending = len(pending_jobs)
+    completed_count = 0
 
     async def _build_one(
         idx: int,
@@ -887,9 +912,12 @@ async def seed_bank(
         full_zip: Path,
         part_files: dict[str, Path],
     ) -> None:
+        nonlocal completed_count
         sid = spec["id"]
         full_fn = full_zip.name
         async with sem:
+            t0 = time.monotonic()
+            print(f"[seed_online_bank] packaging {sid} ({spec['topic']}) ...", flush=True)
             with tempfile.TemporaryDirectory(prefix=f"oc-bank-{sid}-") as tmp:
                 tpath = Path(tmp)
                 work_dir = tpath / "work"
@@ -992,6 +1020,12 @@ async def seed_bank(
             async with save_lock:
                 entries_by_index[idx] = spec_entries
                 _flush_manifest()
+                completed_count += 1
+                print(
+                    f"[seed_online_bank] built {sid} ({completed_count}/{total_pending}) "
+                    f"in {time.monotonic() - t0:.1f}s",
+                    flush=True,
+                )
 
     if pending_jobs:
         if eff_concurrency == 1:
@@ -1084,6 +1118,10 @@ def sync_bank_to_catalog(
                 synced += 1
                 storage_kind = entry.get("storage")
                 raw_after = catalog.get_item_raw(pid)
+                print(
+                    f"[seed_online_bank] synced {pid} -> {storage_kind} ({synced} uploaded)",
+                    flush=True,
+                )
             else:
                 storage_kind = "r2" if str(existing.get("r2Key") or "").strip() else "local"
                 raw_after = existing

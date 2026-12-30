@@ -808,6 +808,116 @@ class SeedOnlineBankTests(unittest.TestCase):
             self.assertEqual(summary2["r2_count"], 80)
             self.assertEqual(summary2["synced"], 0)
 
+    def test_run_tts_pack_timeout_kills_subprocess_and_raises(self) -> None:
+        class _HangingProc:
+            def __init__(self) -> None:
+                self.returncode = None
+                self.terminated = False
+                self.killed = False
+                self.calls = 0
+
+            async def communicate(self):
+                self.calls += 1
+                if self.calls == 1:
+                    await asyncio.sleep(5.0)
+                    return (b"", None)
+                return (b"terminated", None)
+
+            def terminate(self) -> None:
+                self.terminated = True
+                self.returncode = -15
+
+            def kill(self) -> None:
+                self.killed = True
+                self.returncode = -9
+
+        fake_proc = _HangingProc()
+
+        async def _fake_exec(*_args, **_kwargs):
+            return fake_proc
+
+        with tempfile.TemporaryDirectory() as td:
+            work_dir = Path(td) / "work"
+            staged_dir = Path(td) / "staged"
+            work_dir.mkdir()
+            staged_dir.mkdir()
+            with mock.patch.object(sob.asyncio, "create_subprocess_exec", side_effect=_fake_exec):
+                with self.assertRaises(RuntimeError) as ctx:
+                    asyncio.run(
+                        sob._run_tts_pack(work_dir, staged_dir, "timeout-topic", timeout_sec=0.05)
+                    )
+        self.assertIn("timed out", str(ctx.exception))
+        self.assertIn("timeout-topic", str(ctx.exception))
+        self.assertTrue(fake_proc.terminated)
+
+    def test_seed_bank_phase2_emits_built_progress_lines(self) -> None:
+        import contextlib
+        import io
+
+        spec = sob.SEED_SPECS[0]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "online_bank"
+            buf = io.StringIO()
+
+            async def _fake_pick(query, used_urls, preferred_provider=None):
+                u = f"https://videos.example/{len(used_urls) + 1}.mp4"
+                used_urls.add(u)
+                return {
+                    "clips": [],
+                    "video_source": "pexels",
+                    "video_url": u,
+                    "poster_url": "",
+                    "source_label": "Pexels",
+                }
+
+            async def _fake_part_a(part_a_text, out_dir, prefetched):
+                out_dir.mkdir(parents=True, exist_ok=True)
+                mp3 = out_dir / "audio.mp3"
+                mp3.write_bytes(b"\x42" * 2048)
+                return {
+                    "audio_path": mp3,
+                    "duration_sec": 58.0,
+                    "video_source": {
+                        "provider": "pexels",
+                        "mode": "clip_playlist",
+                        "hasAudioTrack": False,
+                        "durationMs": 58000,
+                        "clips": [
+                            {
+                                "url": prefetched["video_url"],
+                                "kind": "video",
+                                "startMs": 0,
+                                "endMs": 58000,
+                                "provider": "pexels",
+                                "durationSec": 60.0,
+                                "width": 1920,
+                                "height": 1080,
+                            }
+                        ],
+                    },
+                    "subtitles": [{"startMs": 0, "endMs": 4000, "text": "First sentence."}],
+                }
+
+            async def _fake_tts_pack(work_dir, staged_dir, topic):
+                m = json.loads((work_dir / "manifest.json").read_text(encoding="utf-8"))
+                zp = staged_dir / f"{m['id']}.zip"
+                _write_valid_full_zip(zp, spec)
+                return zp
+
+            with (
+                mock.patch.object(sob, "SEED_SPECS", [spec]),
+                mock.patch.object(sob, "_pick_unique_video", side_effect=_fake_pick),
+                mock.patch.object(sob.part_a_video, "build_part_a_audio_and_playlist", side_effect=_fake_part_a),
+                mock.patch.object(sob, "_run_tts_pack", side_effect=_fake_tts_pack),
+                contextlib.redirect_stdout(buf),
+            ):
+                asyncio.run(sob.seed_bank(out_dir, force=True, concurrency=1))
+
+            out = buf.getvalue()
+            self.assertIn(f"[seed_online_bank] packaging {spec['id']} ({spec['topic']}) ...", out)
+            self.assertIn(f"[seed_online_bank] built {spec['id']} (1/1) in ", out)
+
 
 if __name__ == "__main__":
     unittest.main()
