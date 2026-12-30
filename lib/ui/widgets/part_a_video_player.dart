@@ -12,6 +12,7 @@ import '../../core/models/celst_paper.dart';
 import '../../core/video/video_cache.dart';
 import '../../core/video/video_source_resolver.dart';
 import '../theme/celst_theme.dart';
+import '../theme/ios_tokens.dart';
 import 'youtube_embed_view.dart';
 
 /// Unified cross-platform Part A video player supporting:
@@ -43,6 +44,7 @@ class PartAVideoPlayer extends StatefulWidget {
   final int? sourcePage;
   final int playToken; // Increment to restart playback from startSec (or 00:00)
   final bool compact;
+  final double borderRadius;
   final ValueChanged<int>? onDurationSeconds;
   final ValueChanged<int>? onDurationMs;
   final ValueChanged<int>? onPositionMs;
@@ -71,6 +73,7 @@ class PartAVideoPlayer extends StatefulWidget {
     this.sourcePage,
     this.playToken = 0,
     this.compact = false,
+    this.borderRadius = IosRadius.lg,
     this.onDurationSeconds,
     this.onDurationMs,
     this.onPositionMs,
@@ -1297,7 +1300,16 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     super.dispose();
   }
 
-  Widget _buildVideoSurface() {
+  Widget _buildVideoSurface({double? frameWidth, double? frameHeight}) {
+    final double? explicitW =
+        (frameWidth != null && frameWidth.isFinite && frameWidth > 0)
+            ? frameWidth
+            : null;
+    final double? explicitH =
+        (frameHeight != null && frameHeight.isFinite && frameHeight > 0)
+            ? frameHeight
+            : null;
+
     if (_initFailed) {
       return const Center(
         child: Icon(
@@ -1402,6 +1414,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
                   child: Video(
                     key: ValueKey('clip_slot_$slot'),
                     controller: ctrl,
+                    width: explicitW,
+                    height: explicitH,
+                    fit: BoxFit.cover,
                     controls: NoVideoControls,
                     fill: Colors.transparent,
                   ),
@@ -1414,6 +1429,9 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     if (_controller != null) {
       return Video(
         controller: _controller!,
+        width: explicitW,
+        height: explicitH,
+        fit: BoxFit.contain,
         controls: NoVideoControls,
         fill: Colors.black,
       );
@@ -1443,7 +1461,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
     final page = widget.sourcePage ?? widget.videoSource?.page;
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
+      borderRadius: BorderRadius.circular(widget.borderRadius),
       child: AspectRatio(
         aspectRatio: 16 / 9,
         child: Container(
@@ -1451,11 +1469,14 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final frameWidth = constraints.maxWidth;
+              final frameHeight = constraints.maxHeight;
               final hInset = widget.compact ? 10.0 : 20.0;
               final boxPadH = widget.compact ? 10.0 : 14.0;
               final availWidth = (frameWidth - hInset * 2 - boxPadH * 2)
-                  .clamp(120.0, 1200.0);
-              final baseFontSize = (frameWidth * 0.0285).clamp(11.5, 17.5);
+                  .clamp(120.0, widget.compact ? 1200.0 : 1680.0);
+              final baseFontSize = widget.compact
+                  ? (frameWidth * 0.0285).clamp(11.5, 17.5)
+                  : (frameWidth * 0.021).clamp(14.0, 24.0);
               final fittedFontSize = activeCue != null
                   ? PartAVideoPlayer.fitSubtitleFontSize(
                       text: activeCue,
@@ -1466,7 +1487,10 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  _buildVideoSurface(),
+                  _buildVideoSurface(
+                    frameWidth: frameWidth,
+                    frameHeight: frameHeight,
+                  ),
                   if (_loading && !_initFailed)
                     const Center(
                       child: CircularProgressIndicator(

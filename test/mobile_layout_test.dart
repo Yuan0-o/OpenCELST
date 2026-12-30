@@ -40,6 +40,7 @@ import 'package:opencelst/ui/widgets/ai_generation_progress_view.dart';
 import 'package:opencelst/ui/widgets/difficulty_spectrum_bar.dart';
 import 'package:opencelst/ui/widgets/exam_chrome.dart';
 import 'package:opencelst/ui/widgets/floating_glass_nav_bar.dart';
+import 'package:opencelst/ui/widgets/part_a_video_player.dart';
 import 'package:opencelst/ui/widgets/tab_hero_card.dart';
 
 import 'test_fixtures.dart';
@@ -4107,5 +4108,185 @@ void main() {
     expect(find.text('Alpha 版'), findsNothing);
     expect(find.text('更新通道'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Part A video and subtitle stages expand on desktop landscape while keeping mobile unchanged',
+      (tester) async {
+    // 1. Viewport breakpoint helper
+    for (final s in const [
+      Size(1024, 600),
+      Size(1280, 610),
+      Size(1280, 720),
+      Size(1440, 900),
+      Size(1920, 1080),
+      Size(2560, 1440),
+    ]) {
+      expect(
+        ExamFlowScreen.isDesktopPartAVideoViewport(s),
+        isTrue,
+        reason: 'expected desktop Part A viewport for $s',
+      );
+    }
+    for (final s in const [
+      Size(360, 640),
+      Size(390, 844),
+      Size(844, 390),
+    ]) {
+      expect(
+        ExamFlowScreen.isDesktopPartAVideoViewport(s),
+        isFalse,
+        reason: 'expected non-desktop Part A viewport for $s',
+      );
+    }
+
+    // 2. YouTube stub video fixture (no native libmpv/media_kit required in widget tests)
+    final ytJson = buildTestPaper().toJson();
+    (ytJson['partA'] as Map<String, dynamic>)['videoSource'] =
+        PartAVideoSource.youtube(youtubeId: 'dQw4w9WgXcQ').toJson();
+    final ytPaper = CelstPaper.fromJson(ytJson);
+
+    final ytCfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: ytPaper,
+    );
+
+    for (final spec in const [
+      (Size(1280, 720), 900.0, 500.0),
+      (Size(1920, 1080), 1500.0, 840.0),
+      (Size(2560, 1440), 2100.0, 1180.0),
+    ]) {
+      final sz = spec.$1;
+      final minW = spec.$2;
+      final minH = spec.$3;
+      await setViewport(tester, sz);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('parta-yt-${sz.width.toInt()}x${sz.height.toInt()}'),
+          theme: CelstColors.theme(),
+          home: ExamFlowScreen(
+            config: ytCfg,
+            evaluator: CelstEvaluator(XfKeyPool()),
+            onFinished: (_) {},
+            onExit: () {},
+            initialStage: ExamInitialStage.partA,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+
+      final topBarRect = tester.getRect(find.byType(CelstTopBar));
+      final footerRect = tester.getRect(find.byType(CelstExamFooter));
+      final playerRect = tester.getRect(find.byType(PartAVideoPlayer));
+      expect(playerRect.width, greaterThanOrEqualTo(minW));
+      expect(playerRect.height, greaterThanOrEqualTo(minH));
+      if (sz.width >= 1920) {
+        expect(playerRect.width, greaterThan(kDesktopMaxWidth));
+      }
+      expect(playerRect.width / playerRect.height, closeTo(16 / 9, 0.05));
+      expect(playerRect.top, greaterThanOrEqualTo(topBarRect.bottom - 0.5));
+      expect(playerRect.bottom, lessThanOrEqualTo(footerRect.top + 0.5));
+    }
+
+    // Mobile portrait keeps exact unchanged compact bounds
+    await setViewport(tester, const Size(360, 640));
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('parta-yt-mobile'),
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: ytCfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+    final mobileStageRect =
+        tester.getRect(find.byKey(ExamFlowScreen.partAVideoStageKey));
+    final mobilePlayerRect = tester.getRect(find.byType(PartAVideoPlayer));
+    expect(mobileStageRect.width, lessThanOrEqualTo(336.0));
+    expect(mobilePlayerRect.width, closeTo(322.0, 2.0));
+    expect(mobilePlayerRect.width / mobilePlayerRect.height, closeTo(16 / 9, 0.05));
+
+    // 3. Subtitle-only fallback fixture
+    final subJson = buildTestPaper().toJson();
+    final subPartA = subJson['partA'] as Map<String, dynamic>;
+    subPartA.remove('videoUrl');
+    subPartA.remove('videoSource');
+    subPartA['subtitles'] = [
+      {'startMs': 0, 'endMs': 4000, 'text': 'Reading every morning helps students.'},
+    ];
+    final subPaper = CelstPaper.fromJson(subJson);
+    final subCfg = ExamStartConfig(
+      candidateNo: '20260001',
+      candidateName: '考生',
+      practiceMode: false,
+      volume: 1.0,
+      recordVolume: 0.7,
+      paper: subPaper,
+    );
+
+    await setViewport(tester, const Size(1920, 1080));
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('parta-sub-desktop'),
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: subCfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(ExamFlowScreen.partAVideoStageKey)).width,
+      greaterThanOrEqualTo(1500.0),
+    );
+
+    // 4. Advancing to aPrep on 1920x1080 keeps reading passage card <= kDesktopMaxWidth
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final passageRect = tester.getRect(find.text(subPaper.partA.text));
+    expect(passageRect.width, lessThanOrEqualTo(kDesktopMaxWidth));
+
+    // Subtitle-only mobile portrait stays <= 336
+    await setViewport(tester, const Size(360, 640));
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('parta-sub-mobile'),
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: subCfg,
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partA,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(find.byKey(ExamFlowScreen.partAVideoStageKey)).width,
+      lessThanOrEqualTo(336.0),
+    );
   });
 }

@@ -129,6 +129,14 @@ const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
 /// Includes practice controls in the top bar: Pause/Resume, 0.8x-1.5x Speed,
 /// Skip Next, and playback Volume.
 class ExamFlowScreen extends StatefulWidget {
+  static const Key partAVideoStageKey = Key('part-a-video-stage');
+
+  /// True for desktop and web-desktop landscape viewports where Part A video
+  /// should expand beyond `kDesktopMaxWidth`. Keeps phone portrait and phone
+  /// landscape (`height < 480`) on the existing mobile layout.
+  static bool isDesktopPartAVideoViewport(Size size) =>
+      size.width >= 720 && size.width > size.height && size.height >= 480;
+
   final ExamStartConfig config;
   final CelstEvaluator evaluator;
   final ValueChanged<ExamRecord> onFinished;
@@ -1857,15 +1865,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         );
       default:
         if (_partNumber == 1) {
-          return Padding(
-            padding: EdgeInsets.all(desktop ? 24 : 12),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: desktop ? kDesktopMaxWidth : 600),
-                child: _buildPartAView(desktop),
-              ),
-            ),
-          );
+          return _buildPartAView(desktop);
         }
         if (_partNumber == 3) {
           return Padding(
@@ -2322,7 +2322,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     );
   }
 
-  Widget _stepRow(List<(String, bool, bool)> items) {
+  Widget _stepRow(
+    List<(String, bool, bool)> items, {
+    bool compactVertical = false,
+  }) {
     final p = CelstColors.of(context);
     return Row(
       children: List.generate(items.length, (i) {
@@ -2330,7 +2333,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         return Expanded(
           child: Container(
             margin: EdgeInsets.only(right: i < items.length - 1 ? 5 : 0),
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            padding: EdgeInsets.symmetric(
+              vertical: compactVertical ? 4 : 6,
+              horizontal: 2,
+            ),
             decoration: BoxDecoration(
               color: active
                   ? CelstColors.bluePrimary
@@ -2385,20 +2391,47 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         ? paper.effectivePartARecordEndSec
         : paper.effectivePartAListenEndSec;
 
+    final desktopWideVideo =
+        ExamFlowScreen.isDesktopPartAVideoViewport(MediaQuery.sizeOf(context)) &&
+            (showVideo || showSubtitleStage);
+
     Widget content;
     if (showVideo) {
+      final isRecording = _stage == _Stage.aRecord;
       content = Container(
-        padding: EdgeInsets.all(desktop ? 14 : 6),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: _stage == _Stage.aRecord
-                ? p.redBorder
-                : p.border,
-            width: _stage == _Stage.aRecord ? 1.5 : 1,
-          ),
-        ),
+        key: ExamFlowScreen.partAVideoStageKey,
+        padding: desktopWideVideo
+            ? EdgeInsets.zero
+            : EdgeInsets.all(desktop ? 14 : 6),
+        decoration: desktopWideVideo
+            ? BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(IosRadius.md),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: p.isDark ? 0.42 : 0.16),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              )
+            : BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isRecording ? p.redBorder : p.border,
+                  width: isRecording ? 1.5 : 1,
+                ),
+              ),
+        foregroundDecoration: desktopWideVideo
+            ? BoxDecoration(
+                borderRadius: BorderRadius.circular(IosRadius.md),
+                border: Border.all(
+                  color: isRecording ? p.red : p.borderSubtle,
+                  width: isRecording ? 2.0 : 1.0,
+                ),
+              )
+            : null,
         child: PartAVideoPlayer(
           videoBytes: paper.partAVideoBytes,
           videoUrl: paper.partA.videoUrl,
@@ -2407,7 +2440,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           externalAudioBytes: paper.audioAssets[paper.partA.modelAudio],
           subtitles: paper.partA.subtitles,
           volume: _volume,
-          muted: _stage == _Stage.aRecord,
+          muted: isRecording,
           playing: !_isPaused && (_stage == _Stage.aListen || _partARecordingStarted),
           pauseListenable: _pausedNotifier,
           playbackRate: _playbackSpeed,
@@ -2418,6 +2451,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           sourcePage: paper.partA.sourcePage,
           playToken: _partAVideoToken,
           compact: !desktop,
+          borderRadius: desktopWideVideo ? IosRadius.md : IosRadius.lg,
           onPlaybackReady: _onVideoReady,
           onDurationMs: _onVideoDurationMs,
           onPositionMs: _syncVideoPositionMs,
@@ -2434,6 +2468,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       content = _buildSubtitleTimelineStage(
         desktop,
         muted: _stage == _Stage.aRecord,
+        wideVideoStage: desktopWideVideo,
       );
     } else {
       content = Stack(
@@ -2513,27 +2548,59 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _stepRow([
-          ('听原音', inListen, inPrep || inListenAgain || inRecord),
-          ('准备', inPrep, inListenAgain || inRecord),
-          ('再听一遍', inListenAgain, inRecord),
-          ('朗读', inRecord, false),
-        ]),
-        SizedBox(height: desktop ? 16 : 10),
-        Expanded(
-          child: Center(
-            child: content,
+    final mediaPad =
+        desktopWideVideo ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+    final outerPadding = desktopWideVideo
+        ? EdgeInsets.fromLTRB(
+            16 + mediaPad.left,
+            8,
+            16 + mediaPad.right,
+            8,
+          )
+        : EdgeInsets.all(desktop ? 24 : 12);
+    final stepMaxWidth = desktop ? kDesktopMaxWidth : 600.0;
+    final contentMaxWidth =
+        desktopWideVideo ? double.infinity : (desktop ? kDesktopMaxWidth : 600.0);
+
+    return Padding(
+      padding: outerPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: stepMaxWidth),
+              child: _stepRow(
+                [
+                  ('听原音', inListen, inPrep || inListenAgain || inRecord),
+                  ('准备', inPrep, inListenAgain || inRecord),
+                  ('再听一遍', inListenAgain, inRecord),
+                  ('朗读', inRecord, false),
+                ],
+                compactVertical: desktopWideVideo,
+              ),
+            ),
           ),
-        ),
-      ],
+          SizedBox(height: desktopWideVideo ? 8 : (desktop ? 16 : 10)),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: contentMaxWidth),
+                child: content,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   /// 16:9 subtitle-synced stage used when remote Part A video is offline/blocked or unavailable.
-  Widget _buildSubtitleTimelineStage(bool desktop, {required bool muted}) {
+  Widget _buildSubtitleTimelineStage(
+    bool desktop, {
+    required bool muted,
+    bool wideVideoStage = false,
+  }) {
     final cues = SubtitleCue.normalizeForDisplay(paper.partA.subtitles);
     final activeCue = SubtitleCue.activeTextAt(cues, _subtitleElapsedMs.round());
     final totalMs = cues.isNotEmpty
@@ -2544,18 +2611,32 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final page = paper.partA.sourcePage;
 
     final p = CelstColors.of(context);
+    final outerRadius = wideVideoStage ? IosRadius.md : 22.0;
+    final innerRadius = wideVideoStage ? IosRadius.md : 18.0;
     return Container(
-      padding: EdgeInsets.all(desktop ? 14 : 6),
+      key: ExamFlowScreen.partAVideoStageKey,
+      padding: wideVideoStage ? EdgeInsets.zero : EdgeInsets.all(desktop ? 14 : 6),
       decoration: BoxDecoration(
         color: p.secondaryGroupedBg,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: muted ? p.redBorder : p.borderSubtle,
-          width: muted ? 1.5 : 0.7,
-        ),
+        borderRadius: BorderRadius.circular(outerRadius),
+        border: wideVideoStage
+            ? null
+            : Border.all(
+                color: muted ? p.redBorder : p.borderSubtle,
+                width: muted ? 1.5 : 0.7,
+              ),
       ),
+      foregroundDecoration: wideVideoStage
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(outerRadius),
+              border: Border.all(
+                color: muted ? p.red : p.borderSubtle,
+                width: muted ? 2.0 : 1.0,
+              ),
+            )
+          : null,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(innerRadius),
         child: AspectRatio(
           aspectRatio: 16 / 9,
           child: Container(
@@ -2569,8 +2650,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final hPad = desktop ? 36.0 : 16.0;
-                final availWidth = (constraints.maxWidth - hPad * 2).clamp(120.0, 1200.0);
-                final baseSize = desktop ? 21.0 : 14.5;
+                final availWidth = (constraints.maxWidth - hPad * 2)
+                    .clamp(120.0, wideVideoStage ? 1680.0 : 1200.0);
+                final baseSize = wideVideoStage
+                    ? (constraints.maxWidth * 0.024).clamp(18.0, 30.0)
+                    : (desktop ? 21.0 : 14.5);
                 final displayText =
                     activeCue ?? (muted ? '请跟随字幕自然朗读...' : '准备朗读中...');
                 final fittedSize = activeCue != null
