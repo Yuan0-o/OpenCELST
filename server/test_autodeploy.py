@@ -1400,6 +1400,10 @@ server {{
         self.assertIn("free -m", deploy_sh)
         self.assertIn("VmRSS", deploy_sh)
         self.assertIn("MemoryHigh=380M", deploy_sh)
+        # Ensure live ai-gen download verification sends non-default User-Agent for Cloudflare R2 302 redirects
+        dl_idx = deploy_sh.index("/api/generate-paper/jobs/{job_id}/download")
+        dl_snippet = deploy_sh[dl_idx:dl_idx + 220]
+        self.assertIn("OpenCELST-Deploy-Verify/1.0", dl_snippet)
 
         wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
         dart_define_lines = [ln for ln in wf.splitlines() if "--dart-define=" in ln]

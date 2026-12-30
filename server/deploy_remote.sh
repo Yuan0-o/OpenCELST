@@ -2055,7 +2055,10 @@ try:
 
         dl_req = urllib.request.Request(
             f"{base_url}/api/generate-paper/jobs/{job_id}/download",
-            headers={"Authorization": f"Bearer {token}"},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "User-Agent": "OpenCELST-Deploy-Verify/1.0",
+            },
             method="GET",
         )
         with urllib.request.urlopen(dl_req, timeout=60.0) as dl_resp:
