@@ -399,6 +399,11 @@ server {
         self.assertIn("/var/www/opencelst-media", deploy_sh)
         self.assertIn("media-2016-2026", deploy_sh)
         self.assertIn("2556ae0dbf1fa6f99aa4b4415268081c35e4e4a33700cb2c7721770667758744", deploy_sh)
+        self.assertIn("python3 tools/configure_android_release.py --root .", wf)
+        self.assertIn(
+            "python3 tools/configure_android_release.py --root . --verify --apk-dir build/app/outputs/flutter-apk",
+            wf,
+        )
         self.assertIn("build/web/_headers", wf)
         self.assertIn("flutter_service_worker.js", wf)
         self.assertIn("cf-cache-status", wf)

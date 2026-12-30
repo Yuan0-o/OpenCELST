@@ -716,7 +716,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          grep -E "namespace|applicationId" android/app/build.gradle*
+          grep -E "namespace|applicationId|isMinifyEnabled|isShrinkResources|minifyEnabled|shrinkResources|proguard-rules.pro" android/app/build.gradle*
           AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1 || true)
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
           if [ -z "$AAPT2" ]; then echo "ERROR: aapt2 not found"; exit 1; fi
@@ -736,6 +736,7 @@ jobs:
             --expected-cert-sha256 "$EXPECTED_CERT_SHA256" \
             --aapt2 "$AAPT2" \
             --apksigner "$APKSIGNER"
+          python3 tools/configure_android_release.py --root . --verify --apk-dir build/app/outputs/flutter-apk
       - name: Cleanup keystore & key.properties
         if: always()
         run: |
