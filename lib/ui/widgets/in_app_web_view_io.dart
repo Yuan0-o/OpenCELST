@@ -54,15 +54,15 @@ Future<void> clearWebViewBrowsingData() async {
 
 const String _desktopChromeUserAgent =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';
 
 const String _androidChromeUserAgent =
-    'Mozilla/5.0 (Linux; Android 14; Pixel 8) '
-    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+    'Mozilla/5.0 (Linux; Android 15; Pixel 9) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36';
 
 const String _iosChromeUserAgent =
-    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) '
-    'AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1';
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) '
+    'AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/137.0.7151.79 Mobile/15E148 Safari/604.1';
 
 String _chromeUserAgent({required bool desktopMode}) {
   if (desktopMode) return _desktopChromeUserAgent;
@@ -212,7 +212,9 @@ const String _bingSerpCleanJs = r'''
         '#b_footer, .b_footerItems { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }',
         'li.b_algo { border-radius: 14px !important; padding: 12px 14px !important; margin-bottom: 10px !important; }',
         '.oc-bing-fallback-pag { list-style: none !important; margin: 12px 0 20px !important; padding: 0 !important; text-align: center !important; border-radius: 14px !important; }',
-        '.oc-bing-fallback-pag a { display: block !important; padding: 14px 18px !important; font-weight: 600 !important; text-decoration: none !important; }'
+        '.oc-bing-fallback-pag a { display: block !important; padding: 14px 18px !important; font-weight: 600 !important; text-decoration: none !important; }',
+        '.oc-bing-empty-switchers { display: flex !important; flex-wrap: wrap !important; gap: 10px !important; margin-top: 16px !important; }',
+        '.oc-bing-empty-chip { display: inline-flex !important; align-items: center !important; justify-content: center !important; min-height: 40px !important; padding: 0 16px !important; border-radius: 999px !important; font-size: 14px !important; font-weight: 600 !important; border: 1px solid rgba(0, 0, 0, 0.12) !important; background: #f2f2f7 !important; color: #007aff !important; text-decoration: none !important; -webkit-tap-highlight-color: transparent !important; outline: none !important; }'
       ].join('\n');
       (document.head || document.documentElement).appendChild(style);
     }
@@ -248,31 +250,68 @@ const String _bingSerpCleanJs = r'''
         } catch (e) {}
       }, 80);
     };
+    var injectEmptyEngineSwitchers = function(noEl, q) {
+      try {
+        if (!noEl || typeof noEl.appendChild !== 'function') return;
+        if (typeof noEl.querySelector === 'function' && noEl.querySelector('.oc-bing-empty-switchers')) {
+          return;
+        }
+        var enc = encodeURIComponent(q);
+        var wrap = document.createElement('div');
+        wrap.className = 'oc-bing-empty-switchers';
+        var engines = [
+          { label: '必应国际', href: 'https://www.bing.com/search?q=' + enc + '&ensearch=1&setmkt=zh-SG&setlang=zh-Hans&oc_recover=1' },
+          { label: '百度', href: 'https://m.baidu.com/s?word=' + enc },
+          { label: 'Google', href: 'https://www.google.com/search?q=' + enc },
+          { label: 'DuckDuckGo', href: 'https://duckduckgo.com/?q=' + enc }
+        ];
+        for (var i = 0; i < engines.length; i++) {
+          var a = document.createElement('a');
+          a.className = 'oc-bing-empty-chip';
+          a.setAttribute('href', engines[i].href);
+          a.textContent = engines[i].label;
+          wrap.appendChild(a);
+        }
+        noEl.appendChild(wrap);
+        scheduleDarkRefresh();
+      } catch (e) {}
+    };
     var maybeRecoverNoResults = function() {
       try {
         if (!/^\/search\/?$/i.test(location.pathname || '')) return;
         if (document.readyState === 'loading') return;
         var curHref = String(location.href || '');
-        if (!curHref || window.__ocBingNoResRecoveredHref === curHref) return;
+        if (!curHref) return;
         var u = new URL(curHref);
         var q = (u.searchParams.get('q') || '').trim();
-        if (!q || u.searchParams.get('oc_recover') === '1') return;
+        if (!q) return;
         var resultsEl = document.getElementById('b_results');
         if (!resultsEl) return;
         if (resultsEl.querySelectorAll('li.b_algo').length > 0) return;
-        if (!resultsEl.querySelector('li.b_no')) return;
+        var noEl = resultsEl.querySelector('li.b_no');
+        if (!noEl) return;
+        if (u.searchParams.get('oc_recover') === '1') {
+          injectEmptyEngineSwitchers(noEl, q);
+          return;
+        }
+        if (window.__ocBingNoResRecoveredHref === curHref) return;
         var hasCnSwitch = Boolean(document.getElementById('est_switch'));
         var isCnHost = /^cn\.bing\.com$/i.test(location.hostname || '');
         var setMkt = (u.searchParams.get('setmkt') || '').toLowerCase();
         var mkt = (u.searchParams.get('mkt') || '').toLowerCase();
         if (isCnHost) {
-          if (u.searchParams.get('ensearch') === '1') return;
+          if (u.searchParams.get('ensearch') === '1') {
+            injectEmptyEngineSwitchers(noEl, q);
+            return;
+          }
         } else if (setMkt === 'en-us' && !hasCnSwitch && mkt !== 'zh-cn') {
+          injectEmptyEngineSwitchers(noEl, q);
           return;
         }
         var qKey = q.toLowerCase();
         try {
           if (window.sessionStorage && window.sessionStorage.getItem('__oc_bing_nores_q') === qKey) {
+            injectEmptyEngineSwitchers(noEl, q);
             return;
           }
           if (window.sessionStorage) {

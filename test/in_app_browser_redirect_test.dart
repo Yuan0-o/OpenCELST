@@ -533,6 +533,52 @@ void main() {
         normalizeBrowserInputUrl('OpenCELST 英语'),
         startsWith('https://www.bing.com/search?q='),
       );
+      expect(
+        browserSearchEngineFromId('bing_global'),
+        BrowserSearchEngine.bingGlobal,
+      );
+      expect(browserSearchEngineFromId('unknown'), BrowserSearchEngine.bing);
+      expect(
+        buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.bing),
+        'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
+      );
+      expect(
+        buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.bingGlobal),
+        'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&ensearch=1&setmkt=zh-SG&setlang=zh-Hans',
+      );
+      expect(
+        buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.baidu),
+        'https://m.baidu.com/s?word=%E8%B0%B7%E6%AD%8C',
+      );
+      expect(
+        buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.google),
+        'https://www.google.com/search?q=%E8%B0%B7%E6%AD%8C',
+      );
+      expect(
+        buildBrowserSearchUrl('谷歌', engine: BrowserSearchEngine.duckduckgo),
+        'https://duckduckgo.com/?q=%E8%B0%B7%E6%AD%8C',
+      );
+      expect(
+        normalizeBrowserInputUrl('flutter', engine: BrowserSearchEngine.google),
+        'https://www.google.com/search?q=flutter',
+      );
+      expect(
+        extractSearchQueryFromUrl('https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&mkt=zh-CN'),
+        '谷歌',
+      );
+      expect(
+        extractSearchQueryFromUrl('https://m.baidu.com/s?word=flutter'),
+        'flutter',
+      );
+      expect(
+        extractSearchQueryFromUrl('https://www.google.com/search?q=dart'),
+        'dart',
+      );
+      expect(
+        extractSearchQueryFromUrl('https://duckduckgo.com/?q=opencelst'),
+        'opencelst',
+      );
+      expect(extractSearchQueryFromUrl('https://opencelst.cv/changelog'), isNull);
       final decoded = decodeDataUrl('data:text/plain;base64,SGVsbG8=');
       expect(decoded, isNotNull);
       expect(decoded!.mimeType, 'text/plain');
@@ -1036,6 +1082,77 @@ void main() {
       expect(requestedUrl, 'https://www.bing.com/search?q=Gemini');
       expect(find.text('搜索结果：Gemini'), findsOneWidget);
     });
+
+    testWidgets(
+      'Start Page search engine chip persists and More menu re-runs query on new engine',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({});
+        InAppBrowserStore.instance.resetForTesting();
+        addTearDown(() => InAppBrowserStore.instance.resetForTesting());
+
+        String? requestedUrl;
+        final mockClient = MockClient((req) async {
+          requestedUrl = req.url.toString();
+          return http.Response.bytes(
+            utf8.encode(
+              '<html><head><title>Gemini - Search</title></head>'
+              '<body><h1>结果：Gemini</h1></body></html>',
+            ),
+            200,
+            headers: const {'content-type': 'text/html; charset=utf-8'},
+            request: req,
+          );
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: InAppBrowserScreen(
+              initialUrl: kBrowserHomeUrl,
+              useWebViewOverride: false,
+              httpClient: mockClient,
+            ),
+          ),
+        );
+        await settleBounded(tester);
+
+        await tester.tap(find.byKey(const Key('browser-engine-chip-bing_global')));
+        await settleBounded(tester);
+        expect(
+          InAppBrowserStore.instance.searchEngine,
+          BrowserSearchEngine.bingGlobal,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('browser-home-search-input')),
+          'Gemini',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('browser-home-search-submit')));
+        await settleBounded(tester);
+
+        expect(
+          requestedUrl,
+          'https://www.bing.com/search?q=Gemini&ensearch=1&setmkt=zh-SG&setlang=zh-Hans',
+        );
+
+        await tester.tap(find.byKey(const Key('chrome-more-menu-button')));
+        await settleBounded(tester);
+        await tester.tap(find.text('搜索引擎'));
+        await settleBounded(tester);
+        await tester.tap(find.byKey(const Key('browser-engine-option-google')));
+        await settleBounded(tester);
+
+        expect(
+          InAppBrowserStore.instance.searchEngine,
+          BrowserSearchEngine.google,
+        );
+        expect(requestedUrl, 'https://www.google.com/search?q=Gemini');
+      },
+    );
   });
 
   group('Web disables in-app browser', () {
@@ -1252,6 +1369,10 @@ void main() {
       expect(darkJs, contains('.b_scopebar ul::after'));
       expect(darkJs, contains('#progLoadGif'));
       expect(darkJs, contains('__ocRefreshDarkSurfaces'));
+      expect(darkJs, contains('#sb_form'));
+      expect(darkJs, contains('.b_serphb'));
+      expect(darkJs, contains('#b_icon_spyglass'));
+      expect(darkJs, contains('.oc-bing-empty-chip'));
 
       final lightJs = buildBrowserThemeSyncJs(isDark: false);
       expect(lightJs, contains('var isDark=false;'));

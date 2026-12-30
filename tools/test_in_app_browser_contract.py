@@ -182,8 +182,18 @@ class InAppBrowserContractTest(unittest.TestCase):
         self.assertIn("li.b_no", bing_js)
         self.assertIn("bing-no-results-recover", bing_js)
         self.assertIn("oc_recover", bing_js)
+        self.assertIn("oc-bing-empty-switchers", bing_js)
         self.assertNotIn("eval(", bing_js)
         self.assertNotIn("new Function", bing_js)
+
+        dl_dart_all = (ROOT / "lib/core/browser/in_app_browser_download.dart").read_text(encoding="utf-8")
+        self.assertIn("BrowserSearchEngine", dl_dart_all)
+        store_dart = (ROOT / "lib/core/browser/in_app_browser_store.dart").read_text(encoding="utf-8")
+        self.assertIn("setSearchEngine", store_dart)
+        theme_dart_all = (ROOT / "lib/core/browser/in_app_browser_theme.dart").read_text(encoding="utf-8")
+        self.assertIn(".b_serphb", theme_dart_all)
+        self.assertIn("#b_icon_spyglass", theme_dart_all)
+        self.assertNotIn("filter: invert", theme_dart_all)
 
         m_vp = re.search(r"const\s+String\s+_inAppViewportGuardJs\s*=\s*r'''([\s\S]*?)''';", wv_io)
         self.assertIsNotNone(m_vp, "Could not extract _inAppViewportGuardJs from in_app_web_view_io.dart")
@@ -211,11 +221,44 @@ const assert = require('assert');
 const vm = require('vm');
 const scriptSrc = process.argv[1];
 
-function runScenario({ href, readyState, algoCount, hasNoRes, hasEstSwitch, withBridge = true }) {
+function runScenario({ href, readyState, algoCount, hasNoRes, hasEstSwitch, withBridge = true, domNoEl = false }) {
   const posted = [];
   const replaced = [];
   const store = new Map();
   const parsed = new URL(href);
+  const appendedToNo = [];
+  const makeEl = (tag) => {
+    const children = [];
+    const attrs = {};
+    return {
+      tagName: String(tag || 'div').toUpperCase(),
+      className: '',
+      id: '',
+      textContent: '',
+      style: {},
+      children,
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] || null; },
+      appendChild(child) { children.push(child); },
+      querySelector(sel) {
+        if (sel === '.oc-bing-empty-switchers') {
+          return children.find((c) => c.className === 'oc-bing-empty-switchers') || null;
+        }
+        return null;
+      },
+    };
+  };
+  const noEl = domNoEl
+    ? {
+        appendChild(child) { appendedToNo.push(child); },
+        querySelector(sel) {
+          if (sel === '.oc-bing-empty-switchers') {
+            return appendedToNo.find((c) => c.className === 'oc-bing-empty-switchers') || null;
+          }
+          return null;
+        },
+      }
+    : {};
   const resultsEl = {
     style: {},
     querySelectorAll(sel) {
@@ -223,7 +266,7 @@ function runScenario({ href, readyState, algoCount, hasNoRes, hasEstSwitch, with
       return [];
     },
     querySelector(sel) {
-      if (sel === 'li.b_no') return hasNoRes ? {} : null;
+      if (sel === 'li.b_no') return hasNoRes ? noEl : null;
       return null;
     },
   };
@@ -242,7 +285,7 @@ function runScenario({ href, readyState, algoCount, hasNoRes, hasEstSwitch, with
     body: null,
     getElementById(id) { return elements[id] || null; },
     querySelectorAll() { return []; },
-    createElement() { return { id: '', textContent: '', style: {} }; },
+    createElement: makeEl,
   };
   const location = {
     href,
@@ -274,7 +317,7 @@ function runScenario({ href, readyState, algoCount, hasNoRes, hasEstSwitch, with
   vm.runInNewContext(scriptSrc, ctx);
   // Re-run once more to confirm duplicate-fire guard.
   vm.runInNewContext(scriptSrc, ctx);
-  return { posted, replaced };
+  return { posted, replaced, appendedToNo };
 }
 
 // 1. Triggers exactly once on www.bing.com no-results page with #est_switch.
@@ -333,6 +376,20 @@ assert.strictEqual(
   s5.replaced[0],
   'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
 );
+
+// 6. Injects 4 fallback engine switcher links once when oc_recover=1 still renders li.b_no.
+const s6 = runScenario({
+  href: 'https://www.bing.com/search?q=%E8%B0%B7%E6%AD%8C&setmkt=en-US&setlang=zh-Hans&oc_recover=1',
+  readyState: 'complete',
+  algoCount: 0,
+  hasNoRes: true,
+  hasEstSwitch: false,
+  domNoEl: true,
+});
+assert.strictEqual(s6.posted.length, 0);
+assert.strictEqual(s6.appendedToNo.length, 1);
+assert.strictEqual(s6.appendedToNo[0].className, 'oc-bing-empty-switchers');
+assert.strictEqual(s6.appendedToNo[0].children.length, 4);
 """
             proc = subprocess.run(
                 [node, "-e", harness, bing_js],

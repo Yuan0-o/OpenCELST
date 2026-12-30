@@ -489,6 +489,7 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _omniboxController = TextEditingController(text: _displayUrl(_currentUrl));
     _omniboxFocus.addListener(_handleOmniboxFocusChanged);
     _homeSearchFocus.addListener(_handleHomeSearchFocusChanged);
+    InAppBrowserStore.instance.addListener(_handleBrowserStoreChanged);
     unawaited(InAppBrowserStore.instance.ensureLoaded());
 
     if (isOnlineAssessmentUrl(_currentUrl)) {
@@ -516,12 +517,17 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     _homeSearchFocus.removeListener(_handleHomeSearchFocusChanged);
     _homeSearchFocus.dispose();
     _homeSearchController.dispose();
+    InAppBrowserStore.instance.removeListener(_handleBrowserStoreChanged);
     for (final token in _cancelTokens.values) {
       token.cancel();
     }
     _cancelTokens.clear();
     _downloadsVersion.dispose();
     super.dispose();
+  }
+
+  void _handleBrowserStoreChanged() {
+    if (mounted) setState(() {});
   }
 
   void _handleHomeSearchFocusChanged() {
@@ -583,7 +589,10 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
   }
 
   void _submitOmnibox(String rawInput) {
-    final normalized = normalizeBrowserInputUrl(rawInput);
+    final normalized = normalizeBrowserInputUrl(
+      rawInput,
+      engine: InAppBrowserStore.instance.searchEngine,
+    );
     _omniboxFocus.unfocus();
     if (normalized.isEmpty) return;
     unawaited(_navigateTo(normalized));
@@ -1639,6 +1648,67 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
     }
   }
 
+  void _showSearchEngineSheet() {
+    final currentEngine = InAppBrowserStore.instance.searchEngine;
+    showCelstSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
+          ),
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                IosSpacing.s16,
+                0,
+                IosSpacing.s16,
+                IosSpacing.s20,
+              ),
+              child: CelstGroupedList(
+                dividerIndent: 20,
+                children: [
+                  for (final engine in BrowserSearchEngine.values)
+                    CelstGroupedRow(
+                      key: Key('browser-engine-option-${engine.id}'),
+                      title: engine.label,
+                      trailing: engine == currentEngine
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: p.accent,
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        unawaited(
+                          InAppBrowserStore.instance.setSearchEngine(engine),
+                        );
+                        final activeQuery = extractSearchQueryFromUrl(_currentUrl);
+                        if (activeQuery != null) {
+                          unawaited(
+                            _navigateTo(
+                              buildBrowserSearchUrl(
+                                activeQuery,
+                                engine: engine,
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showMoreMenuSheet() {
     final canToggleDesktop =
         _useWebView && (_activeTab?.webCtrl ?? _webCtrl)?.setDesktopMode != null;
@@ -1680,6 +1750,20 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                 onTap: () {
                   Navigator.of(ctx).pop();
                   unawaited(_reload());
+                },
+              ),
+              CelstGroupedRow(
+                icon: Icons.travel_explore_rounded,
+                iconBg: p.accent,
+                title: '搜索引擎',
+                trailing: Text(
+                  InAppBrowserStore.instance.searchEngine.label,
+                  style: IosText.subheadline(color: p.secondaryLabel),
+                ),
+                showChevron: true,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _showSearchEngineSheet();
                 },
               ),
               CelstGroupedRow(
@@ -2578,7 +2662,17 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: IosSpacing.s32),
+                    const SizedBox(height: IosSpacing.s16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final engine in BrowserSearchEngine.values)
+                          _buildSearchEngineChip(p, engine),
+                      ],
+                    ),
+                    const SizedBox(height: IosSpacing.s24),
                     // Quick access learning shortcuts
                     Padding(
                       padding: const EdgeInsets.only(left: 4, bottom: 10),
@@ -2736,6 +2830,48 @@ class _InAppBrowserScreenState extends State<InAppBrowserScreen> {
           );
         },
       );
+  }
+
+  Widget _buildSearchEngineChip(CelstPalette p, BrowserSearchEngine engine) {
+    final selected = InAppBrowserStore.instance.searchEngine == engine;
+    return PressableScale(
+      child: GestureDetector(
+        key: Key('browser-engine-chip-${engine.id}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => unawaited(InAppBrowserStore.instance.setSearchEngine(engine)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(
+            widthFactor: 1.0,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              padding: const EdgeInsets.symmetric(
+                horizontal: IosSpacing.s16,
+                vertical: IosSpacing.s8,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(IosRadius.capsule),
+                color: selected
+                    ? p.accent.withValues(alpha: p.isDark ? 0.28 : 0.14)
+                    : p.tertiaryFill,
+                border: Border.all(
+                  color: selected ? p.accent : p.borderSubtle,
+                  width: selected ? 1.2 : 0.7,
+                ),
+              ),
+              child: Text(
+                engine.label,
+                style: IosText.footnote(
+                  color: selected ? p.accent : p.secondaryLabel,
+                ).copyWith(
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildShortcutTile(

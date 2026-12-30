@@ -3,6 +3,71 @@ import 'dart:typed_data';
 
 import '../navigation/online_assessment_router.dart';
 
+enum BrowserSearchEngine {
+  bing(id: 'bing', label: '必应'),
+  bingGlobal(id: 'bing_global', label: '必应国际'),
+  baidu(id: 'baidu', label: '百度'),
+  google(id: 'google', label: 'Google'),
+  duckduckgo(id: 'duckduckgo', label: 'DuckDuckGo');
+
+  final String id;
+  final String label;
+
+  const BrowserSearchEngine({required this.id, required this.label});
+}
+
+BrowserSearchEngine browserSearchEngineFromId(String? id) {
+  final clean = (id ?? '').trim().toLowerCase();
+  for (final engine in BrowserSearchEngine.values) {
+    if (engine.id == clean) return engine;
+  }
+  return BrowserSearchEngine.bing;
+}
+
+String buildBrowserSearchUrl(
+  String query, {
+  BrowserSearchEngine engine = BrowserSearchEngine.bing,
+}) {
+  final encoded = Uri.encodeQueryComponent(query.trim());
+  switch (engine) {
+    case BrowserSearchEngine.bing:
+      return 'https://www.bing.com/search?q=$encoded';
+    case BrowserSearchEngine.bingGlobal:
+      return 'https://www.bing.com/search?q=$encoded&ensearch=1&setmkt=zh-SG&setlang=zh-Hans';
+    case BrowserSearchEngine.baidu:
+      return 'https://m.baidu.com/s?word=$encoded';
+    case BrowserSearchEngine.google:
+      return 'https://www.google.com/search?q=$encoded';
+    case BrowserSearchEngine.duckduckgo:
+      return 'https://duckduckgo.com/?q=$encoded';
+  }
+}
+
+String? extractSearchQueryFromUrl(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final host = uri.host.toLowerCase();
+  final path = uri.path.toLowerCase();
+  String? rawQuery;
+  if ((host == 'bing.com' || host.endsWith('.bing.com')) &&
+      (path == '/search' || path == '/search/')) {
+    rawQuery = uri.queryParameters['q'];
+  } else if ((host == 'google.com' ||
+          host.endsWith('.google.com') ||
+          host.contains('.google.')) &&
+      (path == '/search' || path == '/search/')) {
+    rawQuery = uri.queryParameters['q'];
+  } else if ((host == 'duckduckgo.com' || host.endsWith('.duckduckgo.com')) &&
+      (path.isEmpty || path == '/')) {
+    rawQuery = uri.queryParameters['q'];
+  } else if ((host == 'baidu.com' || host.endsWith('.baidu.com')) &&
+      (path == '/s' || path == '/s/')) {
+    rawQuery = uri.queryParameters['word'] ?? uri.queryParameters['wd'];
+  }
+  final clean = rawQuery?.trim() ?? '';
+  return clean.isEmpty ? null : clean;
+}
+
 enum BrowserDownloadStatus {
   pending,
   downloading,
@@ -458,7 +523,10 @@ String formatByteSize(int bytes) {
   return '${gb.toStringAsFixed(2)} GB';
 }
 
-String normalizeBrowserInputUrl(String input) {
+String normalizeBrowserInputUrl(
+  String input, {
+  BrowserSearchEngine engine = BrowserSearchEngine.bing,
+}) {
   final trimmed = input.trim();
   if (trimmed.isEmpty) return '';
 
@@ -484,8 +552,7 @@ String normalizeBrowserInputUrl(String input) {
     }
   }
 
-  final encoded = Uri.encodeQueryComponent(trimmed);
-  return 'https://www.bing.com/search?q=$encoded';
+  return buildBrowserSearchUrl(trimmed, engine: engine);
 }
 
 ({String mimeType, Uint8List bytes})? decodeDataUrl(String dataUrl) {

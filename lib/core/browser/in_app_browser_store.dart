@@ -46,6 +46,7 @@ class InAppBrowserStore extends ChangeNotifier {
   static const String _historyKey = 'opencelst_browser_history_v1';
   static const String _downloadsKey = 'opencelst_browser_downloads_v1';
   static const String _retentionKey = 'opencelst_browser_retention_v1';
+  static const String _searchEngineKey = 'opencelst_browser_search_engine_v1';
   static const int _maxHistory = 300;
   static const int _maxDownloads = 100;
 
@@ -54,12 +55,14 @@ class InAppBrowserStore extends ChangeNotifier {
   final Map<String, BrowserDownloadCancellationToken> _tokens = {};
   final Map<String, BrowserDownloadRequest> _requests = {};
   String _retentionPolicy = 'all'; // default: save all
+  BrowserSearchEngine _searchEngine = BrowserSearchEngine.bing;
   bool _loaded = false;
   int _seq = 0;
 
   List<BrowserHistoryEntry> get history => List.unmodifiable(_history);
   List<BrowserDownloadItem> get downloads => List.unmodifiable(_downloads);
   String get retentionPolicy => _retentionPolicy;
+  BrowserSearchEngine get searchEngine => _searchEngine;
 
   @visibleForTesting
   void resetForTesting() {
@@ -71,6 +74,7 @@ class InAppBrowserStore extends ChangeNotifier {
     _history.clear();
     _downloads.clear();
     _retentionPolicy = 'all';
+    _searchEngine = BrowserSearchEngine.bing;
     _loaded = false;
     _seq = 0;
   }
@@ -84,6 +88,9 @@ class InAppBrowserStore extends ChangeNotifier {
       if (ret != null && ret.isNotEmpty) {
         _retentionPolicy = ret;
       }
+      _searchEngine = browserSearchEngineFromId(
+        prefs.getString(_searchEngineKey),
+      );
       final rawHist = prefs.getString(_historyKey);
       if (rawHist != null && rawHist.isNotEmpty) {
         final decoded = jsonDecode(rawHist);
@@ -117,6 +124,7 @@ class InAppBrowserStore extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_retentionKey, _retentionPolicy);
+      await prefs.setString(_searchEngineKey, _searchEngine.id);
       await prefs.setString(
         _historyKey,
         jsonEncode(_history.take(_maxHistory).map((e) => e.toJson()).toList()),
@@ -130,6 +138,13 @@ class InAppBrowserStore extends ChangeNotifier {
 
   Future<void> setRetentionPolicy(String policy) async {
     _retentionPolicy = policy;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setSearchEngine(BrowserSearchEngine engine) async {
+    if (_searchEngine == engine) return;
+    _searchEngine = engine;
     notifyListeners();
     await _persist();
   }
