@@ -278,5 +278,26 @@
       "It was from Tom. In the letter, Tom said he was very grateful because the teacher got him out of an embarrassing situation."
     ],
     "sampleAnswer": "Tom was a primary school student. One day, he found a fancy watch at a corner of the school playground. He had seen his classmate Peter wear a watch like this. Tom thought Peter might had lost it when he was playing soccer. Then he headed for the classroom and wanted to give the watch back to Peter. The moment he entered the classroom, he saw Peter crying to the teacher that someone had stolen his watch. The teacher asked the class if anyone had seen Peter's watch. Tom didn't answer because he didn't know what to say. He felt worried that others might think he was the thief. Then the teacher told all the students to write a note of comfort to Peter and put it into the box under the teacher's desk. Anyone who happened to find the watch should put it together with the note into the box. Every student did what the teacher said. The teacher checked the box and found the watch in it. Years later, the teacher received a letter. It was from Tom. In the letter, Tom said he was very grateful because the teacher got him out of an embarrassing situation."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

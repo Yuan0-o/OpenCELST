@@ -1058,9 +1058,83 @@ PY_STAMP
     run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data/online_bank" 2>/dev/null || true
   fi
 
+  REARRANGE_STAMP="${REPO_DIR}/server/data/.r2_partb_rearrange_v1.json"
+  if [ ! -f "${REARRANGE_STAMP}" ] && [ -f "${REPO_DIR}/tools/rearrange_r2_papers.py" ]; then
+    echo "[r2-rearrange] Running one-shot rearrangement of local + R2 exercise ZIPs to canonical Part B spec ..."
+    run_priv env REPO_DIR="$REPO_DIR" PY_AIGEN_BIN="$PY_AIGEN_BIN" REARRANGE_STAMP="$REARRANGE_STAMP" python3 - <<'PY_RR'
+import datetime as _dt, json, os, subprocess, sys
+from pathlib import Path
+
+repo_dir = Path(os.environ["REPO_DIR"])
+py_bin = os.environ["PY_AIGEN_BIN"]
+stamp_path = Path(os.environ["REARRANGE_STAMP"])
+env = dict(os.environ)
+for env_file in (Path("/etc/opencelst/secrets.env"), repo_dir / "server" / ".env"):
+    if not env_file.is_file():
+        continue
+    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k = k.strip().removeprefix("export ").strip()
+        if k in (
+            "R2_ACCOUNT_ID",
+            "R2_ACCESS_KEY_ID",
+            "R2_SECRET_ACCESS_KEY",
+            "R2_BUCKET",
+            "R2_PUBLIC_BASE_URL",
+            "CF_API_TOKEN",
+            "CI_CF_API_TOKEN",
+            "CF_ZONE_ID",
+            "CI_CF_ZONE_ID",
+        ) and not env.get(k):
+            env[k] = v.strip().strip('"').strip("'")
+
+cmd = [
+    py_bin,
+    str(repo_dir / "tools" / "rearrange_r2_papers.py"),
+    "--apply",
+    "--purge-cf",
+    "--data-dir",
+    str(repo_dir / "server" / "data"),
+    "--generated-dir",
+    str(repo_dir / "server" / "generated_papers"),
+]
+res = subprocess.run(cmd, env=env, check=False)
+if res.returncode != 0:
+    raise SystemExit(f"rearrange_r2_papers.py exited with code {res.returncode}")
+
+payload = {
+    "version": 1,
+    "completed_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+stamp_path.parent.mkdir(parents=True, exist_ok=True)
+tmp = stamp_path.with_suffix(".json.tmp")
+tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+os.chmod(tmp, 0o644)
+os.replace(tmp, stamp_path)
+print(f"[r2-rearrange OK] {json.dumps(payload, ensure_ascii=False)}", flush=True)
+PY_RR
+    if [ -n "${TARGET_OWNER}" ] && [ "${TARGET_OWNER}" != "root" ] && id "${TARGET_OWNER}" >/dev/null 2>&1; then
+      run_priv chown -R "${TARGET_OWNER}:${TARGET_OWNER}" "${REPO_DIR}/server/data" "${REPO_DIR}/server/generated_papers" 2>/dev/null || true
+    fi
+  fi
+
   python3 - <<'PY'
-import json, urllib.request
+import io, json, urllib.request, zipfile
 base = "http://127.0.0.1:8000"
+
+# Verify real paper audio proxy serves partB (not mistaking 'a' in 'partb' for partA)
+try:
+    with urllib.request.urlopen(f"{base}/api/media/paper-audio/2023-A/partB", timeout=30) as r:
+        partb_bytes = r.read()
+        assert r.status == 200, f"paper-audio 2023-A/partB HTTP {r.status}"
+        assert len(partb_bytes) > 100 * 1024, f"paper-audio 2023-A/partB too small: {len(partb_bytes)} B"
+    print(f"[paper-audio OK] 2023-A/partB size={len(partb_bytes)}", flush=True)
+except Exception as exc:
+    raise AssertionError(f"paper-audio 2023-A/partB check failed: {exc}") from exc
+
 expected_prefixes = {
     "full": {f"bank-{i:03d}" for i in range(1, 21)},
     "part_a": {f"bank-{i:03d}-part_a" for i in range(1, 21)},
@@ -1094,6 +1168,27 @@ print(f"[exercises verify] total={len(all_items)} sections={sec_counts} r2={r2_c
 for sec, cnt in sec_counts.items():
     assert cnt >= 20, f"/api/exercises section={sec} expected >=20 items, got {cnt}"
 assert not stale_old, f"stale online-2026-12-29-* items still present: {stale_old[:10]}"
+
+# Sample-verify canonical Part B spec inside live R2 ZIPs (1 bank + 1 non-bank AI ZIP if present)
+sample_ids = ["bank-001"]
+ai_sample = next((str(it.get("id")) for it in all_items if not str(it.get("id") or "").startswith("bank-") and str(it.get("section") or "") in ("all", "part_b")), None)
+if ai_sample:
+    sample_ids.append(ai_sample)
+for sid in sample_ids:
+    req = urllib.request.Request(f"{base}/api/exercises/{sid}/download", headers={"User-Agent": "OpenCELST-Deploy-Verify/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        zdata = r.read()
+    with zipfile.ZipFile(io.BytesIO(zdata), "r") as z:
+        m = json.loads(z.read("manifest.json").decode("utf-8"))
+    flow = m.get("flow") or {}
+    assert flow.get("partBReplyPlayCount") == 2 and flow.get("partBReplyGapMs") == 5000, f"{sid} bad reply flow: {flow}"
+    assert flow.get("partBAnsPlayCount") == 2 and flow.get("partBAnsGapMs") == 5000, f"{sid} bad ans flow: {flow}"
+    pb = m.get("partB") or {}
+    for q in pb.get("threeQuestions") or []:
+        assert q.get("replyPlayCount") == 2 and q.get("replyGapMs") == 5000, f"{sid} bad 3Q item: {q}"
+    for a in pb.get("fiveAnswers") or []:
+        assert a.get("questionPlayCount") == 2 and a.get("questionGapMs") == 5000 and a.get("includesLeadIn") is False, f"{sid} bad 5A item: {a}"
+    print(f"[r2-zip verify OK] {sid} size={len(zdata)}", flush=True)
 PY
 )
 

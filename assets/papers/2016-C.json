@@ -284,5 +284,26 @@
       "Knowing her mom had been working on it for two weeks, Mary felt ashamed that she shouldn't have taken the money. In tears, she told her mom the truth and promised she would not do such a thing again."
     ],
     "sampleAnswer": "Mary loved dolls very much, but she didn't have one. She asked her mom to buy her one many times, but she was refused, because her mom had to support the family. Before Mary's birthday, Mary tried to talk to her mom again that her friends all have their own dolls. Her mom said nothing, which made Mary very upset. At night, Mary put her hand into her mom's purse, took out some money and hided them. The next morning, Mary was excited, because she would buy herself a doll. But at breakfast, she saw a beautiful doll on the table. Her mom said to her happy birthday and told her she made the doll for her. After knowing what her mom did for her, Mary felt very ashamed. She told her mom the truth and promised she would not do that again."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

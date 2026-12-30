@@ -275,5 +275,26 @@
       "Much to his surprise, Tom had great fun there - maybe no less fun than in the theme park. More importantly, seeing Grandma's excitement and happiness, Tom was glad that Grandma was back to her own theme park."
     ],
     "sampleAnswer": "Tom's family went on a tour every year. They voted on the family tour's destination. This year, Tom hoped to go to a theme park in a big southern city. He thought he would get all the votes like last year. However, this time, most votes went to Grandma's choice - her hometown, a small village. Tom didn't want to go and complained that his idea was not valued. Father said, \"We must respect the result of the vote.\" Feeling that it was impossible to persuade the family to change the destination, he thought maybe he could make Grandma give up the tour herself. The day before the tour, when Grandma was busy packing, Tom lied to Grandma that he was not feeling very well. Grandma stopped the packing, hesitated a moment and told Tom that she would stay to look after him. Seeing Grandma's worries about him, Tom felt ashamed of his trick and said sorry to Grandma. The next day, the whole family left for Grandma's hometown. Much to his surprise, Tom had great fun there - maybe no less fun than in the theme park. More importantly, seeing Grandma's excitement and happiness, Tom was glad that Grandma was back to her own theme park."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

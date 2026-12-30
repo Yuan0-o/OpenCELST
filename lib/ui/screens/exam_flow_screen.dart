@@ -1481,6 +1481,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           await _enterStage(_Stage.aRecord);
         case _Stage.aRecord:
           _partAAudio = await _recorder.stop();
+          _player.markAudioSessionDirty();
           if (_section == ExamSection.partA) {
             await _enterStage(_Stage.grading);
           } else {
@@ -1512,6 +1513,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.bAskRecord:
           final item = paper.partB.threeQuestions[_bIndex];
           final rec = await _recorder.stop();
+          _player.markAudioSessionDirty();
           _partBItems.add(RecordedOpenItem(
             label: '三问 第 ${_bIndex + 1} 题',
             taskType: '角色扮演-提问',
@@ -1570,6 +1572,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         case _Stage.bAnsRecord:
           final item = paper.partB.fiveAnswers[_bIndex];
           final rec = await _recorder.stop();
+          _player.markAudioSessionDirty();
           _partBItems.add(RecordedOpenItem(
             label: '五答 第 ${_bIndex + 1} 题',
             taskType: '角色扮演-盲听回答',
@@ -1606,6 +1609,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           await _enterStage(_Stage.cRecord);
         case _Stage.cRecord:
           final rec = await _recorder.stop();
+          _player.markAudioSessionDirty();
           _partCItem = RecordedOpenItem(
             label: 'Part C 故事复述',
             taskType: '故事复述',

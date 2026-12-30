@@ -272,5 +272,26 @@
       "Tom was surprised to find it was Mary. She was coming in, carrying a bag of rice. She had been doing the same thing, taking her rice and adding it to Tom's pile."
     ],
     "sampleAnswer": "Tom and Mary were brother and sister. They lived in the same village. Tom had many children to feed and Mary also had a big family to raise. They worked very hard every day on their farms. They were poor but both lived a happy life. One year, there was little rain and the rice did not grow well. They got the smallest harvest ever. At night, Tom could not sleep, worrying that Mary might not have enough food to survive the long winter. He got up and went to his farm house while he filled the bag with rice. Then he went to Mary's house and secretly add the rice to her pile. Every night, when every one was asleep, Tom did the same thing. After two weeks, Tom noticed something strange. His pile did not seem to be any smaller. He decided to find out what had happened. One midnight, he hid himself in the farm house and waited. After a while, a shadow appeared. Tom was surprised to find it was Mary. She was coming in, carrying a bag of rice. She had been doing the same thing, taking her rice and adding it to Tom's pile."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -265,5 +265,26 @@
       "An art gallery offered to buy the painting but Mary refused. She rushed to the shop and gave it to Tom as a thank-you gift."
     ],
     "sampleAnswer": "Mary was a young student who had a great passion for painting. One day, she entered a nearby shop and picked up a box of paints, but she was hesitant to buy them because she didn't have enough money. The shop owner, Tom, noticed her hesitation and asked if he could help. Mary explained that she wanted the paints but didn't have enough money. Tom knew about Mary's dream of becoming an artist and realized that her parents couldn't support her financially. So, he came up with an idea to help her. To preserve her pride, he suggested that Mary use her paintings to exchange for the paints she needed. Mary was overjoyed and agreed. She quickly went home and fetched her best works to show to Tom. Tom appreciated Mary's artwork and gave her the box of paints. After that day, Mary would bring her paintings to the shop whenever she needed more paints. Thanks to Tom's help, she could continue painting, and her skills improved significantly. Two years later, one of Mary's paintings won first prize in an art competition. A gallery offered to buy the painting, but Mary refused. Instead, she went to Tom's shop and presented it to him as a token of gratitude for his unwavering support."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

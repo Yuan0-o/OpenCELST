@@ -3460,6 +3460,48 @@ Welcome to CELST.
       expect(realPaper.effectiveQuestionIncludesLeadIn(legacyCompositeQ), isTrue);
       expect(realPaper.effectiveQuestionPlayCount(legacyCompositeQ), 1);
 
+      // Validator rejects invalid replyGapMs / questionGapMs / includesLeadIn
+      final invalidPartBManifest = Map<String, dynamic>.from(manifest)
+        ..['partB'] = {
+          ...(manifest['partB'] as Map<String, dynamic>),
+          'threeQuestions': List.generate(
+            3,
+            (i) => {
+              'promptZh': '问 ${i + 1}',
+              'computerReplyAudio': 'media/partB/reply${i + 1}.mp3',
+              'computerReplyTranscript': 'Reply ${i + 1}.',
+              'replyPlayCount': 2,
+              'replyGapMs': i == 0 ? -10 : 5000,
+            },
+          ),
+        };
+      final invalidPartBBytes = utf8.encode(jsonEncode(invalidPartBManifest));
+      final invalidPartBArchive = Archive()
+        ..addFile(ArchiveFile('manifest.json', invalidPartBBytes.length, invalidPartBBytes));
+      for (final path in [
+        'media/partB/dialogue.mp3',
+        'media/partB/reply1.mp3',
+        'media/partB/reply2.mp3',
+        'media/partB/reply3.mp3',
+        'media/partB/question1.mp3',
+        'media/partB/question2.mp3',
+        'media/partB/question3.mp3',
+        'media/partB/question4.mp3',
+        'media/partB/question5.mp3',
+        'media/partC/story.mp3',
+        'media/prompts/partA_prep.mp3',
+        'media/partA/video.mp4',
+      ]) {
+        invalidPartBArchive.addFile(ArchiveFile(path, fakeAudio.length, fakeAudio));
+      }
+      expect(
+        () => PaperRepository.importFromZipBytes(
+          Uint8List.fromList(ZipEncoder().encode(invalidPartBArchive)),
+          fileName: 'bad-gap.zip',
+        ),
+        throwsFormatException,
+      );
+
       // Missing custom prompt file rejected
       final badArchive = Archive();
       badArchive.addFile(ArchiveFile('manifest.json', mBytes.length, mBytes));

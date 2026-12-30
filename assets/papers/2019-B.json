@@ -268,5 +268,26 @@
       "He praised Tom for his bravery. He told Tom that they were hiring new members for their team and asked if he would like to join them. Tom was happy to take this job."
     ],
     "sampleAnswer": "Tom was a young man from the south. He just moved to the city and was looking for a job. One day, when Tom was walking on the street, he saw a house on fire. Strong smokes coming out of its window. Crowds of people gathered there trying to help. But the firemen had not yet arrived. Suddenly, Tom heard a baby crying from inside the house. Without hesitation, Tom dashed into the house in search of the baby. Minutes later, he came out, carrying the baby in his arms. Tom thought that there might be other people inside the burning house. He went back and searched from door to door. In one room, he saw an old lady lying unconscious on the floor. Tom immediately carried her on his back and hurried out. At this moment, the fire engines came. Together with the firemen, Tom helped put out the fire. The head of the fireman was very impressed by Tom's courage and good deeds. He praised Tom for his bravery. He told Tom that they were hiring new members for their team and asked if he would like to join them. Tom was happy to take this job."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -275,5 +275,26 @@
       "On the card, he wrote: \"From your friend on the line.\" He then put them in a parcel and sent it to Mary."
     ],
     "sampleAnswer": "Tom worked in the local post office and his job was to check for lost parcels. One day, he received a phone call from a little girl named Mary who was looking for her parcel. When Tom asked for the checking number, Mary said she didn't have one. Tom was confused and asked if she knew who sent the parcel, but Mary didn't know. Tom thought Mary was playing a trick, but then he heard her crying because all her neighbors were receiving parcels and she didn't have one. Tom decided to have a chat with Mary to calm her down. He learned that Mary's family had recently moved here and she was feeling lonely. She was expecting holiday gifts from friends, just like her neighbors. To make Mary feel better, Tom told her that he needed her name and address for a double check and asked her to wait. After a short while, Tom told Mary that he had found her parcel. Later that day, Tom bought some chocolates and a card for Mary. On the card, he wrote: \"From your friend on the line.\" He then put them in a parcel and sent it to Mary to brighten her day. (\"浪哥英语\"公众号首发，其他公众号均为转载)"
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -269,5 +269,26 @@
       "Now Mary knew that her parents had never forgotten her birthday. It was this moment that Mary felt it was a happy birthday."
     ],
     "sampleAnswer": "Mary was upset recently. It started when her baby brother Tom was born and it took away all her parents' attention. Today was Mary's twelfth birthday. But for most of the day, Mary thought it the worst birthday. Her bad day began at breakfast. When her parents found Tom having a fever, they became very worried and spent the whole morning taking care of him. Till Mary left for school, neither of her parents mentioned anything about her birthday. What's worse, at lunchtime, Mary did not find her lunchbox in her bag. \"Mom must have forgotten my lunchbox,\" She said to herself. In the evening, when Mary was back home, she opened the front door, only to find the house quiet. She thought her parents must have been staying in the hospital with Tom and forgotten her birthday. Mary felt so disappointed that she almost cried. Just then there was a burst of voices. \"Surprise!\" Her parents jumped out, taking out a big birthday cake and singing the birthday song. Even Tom was wearing a tiny party hat. Now Mary knew that her parents had never forgotten her birthday. It was this moment that Mary felt it was a happy birthday."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

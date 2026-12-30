@@ -265,5 +265,26 @@
       "Every drawing was well kept and marked with the date when Tom drew it. Tom felt deeply touched and gave his grandma a big hug."
     ],
     "sampleAnswer": "When Tom was a little boy, he loved drawing very much and always wanted to draw perfect pictures. If he felt bad about his drawings, he'd roll them up and throw them into the dustbin. Whenever this happened, his grandma would come to him and encourage him to try again. Years went by, Tom was now a famous painter whose works were collected by many art galleries across the country. One day Tom received a letter from a well-known art gallery, saying that the gallery was going to hold an exhibition to show how Tom grew from a young learner to a famous painter. So they needed Tom's earlier works. Tom likes this idea. He searched the house for the works he had completed as a boy. He found a several pieces of his works but not enough for the exhibition. Tom felt upset. Knowing this, his grandma asked Tom to go down to the basement with her. She showed him a huge box. Tom opened it. Inside the box were drawings he threw away in the past. Every drawing was well kept and marked with the date when Tom drew it. Tom felt deeply touched and gave his grandma a big hug."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -74,6 +74,44 @@ class CheckTest(unittest.TestCase):
             m["partC"]["keywords"] = ["k"] * n
             self.assertTrue(apg.check(m, ["x"]))
 
+    def test_normalize_standard_part_b_manifest_enforces_2x_5s_and_strips_lead_in(self):
+        m = manifest()
+        m["partB"]["threeQuestions"] = [
+            {"promptZh": f"p{i}", "computerReplyTranscript": f"r{i}"} for i in range(1, 4)
+        ]
+        m["partB"]["fiveAnswers"] = [{"questionEn": f"q{i}"} for i in range(1, 6)]
+        m["flow"] = {"partAPrepSec": 60, "partBAnsPlayCount": 1, "partBReplyGapMs": 2700}
+        m["partB"]["fiveAnswers"][0]["questionEn"] = (
+            "Please get ready to answer the first question. When did Tom arrive?"
+        )
+        m["partB"]["fiveAnswers"][1]["questionEn"] = (
+            "Now please get ready to answer the second question: Where did Mary go?"
+        )
+        m["partB"]["fiveAnswers"][1]["includesLeadIn"] = True
+        m["partB"]["fiveAnswers"][1]["questionPlayCount"] = 1
+        m["partB"]["threeQuestions"][0]["replyPlayCount"] = 1
+        m["partB"]["threeQuestions"][0]["replyGapMs"] = 2700
+
+        apg.normalize_standard_part_b_manifest(m, include_part_b=True)
+
+        self.assertEqual(m["flow"], apg.CANONICAL_FLOW)
+        self.assertEqual(m["partB"]["dialoguePlayCount"], 1)
+        for i, q in enumerate(m["partB"]["threeQuestions"], 1):
+            self.assertEqual(q["computerReplyAudio"], f"media/partB/reply{i}.mp3")
+            self.assertEqual(q["prepareSec"], 20)
+            self.assertEqual(q["recordSec"], 10)
+            self.assertEqual(q["replyPlayCount"], 2)
+            self.assertEqual(q["replyGapMs"], 5000)
+        for i, q in enumerate(m["partB"]["fiveAnswers"], 1):
+            self.assertEqual(q["questionAudio"], f"media/partB/question{i}.mp3")
+            self.assertEqual(q["prepareSec"], 10)
+            self.assertEqual(q["recordSec"], 10)
+            self.assertEqual(q["questionPlayCount"], 2)
+            self.assertEqual(q["questionGapMs"], 5000)
+            self.assertIs(q["includesLeadIn"], False)
+        self.assertEqual(m["partB"]["fiveAnswers"][0]["questionEn"], "When did Tom arrive?")
+        self.assertEqual(m["partB"]["fiveAnswers"][1]["questionEn"], "Where did Mary go?")
+
 
 class CliFailoverTest(unittest.TestCase):
     def test_spark_primary_ignores_legacy_gemini_and_coarena(self):

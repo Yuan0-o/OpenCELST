@@ -271,5 +271,26 @@
       "Then she made a decision. She put the doll down and rang to the address on the ID card. The woman cried with joy and relief as she got her wallet back."
     ],
     "sampleAnswer": "Mary stared at the doll in a store window, which was recently advertised for the Christmas season. She wanted to have it so much. She did not have even one dollar. As she was walking home with a deep sigh, something caught her eyes. A shiny little thing have buried in the snow. She removed it from the snow and found out it was a leather wallet. Inside, there was a lot of money, some bank cards and an ID card. Seeing the money, Mary felt excited. She could buy the doll now. She walked back quickly to the store and picked up the doll. She had long dreamed about this moment. Just then, her mobile phone rang. It was grandma calling. Her heart filled with love as she thought of her sweet old grandma. After hanging up the phone, Mary took a look at the wallet again. The smile of the ID card owner reminded her of grandma. She felt ashamed. Then she made a decision. She put the doll down and rang to the address on the ID card. The woman cried with joy and relief as she got her wallet back."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

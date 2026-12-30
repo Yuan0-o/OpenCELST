@@ -272,5 +272,26 @@
       "One month later, the thieves were arrested and Mary received a certificate from the police to honor her assistance in the case. Mary felt very happy and proud."
     ],
     "sampleAnswer": "Mary received a present from her father at her birthday party. It was a new camera. Her father showed her how to take clear and good photos. Mary loved the present very much. Since then, she often took the camera with her and enjoy taking photos wherever she went. One afternoon, when she was taking photos by the window of her room on the second floor, she noticed something strange through the camera. She saw two strangers breaking into a house in a neighborhood, whose owners were on holiday overseas. Soon, she realized they were thieves. Mary immediately shouted and asked her father to call the police. At the same time, she used her camera to take a lot of photos of the thieves. When the police arrived, the thieves had already run away. Mary showed the police the photos she had taken. Some of them caught the thieves' faces very clearly. The police thanked her and made a copy of all the photos of the thieves. These became important evidences. One month later, the thieves were arrested and Mary received a certificate from the police to honor her assistance in the case. Mary felt very happy and proud."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

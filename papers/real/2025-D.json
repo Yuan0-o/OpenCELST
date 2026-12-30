@@ -283,5 +283,26 @@
       "It was the deer that he had saved. Tom was happy to see his dear friend safe and sound."
     ],
     "sampleAnswer": "Tom was a wildlife expert. One day in a forest, he saw blood on the ground. He found a baby deer near a tree with a hurt leg. The deer tried to escape but couldn't move. Tom knew it needed help, so he treated its leg and brought it home. He cared for the deer daily. The wound slowly became a heart-shaped mark. When the deer could run again, Tom returned it to the forest. Months later, while working in the forest, Tom saw deer. One deer ran to him. He saw the heart mark on its leg - it was the deer he saved. Tom felt happy to see his old friend healthy."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -271,5 +271,26 @@
       "They were glad that Mary was so helpful and invited her to join their team. Together, they improved their robot design and won the competition."
     ],
     "sampleAnswer": "Mary went to a new school and she didn't have many friends there. Recently, the school was holding a science competition. Mary had always been interested in robot design and had won some prizes before. So Mary wanted to take part in the competition. She happened to find out that her classmate Tom had formed a team with two other boys on a robot project for the competition. Mary wanted to join them, but the boys didn't know her well and doubted her ability. So they turned her down politely. One day on the school bus, Mary heard Tom and his teammates discussing a problem with their robot design. It seemed that they had no idea how to deal with it. Back at home, Mary did some research and worked out a good way to solve the problem. The next day, Mary told the boys about her solution. At first, they were not sure about it, but they decided to give it a try. It turned out that Mary's solution really worked. They were glad that Mary was so helpful and invited her to join their team. Together, they improved their robot design and won the competition."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

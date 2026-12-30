@@ -428,7 +428,15 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
         return False
     if "schemaVersion" in manifest:
         return False
-    if not isinstance(manifest.get("flow"), dict) or len(manifest["flow"]) < len(DEFAULT_FLOW):
+    flow = manifest.get("flow")
+    if not isinstance(flow, dict) or len(flow) < len(DEFAULT_FLOW):
+        return False
+    if (
+        flow.get("partBReplyPlayCount") != 2
+        or flow.get("partBReplyGapMs") != 5000
+        or flow.get("partBAnsPlayCount") != 2
+        or flow.get("partBAnsGapMs") != 5000
+    ):
         return False
     sec = str(manifest.get("section") or "full").strip().lower()
     if sec != expected_section:
@@ -455,6 +463,16 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
             return False
         if not str(pb.get("dialogueTranscript") or "").strip():
             return False
+        for q in pb.get("threeQuestions") or []:
+            if q.get("replyPlayCount") != 2 or q.get("replyGapMs") != 5000:
+                return False
+        for q in pb.get("fiveAnswers") or []:
+            if (
+                q.get("questionPlayCount") != 2
+                or q.get("questionGapMs") != 5000
+                or q.get("includesLeadIn") is not False
+            ):
+                return False
     if expected_section in ("full", "part_c"):
         pc = manifest.get("partC") or {}
         kws = pc.get("keywords")

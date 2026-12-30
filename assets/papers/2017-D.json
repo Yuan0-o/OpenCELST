@@ -369,5 +369,26 @@
       "Mary felt proud of what she did."
     ],
     "sampleAnswer": "Mary is a eleven-year-old girl. Her mother is a sign language translator. Mary learned sign language from her mother when she was a small child. One afternoon, Mary went back home by school bus. When she got off the bus, she saw an ambulance and heard people talking about a car accident across the street. Instead of going home, Mary went over and stayed there with many other people. She was curious about what was happening. There were doctors busy saving the injured. She noticed that a doctor was trying to communicate with a woman lying on the ground. But that woman was not able to speak and she was using sign language. The doctor did not understand what she was trying to tell him. He asked the people around whether there was anyone who understood sign language. Then Mary offered to help. She quickly got what the injured woman meant and explained to the doctor that the woman's neck was badly hurt. With Mary's help, the doctor was able to provide the woman with immediate and proper care for her neck. He thanked Mary for her help. Mary felt proud of what she did."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

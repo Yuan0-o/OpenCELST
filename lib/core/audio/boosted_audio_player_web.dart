@@ -18,7 +18,7 @@ void _attachGestureUnlockListeners() {
     void onGesture(web.Event _) {
       try {
         final ctx = _sharedCtx;
-        if (ctx != null && ctx.state == 'suspended') {
+        if (ctx != null && ctx.state != 'running') {
           ctx.resume();
         }
       } catch (_) {}
@@ -49,7 +49,7 @@ void unlockAudioOnUserGesture() {
   try {
     _attachGestureUnlockListeners();
     final ctx = _ensureContext();
-    if (ctx != null && ctx.state == 'suspended') {
+    if (ctx != null && ctx.state != 'running') {
       ctx.resume();
     }
   } catch (_) {}
@@ -112,6 +112,9 @@ class BoostedAudioPlayer {
   }
 
   Stream<void> get onPlayerComplete => _completeCtrl.stream;
+
+  /// No-op on Web (native uses this to re-assert speakerphone routing after recording).
+  void markAudioSessionDirty() {}
 
   double _mappedGain(double vol) => perceptualPlaybackGain(vol);
 
@@ -288,7 +291,7 @@ class BoostedAudioPlayer {
     if (_usingWebAudio && _activeBuffer != null) {
       final ctx = _ensureContext();
       if (ctx != null) {
-        if (ctx.state == 'suspended') {
+        if (ctx.state != 'running') {
           try {
             await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
@@ -404,10 +407,13 @@ class BoostedAudioPlayer {
             );
         return knownDur;
       }
+      var started = false;
+      final targetVol = _mappedGain(_volume);
+      final startPos =
+          safeStart > 0 ? Duration(milliseconds: (safeStart * 1000).round()) : null;
       try {
         _usingWebAudio = false;
-        final targetVol = _mappedGain(_volume);
-        await _fallbackPlayer.setVolume(safeStart > 0 ? 0.0 : targetVol);
+        await _fallbackPlayer.setVolume(startPos != null ? 0.0 : targetVol);
         await _fallbackPlayer
             .stop()
             .timeout(const Duration(milliseconds: 350), onTimeout: () {});
@@ -425,7 +431,8 @@ class BoostedAudioPlayer {
               );
           return knownDur;
         }
-        await _fallbackPlayer.play(UrlSource(candidate));
+        await _fallbackPlayer.play(UrlSource(candidate), position: startPos);
+        started = true;
         if (_disposed || gen != _playGen) {
           try {
             await _fallbackPlayer
@@ -437,8 +444,8 @@ class BoostedAudioPlayer {
         try {
           await _fallbackPlayer.setPlaybackRate(_playbackRate);
         } catch (_) {}
-        if (safeStart > 0) {
-          // Give HTML5 <audio> a brief chance to load metadata before seeking
+        if (startPos != null) {
+          // Give HTML5 <audio> a brief chance to load metadata before verifying/seeking
           try {
             await _fallbackPlayer
                 .getDuration()
@@ -452,14 +459,23 @@ class BoostedAudioPlayer {
             } catch (_) {}
             return null;
           }
+          var needsSeek = true;
           try {
-            await _fallbackPlayer
-                .seek(Duration(milliseconds: (safeStart * 1000).round()))
-                .timeout(const Duration(milliseconds: 1800));
+            final pos = await _fallbackPlayer
+                .getCurrentPosition()
+                .timeout(const Duration(milliseconds: 400));
+            if (pos != null &&
+                (pos - startPos).abs() <= const Duration(milliseconds: 1500)) {
+              needsSeek = false;
+            }
           } catch (_) {}
-          try {
-            await _fallbackPlayer.setVolume(targetVol);
-          } catch (_) {}
+          if (needsSeek) {
+            try {
+              await _fallbackPlayer
+                  .seek(startPos)
+                  .timeout(const Duration(milliseconds: 1800));
+            } catch (_) {}
+          }
         }
         if (_disposed || gen != _playGen) {
           try {
@@ -496,6 +512,12 @@ class BoostedAudioPlayer {
         return _lastDuration;
       } catch (_) {
         continue;
+      } finally {
+        if (started && !_disposed && gen == _playGen) {
+          try {
+            await _fallbackPlayer.setVolume(targetVol);
+          } catch (_) {}
+        }
       }
     }
     return null;
@@ -515,7 +537,7 @@ class BoostedAudioPlayer {
 
     final ctx = _ensureContext();
     if (ctx != null) {
-      if (ctx.state == 'suspended') {
+      if (ctx.state != 'running') {
         try {
           await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
         } catch (_) {}
@@ -658,7 +680,7 @@ class BoostedAudioPlayer {
     final ctx = _ensureContext();
     if (ctx != null) {
       try {
-        if (ctx.state == 'suspended') {
+        if (ctx.state != 'running') {
           try {
             await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
@@ -744,7 +766,7 @@ class BoostedAudioPlayer {
     final ctx = _ensureContext();
     if (ctx != null) {
       try {
-        if (ctx.state == 'suspended') {
+        if (ctx.state != 'running') {
           try {
             await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}

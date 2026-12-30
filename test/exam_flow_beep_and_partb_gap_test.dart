@@ -26,6 +26,7 @@ class _FakeBoostedAudioPlayer extends BoostedAudioPlayer {
   int playBeepCount = 0;
   int playUrlSegmentCount = 0;
   int stopCount = 0;
+  int markDirtyCount = 0;
   Duration beepDuration = const Duration(milliseconds: 460);
   double? lastBeepVolume;
   double lastPlaybackRate = 1.0;
@@ -34,6 +35,12 @@ class _FakeBoostedAudioPlayer extends BoostedAudioPlayer {
 
   @override
   Stream<void> get onPlayerComplete => _completeController.stream;
+
+  @override
+  void markAudioSessionDirty() {
+    markDirtyCount += 1;
+    events.add('markAudioSessionDirty');
+  }
 
   void emitComplete() {
     if (!_completeController.isClosed) {
@@ -406,8 +413,10 @@ void main() {
       expect(events.sublist(askBeepIdx + 1, askStartIdx), contains('stop'));
 
       // bAskRecord -> bAskReply1 -> bAskReplyGap (must display 00:05 and wait full 5s)
+      final dirtyBeforeAskReply = player.markDirtyCount;
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
+      expect(player.markDirtyCount, dirtyBeforeAskReply + 1);
       expect(find.text('计算机回答'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
@@ -499,6 +508,11 @@ void main() {
       expect(ansBeepIdx, greaterThanOrEqualTo(0));
       expect(ansStartIdx, greaterThan(ansBeepIdx));
       expect(events.sublist(ansBeepIdx + 1, ansStartIdx), contains('stop'));
+
+      final dirtyBeforeNextAns = player.markDirtyCount;
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump();
+      expect(player.markDirtyCount, dirtyBeforeNextAns + 1);
 
       await _unmount(tester, player, recorder);
     },

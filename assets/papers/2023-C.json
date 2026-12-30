@@ -272,5 +272,26 @@
       "Mary cried and pointed at the picture. Tom looked at it for a while and said happily, \"How did you do that? I love it!\""
     ],
     "sampleAnswer": "Mary respected her brother Tom for his painting abilities, and she would always try to help him out whenever he was painting. However, Tom didn't think Mary's assistance would be very helpful, so he often rejected her help. One day, while Tom was painting a picture, Mary was standing nearby, but soon became bored and went away. Tom left to buy more paints, leaving the painting on his desk. When Mary returned with a bottle of orange juice, she saw the almost-finished painting and thought that one more flower would make it perfect. She accidentally spilled the juice on the painting while trying to paint the flower, causing a big mess. When Tom returned, Mary was very upset and showed him the ruined painting. However, to Mary's surprise, Tom loved it and was very happy with what she had done to the painting."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

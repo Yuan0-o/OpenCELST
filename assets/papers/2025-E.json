@@ -296,5 +296,26 @@
       "She sent them to the art shop. To her surprise, the cat paintings were well received and sold out within days. Mary and her cat became famous."
     ],
     "sampleAnswer": "Mary was an artist who sold her paintings in a local shop, but they rarely sold. The shop owner said people found her art boring and unoriginal. One day, while walking in a park, a tiny cat sniffed her shoes. Mary laughed and played with it. When she tried to leave, the cat followed her. Seeing it had no home, Mary took it in. She fed it and made it a little house. The cat stayed happily. Mary often played with it. One day, while playing, she realized she could paint the cat's life as it grew. She began painting cats. Over time, she made many cat paintings and sent them to the shop. Surprisingly, they sold out fast. Mary and her cat became famous."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

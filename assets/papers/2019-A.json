@@ -283,5 +283,26 @@
       "After Tom left the shop, he drove all the way to his mother's place. He would give the flowers to his mother in person."
     ],
     "sampleAnswer": "It was Mother's Day. Tom stopped his car outside a flower shop. He wanted to order some beautiful flowers and ask the shop to deliver them to his mother. When he was about to enter the shop, he saw a little girl crying on the roadside. Tom walked to her and asked what happened. The girl told him that she wanted to buy a rose for her mother, but she had no money. Hearing this, Tom took the girl's hand, and entered the flower shop. He ordered the flowers for his mother, and bought a beautiful rose for the girl. Then he offered to drive the girl home. But the girl said that she was not going home. She was going to the bus station. Her mother worked in another town. She must go to her todaywith the rose. Tom was touched. He changed his mind. After driving the girl to the bus station, he returned to the shop, canceled the delivery service and bought a larger bunch of flowers and a box of chocolates. After Tom left the shop, he drove all the way to his mother's place. He would give the flowers to his mother in person."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

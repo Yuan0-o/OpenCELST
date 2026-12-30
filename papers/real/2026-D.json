@@ -282,5 +282,26 @@
       "She turned around, this time with a smile. She said to the boy, \"Thank you for your thank-you note.\""
     ],
     "sampleAnswer": "Mary lived far from her workplace, so she got up early each day and took the train to work. One day, as usual, she got on the train, closed her eyes and tried to get some sleep. When she was almost asleep, she heard some noise coming nearer and nearer. It was from a boy who was talking loudly to his mom. They had just got on board. Then Mary had them take their seats right behind her. The boy kept talking in a loud voice, and Mary felt a bit disturbed. So she turned around, gave the boy some candies and asked him to lower his voice. He stopped talking immediately. Mary tried again to sleep, but minutes later, she heard the boy asking his mom, in a lower voice, how to write a thank-you note. Mary realized that she couldn't get any sleep, so she took out her notebook and started working. While she was working, a note was handed to her. It was from the boy behind, and it read, \"Thank you for your kindness!\" Mary was amused. She turned around, this time with a smile, and said to the boy, \"Thank you for your thank-you note.\""
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

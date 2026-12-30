@@ -454,6 +454,10 @@ class PaperRepository {
         if (rpc != null && (rpc is! int || rpc < 1 || rpc > 2)) {
           throw FormatException('partB.threeQuestions[${i + 1}].replyPlayCount 必须为 1 或 2');
         }
+        final rgm = rawItem['replyGapMs'];
+        if (rgm != null && (rgm is! num || !rgm.isFinite || rgm < 0)) {
+          throw FormatException('partB.threeQuestions[${i + 1}].replyGapMs 必须为非负有限数值');
+        }
         final replyAudio = (rawItem['computerReplyAudio'] as String?)?.trim() ?? '';
         if (replyAudio.isEmpty) {
           throw FormatException('partB.threeQuestions[${i + 1}] 缺少 computerReplyAudio');
@@ -476,6 +480,14 @@ class PaperRepository {
         final qpc = rawItem['questionPlayCount'];
         if (qpc != null && (qpc is! int || qpc < 1 || qpc > 2)) {
           throw FormatException('partB.fiveAnswers[${i + 1}].questionPlayCount 必须为 1 或 2');
+        }
+        final qgm = rawItem['questionGapMs'];
+        if (qgm != null && (qgm is! num || !qgm.isFinite || qgm < 0)) {
+          throw FormatException('partB.fiveAnswers[${i + 1}].questionGapMs 必须为非负有限数值');
+        }
+        final ili = rawItem['includesLeadIn'];
+        if (ili != null && ili is! bool) {
+          throw FormatException('partB.fiveAnswers[${i + 1}].includesLeadIn 必须为布尔值');
         }
         final qAudio = (rawItem['questionAudio'] as String?)?.trim() ?? '';
         if (qAudio.isEmpty) {

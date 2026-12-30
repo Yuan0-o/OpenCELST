@@ -282,5 +282,26 @@
       "The car owner also spoke highly of Tom for being an honest and responsible person. He said that he would do the same if he were Tom."
     ],
     "sampleAnswer": "Tom was a young man who recently got his driver's license. Being excited, he bought a new car, and he drove to work every day. One morning, Tom got up early to attend an important meeting. In a hurry, he was not careful enough when driving out of the parking lot. His car hit the door of the car parked next to his. Feeling sorry, Tom immediately got off to check and found slight damage on that car. He tried to find a way to contact the car owner, but there was no one out around so early in the morning. As he was short of time, Tom left a note of apology on the window of that car. He also put down his mobile phone number on the note so that the car owner could contact him. Two days later, Tom received a phone call from a gentleman. He said he was the car owner and he thanked Tom for leaving the note. He said that Tom didn't need to compensate him for the damage. The car owner also spoke highly of Tom for being an honest and responsible person. He said that he would do the same if he were Tom."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

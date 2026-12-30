@@ -918,17 +918,22 @@ class AiPaperService {
         "keyPoints": ["关键词"],
         "references": ["参考问句1", "参考问句2"],
         "computerReplyAudio": "media/partB/reply1.mp3",
-        "computerReplyTranscript": "45-70词（4-5句）口语回答，埋设具体时间/地点/数字/原因细节"
+        "computerReplyTranscript": "45-70词（4-5句）口语回答（仅单遍，严禁重复），埋设具体时间/地点/数字/原因细节",
+        "replyPlayCount": 2,
+        "replyGapMs": 5000
       }
     ],
     "fiveAnswers": [
       {
         "questionAudio": "media/partB/question1.mp3",
-        "questionEn": "具体事实细节英文提问（What/How/When/Why/Where/Who）",
+        "questionEn": "具体事实细节英文提问本体（What/How/When/Why/Where/Who；仅单遍，严禁含引导语或重复）",
         "prepareSec": 10,
         "recordSec": 10,
         "keyPoints": ["答案要点"],
-        "references": ["简短答", "完整句参考答案"]
+        "references": ["简短答", "完整句参考答案"],
+        "questionPlayCount": 2,
+        "questionGapMs": 5000,
+        "includesLeadIn": false
       }
     ]
   },
@@ -949,7 +954,7 @@ class AiPaperService {
 
 基于 40 套真题的硬性要求：
 1. Part A 严格 95-110 词、6-8 句，纪录片旁白体（引入→展开→升华），禁括号。
-2. Part B 固定 Mary 与 Tom，话题具体鲜活；对话严格 85-115 词（6-8 轮）；threeQuestions 正好 3 题（What/How/Why 约 70%，Do/Did/Is/Are 约 30%，第 2/3 问必须链式追问上一问回答的细节，电脑回答 45-70 词）；fiveAnswers 正好 5 题（第 1-2 题考对话，第 3-5 题依次考三问第 1/2/3 题回答，每题 2 条参考答案）。
+2. Part B 固定 Mary 与 Tom，话题具体鲜活；真实顺序为 30s 读情景→3-2-1→对话播 1 遍→三问（20s 准备→10s 提问→电脑回答播 2 遍间隔 5s）→五答（系统引导语+2.7s→电脑提问播 2 遍间隔 5s→10s 准备→10s 作答）；对话严格 85-115 词（6-8 轮）；threeQuestions 正好 3 题（What/How/Why 约 70%，Do/Did/Is/Are 约 30%，第 2/3 问必须链式追问上一问回答的细节，电脑回答 45-70 词且仅写单遍文本、严禁重复，显式填写 replyPlayCount:2, replyGapMs:5000）；fiveAnswers 正好 5 题（第 1-2 题考对话，第 3-5 题依次考三问第 1/2/3 题回答，每题 2 条参考答案，questionEn 仅写单遍纯英文问句本体、严禁包含 Please get ready to answer 引导语，显式填写 questionPlayCount:2, questionGapMs:5000, includesLeadIn:false）。
 3. Part C 主角用 Tom/Mary，第三人称过去时，严格 185-210 词（起因→转折→行动→结局），梗概 1 句中文，keywords 正好 5 个按时间序排列，keyPoints 9 条按时间序排列，禁括号；全卷人名与事实前后一致。
 ''';
 
@@ -960,8 +965,8 @@ class AiPaperService {
 
   static const String _partBSystemPrompt = '''
 你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part B 角色扮演专项题目，只输出一个合法 JSON 对象，禁止解释文字或 Markdown 代码块：
-{"partB":{"title":"Part B Role Play（角色扮演）","fullScore":16,"scenarioZh":"角色：你是Mary。\\n任务：(1) 与朋友Tom谈论<具体话题>；\\n(2) 根据谈话内容回答另一朋友的提问。","vocabHints":["word（中文）"],"dialogueAudio":"media/partB/dialogue.mp3","dialoguePlayCount":1,"dialogueTranscript":"双人对话英文全文（85-115词，6-8轮），每句以 W: 或 M: 开头","threeQuestions":[{"promptZh":"10-18字中文提问提示","prepareSec":20,"recordSec":10,"keyPoints":["关键词"],"references":["参考问句1","参考问句2"],"computerReplyAudio":"media/partB/reply1.mp3","computerReplyTranscript":"45-70词（4-5句）自然口语回答"}],"fiveAnswers":[{"questionAudio":"media/partB/question1.mp3","questionEn":"具体事实细节英文提问","prepareSec":10,"recordSec":10,"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"]}]},"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}
-要求：threeQuestions 正好 3 题，fiveAnswers 正好 5 题（第1-2题考对话，第3-5题考三问回答）。
+{"partB":{"title":"Part B Role Play（角色扮演）","fullScore":16,"scenarioZh":"角色：你是Mary。\\n任务：(1) 与朋友Tom谈论<具体话题>；\\n(2) 根据谈话内容回答另一朋友的提问。","vocabHints":["word（中文）"],"dialogueAudio":"media/partB/dialogue.mp3","dialoguePlayCount":1,"dialogueTranscript":"双人对话英文全文（85-115词，6-8轮），每句以 W: 或 M: 开头","threeQuestions":[{"promptZh":"10-18字中文提问提示","prepareSec":20,"recordSec":10,"keyPoints":["关键词"],"references":["参考问句1","参考问句2"],"computerReplyAudio":"media/partB/reply1.mp3","computerReplyTranscript":"45-70词（4-5句）自然口语回答（仅单遍，严禁重复）","replyPlayCount":2,"replyGapMs":5000}],"fiveAnswers":[{"questionAudio":"media/partB/question1.mp3","questionEn":"具体事实细节英文提问本体（仅单遍，严禁含引导语或重复）","prepareSec":10,"recordSec":10,"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"],"questionPlayCount":2,"questionGapMs":5000,"includesLeadIn":false}]},"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}
+要求：严格按广东高考顺序——30s读情景→3-2-1→对话1遍→三问（20s准备→10s提问→电脑回答播2遍间隔5s）→五答（系统引导语+2.7s→电脑提问播2遍间隔5s→10s准备→10s作答）；threeQuestions 正好 3 题（computerReplyTranscript 仅写单遍），fiveAnswers 正好 5 题（第1-2题考对话，第3-5题考三问回答，questionEn 仅写纯英文问句本体，严禁包含 Please get ready to answer 引导语，includesLeadIn 固定 false）。
 ''';
 
   static const String _partCSystemPrompt = '''
@@ -987,7 +992,7 @@ class AiPaperService {
         ExamSection.partA =>
           '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part A 模仿朗读专项 JSON（partA.text 严格 95-110 词，6-8 句，禁括号）。',
         ExamSection.partB =>
-          '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part B 角色扮演专项 JSON（dialogueTranscript 85-115 词，threeQuestions 正好 3 题且电脑回答 45-70 词，fiveAnswers 正好 5 题）。',
+          '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part B 角色扮演专项 JSON（dialogueTranscript 85-115 词，threeQuestions 正好 3 题且电脑回答 45-70 词、单遍、replyPlayCount:2/replyGapMs:5000，fiveAnswers 正好 5 题、questionEn 仅纯英文问句本体不含引导语、questionPlayCount:2/questionGapMs:5000/includesLeadIn:false）。',
         ExamSection.partC =>
           '主题：$topic\n难度档位：${difficulty.label}\n${difficulty.promptInstruction}\n试卷ID：$paperId\n请仅生成 Part C 故事复述专项 JSON（storyTranscript 严格 185-210 词，keywords 正好 5 个，keyPoints 8-10 条，禁括号）。',
         ExamSection.full =>
@@ -2726,7 +2731,33 @@ class AiPaperService {
         : (section.isSectionTraining
             ? '${section.label} · $topic'
             : 'AI 模拟卷 · $topic');
-    manifest['flow'] ??= const CelstFlowConfig().toJson();
+    final existingFlow = manifest['flow'] is Map<String, dynamic>
+        ? Map<String, dynamic>.from(manifest['flow'] as Map<String, dynamic>)
+        : <String, dynamic>{};
+    manifest['flow'] = <String, dynamic>{
+      ...const CelstFlowConfig().toJson(),
+      ...existingFlow,
+      'partBAskPrepSec': 20,
+      'partBAskRecordSec': 10,
+      'partBReplyPlayCount': 2,
+      'partBReplyGapMs': 5000,
+      'partBAnsLeadPauseMs': 2700,
+      'partBAnsPlayCount': 2,
+      'partBAnsGapMs': 5000,
+      'partBAnsPrepSec': 10,
+      'partBAnsRecordSec': 10,
+    };
+
+    final ansLeadInRe = RegExp(
+      r'^\s*(?:now\s+)?please\s+get\s+ready\s+to\s+answer\s+the\s+(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|\d+)\s+question[.!?:;,\s-]*',
+      caseSensitive: false,
+    );
+    String stripQuestionLeadIn(String s) {
+      final raw = s.trim();
+      if (raw.isEmpty) return raw;
+      final cleaned = raw.replaceFirst(ansLeadInRe, '').trim();
+      return cleaned.isNotEmpty ? cleaned : raw;
+    }
 
     String stripBrackets(String s) => s
         .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
@@ -2788,12 +2819,23 @@ class AiPaperService {
         q['promptZh'] ??= q['prompt_zh'];
         q['computerReplyTranscript'] ??= q['computer_reply_transcript'];
         q['computerReplyAudio'] = 'media/partB/reply${i + 1}.mp3';
+        q['prepareSec'] = 20;
+        q['recordSec'] = 10;
+        q['replyPlayCount'] = 2;
+        q['replyGapMs'] = 5000;
         return q;
       });
       partB['fiveAnswers'] = List.generate(ansList.length, (i) {
         final q = Map<String, dynamic>.from(ansList[i] as Map<String, dynamic>);
-        q['questionEn'] ??= q['question_en'];
+        q['questionEn'] = stripQuestionLeadIn(
+          (q['questionEn'] ?? q['question_en'] ?? '').toString(),
+        );
         q['questionAudio'] = 'media/partB/question${i + 1}.mp3';
+        q['prepareSec'] = 10;
+        q['recordSec'] = 10;
+        q['questionPlayCount'] = 2;
+        q['questionGapMs'] = 5000;
+        q['includesLeadIn'] = false;
         return q;
       });
       manifest['partB'] = partB;

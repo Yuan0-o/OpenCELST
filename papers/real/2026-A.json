@@ -282,5 +282,26 @@
       "The story was later widely reported. Tom became famous as the \"dream driver.\""
     ],
     "sampleAnswer": "Tom was a taxi driver, and he really liked writing songs in his spare time. He hoped that more people could listen to his songs, so he recorded them and played them in his taxi. One day, he picked up a passenger at the airport. As usual, he played his music, and it happened to be one of his new songs. The passenger liked it immediately and asked him the title. Tom told her proudly that it was called Driven by Dreams and that he both wrote and sang it. The passenger got very excited and said her name was Mary, and she was a singer. She asked if she could perform that song in a national singing contest that was coming up. Tom was happy to agree. About a month later, Mary invited Tom to watch the contest. He was really happy when he saw Mary win first place with his song. When Mary got her award on stage, she told everyone how she had met Tom and how she got the chance to sing that song. Later, the story was reported by many news outlets, and Tom became wellknown as the \"dream driver.\""
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -289,6 +289,47 @@ class ValidatePackTest(unittest.TestCase):
             z.writestr("media/partC/story.mp3", b"c" * 1025)
         self.assertHas(validate_pack.validate(str(self.path)), "section")
 
+    def test_partb_gap_and_lead_in_validation(self):
+        mb = {
+            "section": "part_b",
+            "id": "sec-b-bad-gap",
+            "title": "Part B 校验测试",
+            "partB": {
+                "scenarioZh": "场景",
+                "dialogueAudio": "media/partB/dialogue.mp3",
+                "threeQuestions": [
+                    {
+                        "promptZh": "问",
+                        "computerReplyTranscript": "Yes.",
+                        "computerReplyAudio": f"media/partB/reply{i}.mp3",
+                        "replyPlayCount": 2,
+                        "replyGapMs": -1 if i == 1 else (True if i == 2 else 5000),
+                    }
+                    for i in range(1, 4)
+                ],
+                "fiveAnswers": [
+                    {
+                        "questionEn": "Why?",
+                        "questionAudio": f"media/partB/question{i}.mp3",
+                        "questionPlayCount": 2,
+                        "questionGapMs": -5 if i == 1 else (float("nan") if i == 2 else 5000),
+                        "includesLeadIn": "no" if i == 1 else False,
+                    }
+                    for i in range(1, 6)
+                ],
+            },
+        }
+        with zipfile.ZipFile(self.path, "w") as z:
+            z.writestr("manifest.json", json.dumps(mb))
+            for name in validate_pack.referenced_audio(mb, section="part_b"):
+                z.writestr(name, b"b" * 1025)
+        errs = validate_pack.validate(str(self.path))
+        self.assertHas(errs, "threeQuestions[1].replyGapMs")
+        self.assertHas(errs, "threeQuestions[2].replyGapMs")
+        self.assertHas(errs, "fiveAnswers[1].questionGapMs")
+        self.assertHas(errs, "fiveAnswers[2].questionGapMs")
+        self.assertHas(errs, "fiveAnswers[1].includesLeadIn")
+
 
 if __name__ == "__main__":
     unittest.main()

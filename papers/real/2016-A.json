@@ -290,5 +290,26 @@
       "We all love them.\" The head teacher smiled and promised not to have them killed for the Christmas dinner."
     ],
     "sampleAnswer": "Tom was in a primary school. There were two geese kept in the pond near his classroom. The students all liked them very much. One day, Tom heard the cooks say that they would kill the geese for the teacher's Christmas dinner. Tom was very angry and said he wouldn't let them be eaten. That night, Tom had an idea that he would hide the geese somewhere. The next day, Tom went to school in his father's big coat. During the break, he rushed to the pond and tried to put the geese inside the coat. But the geese were too large and they wanted to get out of the coat. The noise called the head teacher and the students. Tom told the head teacher why he had done that. Then the teacher smiled and promised not to kill the geese for Christmas dinner."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

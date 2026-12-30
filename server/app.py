@@ -1531,14 +1531,26 @@ def download_online_bank_file(kind: str, filename: str):
     return FileResponse(target, media_type="application/zip", filename=filename)
 
 
+def _canonical_paper_audio_part(part: str) -> str:
+    """Map raw paper audio route part names strictly to canonical partA/partB/partC."""
+    part_norm = (part or "").strip().lower()
+    if part_norm in ("parta", "part_a"):
+        return "partA"
+    if part_norm in ("partb", "part_b"):
+        return "partB"
+    if part_norm in ("partc", "part_c"):
+        return "partC"
+    raise ValueError("不支持的音频分卷")
+
+
 @app.get("/api/media/paper-audio/{paper_id}/{part}")
 async def proxy_real_paper_audio(paper_id: str, part: str):
     """Cached VPS audio endpoint for real papers (Part A / B / C) to avoid jsDelivr/GitHub blocks."""
     pid = _sanitize_id(paper_id)
-    part_norm = (part or "").strip().lower()
-    if part_norm not in ("parta", "partb", "partc", "part_a", "part_b", "part_c"):
-        raise HTTPException(status_code=400, detail="不支持的音频分卷")
-    canon_part = "partA" if "a" in part_norm else ("partB" if "b" in part_norm else "partC")
+    try:
+        canon_part = _canonical_paper_audio_part(part)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     # 1) Check pre-synced VPS media directory first
     media_root = Path(os.environ.get("OPENCELST_MEDIA_DIR", "/var/www/opencelst-media"))
     for ext in ("m4a", "mp3"):
@@ -2119,12 +2131,16 @@ _SECTION_SYSTEM_PROMPTS = {
         '"threeQuestions":[{"promptZh":"10~18字中文提问提示","prepareSec":20,"recordSec":10,'
         '"keyPoints":["关键词"],"references":["参考问句1","参考问句2"],'
         '"computerReplyAudio":"media/partB/reply1.mp3",'
-        '"computerReplyTranscript":"45~70词（4~5句）自然口语回答"}],'
+        '"computerReplyTranscript":"45~70词（4~5句）自然口语回答（仅单遍，严禁重复）",'
+        '"replyPlayCount":2,"replyGapMs":5000}],'
         '"fiveAnswers":[{"questionAudio":"media/partB/question1.mp3",'
-        '"questionEn":"具体事实细节英文提问","prepareSec":10,"recordSec":10,'
-        '"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"]}]},'
+        '"questionEn":"具体事实细节英文提问本体（仅单遍，严禁含引导语或重复）","prepareSec":10,"recordSec":10,'
+        '"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"],'
+        '"questionPlayCount":2,"questionGapMs":5000,"includesLeadIn":false}]},'
         '"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}\n'
-        "要求：上方模板仅展示了 1 个示例元素，实际输出时 threeQuestions 数组必须完整包含正好 3 个对象（reply1.mp3、reply2.mp3、reply3.mp3，严禁只写 1~2 题），fiveAnswers 数组必须完整包含正好 5 个对象（question1.mp3~question5.mp3，第1~2题考对话，第3~5题考三问回答）。"
+        "要求：严格遵循广东高考顺序——30s读情景→3-2-1→对话播1遍→三问（20s准备→10s提问→电脑回答播2遍间隔5s）→五答（系统引导语+2.7s→电脑提问播2遍间隔5s→10s准备→10s作答）。"
+        "上方模板仅展示了 1 个示例元素，实际输出时 threeQuestions 数组必须完整包含正好 3 个对象（reply1.mp3~reply3.mp3，严禁只写 1~2 题，computerReplyTranscript 仅写单遍），"
+        "fiveAnswers 数组必须完整包含正好 5 个对象（question1.mp3~question5.mp3，第1~2题考对话，第3~5题考三问回答，questionEn 仅写纯英文问句本体，严禁包含 Please get ready to answer 引导语，includesLeadIn 固定 false）。"
     ),
     "part_c": (
         "你是广东省高考英语听说考试（CELST）命题专家。请仅命制 Part C 故事复述专项题目，"
@@ -2406,18 +2422,8 @@ async def _run_section_generation(
                 part_a_words = count_english_words(cleaned)
                 _emit("contract_check", "done", f"校验通过（Part A {part_a_words} 词）")
             elif section == "part_b":
-                pb = manifest["partB"]
-                pb["dialogueAudio"] = "media/partB/dialogue.mp3"
-                pb["dialoguePlayCount"] = 1
-                pb.setdefault("vocabHints", [])
-                for i, q in enumerate(pb.get("threeQuestions", []), 1):
-                    q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
-                    q.setdefault("prepareSec", 20)
-                    q.setdefault("recordSec", 10)
-                for i, q in enumerate(pb.get("fiveAnswers", []), 1):
-                    q["questionAudio"] = f"media/partB/question{i}.mp3"
-                    q.setdefault("prepareSec", 10)
-                    q.setdefault("recordSec", 10)
+                apg.normalize_standard_part_b_manifest(manifest, include_part_b=True)
+                manifest["partB"].setdefault("vocabHints", [])
                 _emit("contract_check", "done", "Part B 结构校验通过")
             else:
                 raw_story = str(manifest["partC"].get("storyTranscript", ""))
@@ -2661,32 +2667,10 @@ async def _run_paper_generation(
             manifest.pop("schemaVersion", None)
             manifest["id"] = paper_id
             manifest["title"] = f"AI 模拟卷 · {topic}"
-            manifest.setdefault("flow", {
-                "partAPrepSec": 60,
-                "partAListenAgainCountdownSec": 5,
-                "partARecordCountdownSec": 5,
-                "partBScenarioReadSec": 30,
-                "partBCountdownSec": 3,
-                "partBAskPrepSec": 20,
-                "partBAskRecordSec": 10,
-                "partBReplyPlayCount": 2,
-                "partBReplyGapMs": 5000,
-                "partBAnsLeadPauseMs": 2700,
-                "partBAnsPlayCount": 2,
-                "partBAnsGapMs": 5000,
-                "partBAnsPrepSec": 10,
-                "partBAnsRecordSec": 10,
-                "partCSynopsisReadSec": 15,
-                "partCInterPlayGapSec": 5,
-                "partCPrepSec": 60,
-                "partCRetellCountdownSec": 5,
-                "partCRecordSec": 120,
-            })
             manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
-            manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
-            manifest["partB"]["dialoguePlayCount"] = 1
             manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
             manifest["partC"]["recordSec"] = 120
+            apg.normalize_standard_part_b_manifest(manifest, include_part_b=True)
             for field_obj, key in ((manifest["partA"], "text"), (manifest["partC"], "storyTranscript")):
                 txt = str(field_obj.get(key, ""))
                 field_obj[key] = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", txt)).strip()
@@ -2732,10 +2716,7 @@ async def _run_paper_generation(
                 )
                 _check_cancelled()
 
-            for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
-                q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
-            for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
-                q["questionAudio"] = f"media/partB/question{i}.mp3"
+            apg.normalize_standard_part_b_manifest(manifest, include_part_b=True)
 
             _emit_prog(current_step, 0.90, "正在执行全卷契约校验...")
             errors = apg.check(manifest, dialogue_lines)
@@ -2992,18 +2973,8 @@ async def _generate_validated_paper_script(
                     manifest["partA"]["highlightSentence"] = max(sents, key=len)
                 part_a_words = count_english_words(cleaned)
             elif section == "part_b":
-                pb = manifest["partB"]
-                pb["dialogueAudio"] = "media/partB/dialogue.mp3"
-                pb["dialoguePlayCount"] = 1
-                pb.setdefault("vocabHints", [])
-                for i, q in enumerate(pb.get("threeQuestions", []), 1):
-                    q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
-                    q.setdefault("prepareSec", 20)
-                    q.setdefault("recordSec", 10)
-                for i, q in enumerate(pb.get("fiveAnswers", []), 1):
-                    q["questionAudio"] = f"media/partB/question{i}.mp3"
-                    q.setdefault("prepareSec", 10)
-                    q.setdefault("recordSec", 10)
+                apg.normalize_standard_part_b_manifest(manifest, include_part_b=True)
+                manifest["partB"].setdefault("vocabHints", [])
             else:
                 raw_story = str(manifest["partC"].get("storyTranscript", ""))
                 cleaned = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", raw_story)).strip()
@@ -3027,12 +2998,10 @@ async def _generate_validated_paper_script(
             manifest.pop("schemaVersion", None)
             manifest["id"] = paper_id
             manifest["title"] = f"AI 模拟卷 · {topic}"
-            manifest.setdefault("flow", _default_flow_dict())
             manifest["partA"]["modelAudio"] = "media/partA/audio.mp3"
-            manifest["partB"]["dialogueAudio"] = "media/partB/dialogue.mp3"
-            manifest["partB"]["dialoguePlayCount"] = 1
             manifest["partC"]["storyAudio"] = "media/partC/story.mp3"
             manifest["partC"]["recordSec"] = 120
+            apg.normalize_standard_part_b_manifest(manifest, include_part_b=True)
             for field_obj, key in ((manifest["partA"], "text"), (manifest["partC"], "storyTranscript")):
                 txt = str(field_obj.get(key, ""))
                 field_obj[key] = re.sub(r"\s+", " ", re.sub(r"[()\[\]]", " ", txt)).strip()
@@ -3062,10 +3031,7 @@ async def _generate_validated_paper_script(
             sents = part_a_video.split_sentences(manifest["partA"]["text"])
             if sents:
                 manifest["partA"]["highlightSentence"] = max(sents, key=len)
-            for i, q in enumerate(manifest["partB"].get("threeQuestions", []), 1):
-                q["computerReplyAudio"] = f"media/partB/reply{i}.mp3"
-            for i, q in enumerate(manifest["partB"].get("fiveAnswers", []), 1):
-                q["questionAudio"] = f"media/partB/question{i}.mp3"
+            apg.normalize_standard_part_b_manifest(manifest, include_part_b=True)
             errors = apg.check(manifest, dialogue_lines)
             if errors:
                 raise HTTPException(status_code=503, detail=f"生成试卷未通过契约校验: {'; '.join(errors)}")

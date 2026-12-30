@@ -273,5 +273,26 @@
       "Later, Tom invited some experts to study the paintings in the cave. Seeing those paintings, the experts were very excited because they had a very long history. They told Tom his daughter had made a great discovery."
     ],
     "sampleAnswer": "Tom was an artist living in the village. There were many old caves near his village. He had always known that there might be some mysterious rock paintings in the caves, so Tom often went to look for them. But he never found any painting in the case. One day, Tom wanted to explore one of the caves again. His five-year-old daughter Mary wanted to go too. So Tom took her with him. While Tom was looking for the paintings, Mary went for a walk by herself in the cave. Suddenly, Mary shouted that she saw some horses. Tom went up to her, keeping his head down, because the top of that part was very low. Tom looked around but saw nothing. He asked Mary where the horses were. \"There!\" Mary pointed to the top. Tom sat down on the ground and looked up. Now he saw some paintings of red horses. He had never tried to examine the cave this way before. Later, Tom invited some experts to study the paintings in the cave. Seeing those paintings, the experts were very excited because they had a very long history. They told Tom his daughter had made a great discovery."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

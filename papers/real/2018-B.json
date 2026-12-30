@@ -301,5 +301,26 @@
       "So Tom and his friend never had the chance to see those drawings a second time. The pictures taken by Tom were the only proof of the existence of the cave."
     ],
     "sampleAnswer": "Tom loved to explore. He often walked in the mountains to look for new things. Tom and his friend wanted to climb a mountain that no one else knew much about, so they were on their own way to the top of the mountain. They found a cave and turned on their flashlights. As they walked deeper into the cave, they entered a big room. The walls of the room were filled with drawings of deer, trees and people, done long ago. The drawings were clearly very old, but they were amazing. Tom took many photographs of all the drawings, and then he left with his friend, promising to come back. But two weeks later, the cave was destroyed by an earthquake. Tom's pictures were the only proof that the cave ever existed."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

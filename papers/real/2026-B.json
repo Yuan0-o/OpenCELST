@@ -280,5 +280,26 @@
       "Looking back, Mary was happy that her decision to help the man turned out to have helped herself and many others."
     ],
     "sampleAnswer": "One morning, Mary got up late. She thought she might be late for work, so she hurried into her car. It was raining so hard that she had to drive very slowly. While she was driving, she noticed a man waving hard at her by the roadside. It seemed that he needed some help. She knew she should do something, but she would be late for work if she stopped to help. She hesitated. But when she drove closer and saw his anxious face in the heavy rain, she stopped her car. She lowered the car window and asked what she could do. The man said, \"Don't go any further. Rocks are falling onto the road ahead. A wide rock just hit my car.\" At that moment, a big rock crashed onto the ground just a few steps away. Mary realized that the man was actually warning her of danger. She thanked him and joined him to warn off other coming cars. Together, they managed to stop several cars before the rescue team arrived. Looking back, Mary was happy that her decision to help the man turned out to have helped herself and many others."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -358,5 +358,26 @@
       "Tom cried, \"Mom, I just wanted you to have a jewel like a queen.\" Mary held Tom in her arms and said, \"My dear, you are my jewel. If you can't be an honest person, you break my jewel.\" Then they went back, apologized to Emma and returned the jewel."
     ],
     "sampleAnswer": "Mary was not very rich and could not afford any jewels. But she was as beautiful as a queen in the eyes of little Tom, her son. One day, her friend Emma invited Mary to her birthday party. Mary accepted the invitation and went with Tom. She went there simply dressed and wore no rings or necklace. Emma was rich and was wearing a fancy dress and shining jewels. Tom was impressed. At the party, Emma received a lot of gifts and showed them to the guests. Some of them were beautiful jewels. Tom thought his mother must look great with those jewels. He wished his mother could have one of them. So he secretly took one and hid it in his pocket. On their way home, Tom took out the jewel and gave it to Mary. Surprised and angry, Mary blamed Tom for stealing the jewel. Tom cried, \"Mom, I just wanted you to have a jewel like a queen.\" Mary held Tom in her arms and said, \"My dear, you are my jewel. If you can't be an honest person, you break my jewel.\" Then they went back, apologized to Emma and returned the jewel."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

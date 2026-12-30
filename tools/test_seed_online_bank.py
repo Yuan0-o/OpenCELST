@@ -567,6 +567,23 @@ class SeedOnlineBankTests(unittest.TestCase):
         self.assertEqual(picked_emb["video_source"], "vimeo")
         self.assertEqual(picked_emb["clips"][0]["kind"], "vimeo_embed")
 
+    def test_is_pack_up_to_date_rejects_old_partb_playcount(self) -> None:
+        spec = sob.SEED_SPECS[0]
+        with tempfile.TemporaryDirectory() as td:
+            zp = Path(td) / "bank-001.zip"
+            _write_valid_full_zip(zp, spec)
+            self.assertTrue(sob._is_pack_up_to_date(zp, "full"))
+
+            with zipfile.ZipFile(zp, "r") as zin:
+                m = json.loads(zin.read("manifest.json").decode("utf-8"))
+                files = {info.filename: zin.read(info.filename) for info in zin.infolist() if info.filename != "manifest.json"}
+            m["partB"]["fiveAnswers"][0]["questionPlayCount"] = 1
+            with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                zout.writestr("manifest.json", json.dumps(m, ensure_ascii=False).encode("utf-8"))
+                for name, data in files.items():
+                    zout.writestr(name, data)
+            self.assertFalse(sob._is_pack_up_to_date(zp, "full"))
+
 
 if __name__ == "__main__":
     unittest.main()

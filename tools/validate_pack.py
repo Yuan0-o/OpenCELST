@@ -171,6 +171,9 @@ def validate(path):
                 rpc = q.get("replyPlayCount")
                 if rpc is not None and (not isinstance(rpc, int) or isinstance(rpc, bool) or rpc not in (1, 2)):
                     errors.append(f"threeQuestions[{idx}].replyPlayCount 须为 1 或 2")
+                rgm = q.get("replyGapMs")
+                if rgm is not None and (not _is_finite_num(rgm) or rgm < 0):
+                    errors.append(f"threeQuestions[{idx}].replyGapMs 非法 ({rgm!r})")
 
         five_ans = part_b.get("fiveAnswers", [])
         if not isinstance(five_ans, list) or len(five_ans) != 5:
@@ -185,6 +188,12 @@ def validate(path):
                 qpc = q.get("questionPlayCount")
                 if qpc is not None and (not isinstance(qpc, int) or isinstance(qpc, bool) or qpc not in (1, 2)):
                     errors.append(f"fiveAnswers[{idx}].questionPlayCount 须为 1 或 2")
+                qgm = q.get("questionGapMs")
+                if qgm is not None and (not _is_finite_num(qgm) or qgm < 0):
+                    errors.append(f"fiveAnswers[{idx}].questionGapMs 非法 ({qgm!r})")
+                ili = q.get("includesLeadIn")
+                if ili is not None and not isinstance(ili, bool):
+                    errors.append(f"fiveAnswers[{idx}].includesLeadIn 须为布尔值")
 
     if section in ("full", "part_c"):
         if not isinstance(part_c.get("storyHintZh"), str) or not part_c.get("storyHintZh", "").strip():

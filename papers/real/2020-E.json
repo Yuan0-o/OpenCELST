@@ -267,5 +267,26 @@
       "Yet Tom insisted on paying for it. His old grandpa couldn't walk fast, so Tom believed that the slow dog would be the right companion for his grandpa."
     ],
     "sampleAnswer": "One day when Tom was walking down the street, he saw a lady with several little dogs following her. All the dogs looked lovely. Tom counted and found there were eight dogs in total. One dog caught Tom's attention. It seemed much smaller and slower than the other dogs. Tom felt curious. Just when he was going to ask the lady about the slow dog, she went into a pet shop. Tom saw a sign on the door of the shop that read, \"DOGS FOR SALE\". Tom went into the shop and found that the lady was the owner of the shop. He asked her what was wrong with the slow dog. The lady explained that the poor dog was born like that. It could not walk as fast as the other dogs. Tom asked to have a look at the dog again and then said he wanted to buy it. The lady thought Tom was very kind-hearted, so she said that he could have the dog for free. Yet Tom insisted on paying for it. His old grandpa couldn't walk fast, so Tom believed that the slow dog would be the right companion for his grandpa."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

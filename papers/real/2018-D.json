@@ -268,5 +268,26 @@
       "Ten minutes later, he rushed to his grandfather with the watch. Tom was surprised with joy and asked how he found it. The little boy replied, \"When it was quiet in the basement, I heard the 'tick, tick' sound and found the watch.\""
     ],
     "sampleAnswer": "Tom was an old man. He lived alone in a small village. His grandchildren visited him during their holidays. It was vacation time again and Tom was happy receiving his grandchildren at home. The next day, he found his favorite watch missing. The watch was a gift given by his wife when they got married. Tom treasured the watch very much. Now he was very upset. His grandchildren promised to find the watch for him. Tom told them that he last saw the watch when he was arranging things in the basement. The grandchildren decided to search there for the watch. But they searched for two hours in vain. Tom felt desperate. Then one grandson volunteered to search the basement again and requested others not to follow him and to remain silent. Although the others were a little surprised, they agreed. The little boy went to the basement and sat in silence. Ten minutes later, he rushed to his grandfather with the watch. Tom was surprised with joy and asked how he found it. The little boy replied, \"When it was quiet in the basement, I heard the 'tick, tick' sound and found the watch.\""
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

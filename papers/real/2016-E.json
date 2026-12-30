@@ -273,5 +273,26 @@
       "He sent her to a hospital immediately. Three months later, Mary recovered and she knew she owed much to the dog."
     ],
     "sampleAnswer": "Mary kept a dog and she thought of the dog as her companion. She took the dog everywhere. She liked doing adventurous sports. One day, Mary and her dog went to a big mountain for camping. When Mary took pictures, she fell down from a rock and broke her leg. She yelled for help, but nobody was there. Her dog ran to the main road, trying to stop cars but he failed. He went back to see how Mary was, only to find that Mary was in great pain. Again, the dog went to the road and stopped a car successfully. The driver followed the dog to where Mary was. He sent Mary to a hospital. Three months later, Mary got better and she knew she owed much to the dog."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

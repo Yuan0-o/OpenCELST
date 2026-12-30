@@ -365,5 +365,26 @@
       "Tom was very happy that he finally won a free holiday."
     ],
     "sampleAnswer": "Tom's mother was very sick. He had to spend all his free time taking care of his mother. Tom had never taken a holiday with his family because they had neither time nor money. One day, Tom learned about a writing competition from a newspaper. The prize was a holiday in France. He learned that the weather in France was good for his mother's health. Tom wanted to win this holiday for his family, so he took part in the competition. To his joy, he won. He thought he could give his family a free holiday. When he went to receive the prize, Tom learned that only the flights were free but he had to pay for the hotel accommodation. It was not possible for his family to afford the hotel. Tom was disappointed. He told the story to his best friends, who encouraged him to put his story on a website. Very soon, his story was widely read. He received many encouraging emails from all over the world. And he was even offered a free holiday for his family by a social organization. Tom was very happy that he finally won a free holiday."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

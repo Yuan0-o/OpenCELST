@@ -289,5 +289,26 @@
       "The museum set up a special exhibition room for the items. In honor of Tom's generous donations, the exhibition room was named after him."
     ],
     "sampleAnswer": "Tom always wanted to live far from big cities. One summer day, he visited a small town and loved it so much that he stayed. He bought an old house there because it had a great view and was cheap. But the house was broken. Tom started fixing it himself. When he removed the kitchen floor, he found a hidden room below. He took a candle inside and saw boxes of old cups, plates, and teapots. Experts said these things were important to history. Tom gave them all to the local museum. To thank him, the museum made a special room for the items and named it after Tom."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

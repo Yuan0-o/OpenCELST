@@ -59,6 +59,7 @@ class BoostedAudioPlayer {
   double _playbackRate = 1.0;
   bool _isPaused = false;
   bool _disposed = false;
+  bool _needsContextReassert = false;
   Future<void> Function()? _deferredStart;
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
@@ -84,6 +85,27 @@ class BoostedAudioPlayer {
   }
 
   Stream<void> get onPlayerComplete => _completeCtrl.stream;
+
+  /// Marks native audio session routing dirty (e.g. right after microphone recording stops)
+  /// so the next playback re-asserts speakerphone routing before starting audio.
+  void markAudioSessionDirty() {
+    _needsContextReassert = true;
+  }
+
+  Future<void> _restoreVolumeReliable(AudioPlayer player, double targetVol) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await player
+            .setVolume(targetVol)
+            .timeout(const Duration(milliseconds: 1000));
+        return;
+      } catch (_) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        }
+      }
+    }
+  }
 
   void _scheduleSegmentTimer(int gen, int remainingMediaMs) {
     _segmentTimer?.cancel();
@@ -255,10 +277,12 @@ class BoostedAudioPlayer {
 
     final player = _ensurePlayer();
     final targetVol = perceptualPlaybackGain(_volume);
+    final startPos =
+        safeStart > 0 ? Duration(milliseconds: (safeStart * 1000).round()) : null;
     try {
       await player
-          .setVolume(safeStart > 0 ? 0.0 : targetVol)
-          .timeout(const Duration(milliseconds: 200));
+          .setVolume(startPos != null ? 0.0 : targetVol)
+          .timeout(const Duration(milliseconds: 400));
     } catch (_) {}
     if (_disposed || gen != _playGen) return null;
     if (_isPaused) {
@@ -271,13 +295,14 @@ class BoostedAudioPlayer {
           );
       return knownDur;
     }
+    var started = false;
     try {
       if (file != null) {
-        await player.play(DeviceFileSource(file.path));
+        await player.play(DeviceFileSource(file.path), position: startPos);
+        started = true;
       } else {
         final validUrls = urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
         if (validUrls.isEmpty) return null;
-        var started = false;
         for (final u in validUrls) {
           if (_disposed || gen != _playGen) return null;
           if (_isPaused) {
@@ -291,57 +316,34 @@ class BoostedAudioPlayer {
             return knownDur;
           }
           try {
-            await player.play(UrlSource(u));
+            await player.play(UrlSource(u), position: startPos);
             started = true;
             break;
           } catch (_) {
             continue;
           }
         }
-        if (!started) return null;
       }
-    } catch (_) {
-      return null;
-    }
+      if (!started) return null;
 
-    if (_disposed || gen != _playGen) {
-      try {
-        await player.stop().timeout(const Duration(milliseconds: 200));
-      } catch (_) {}
-      return null;
-    }
-    if (_isPaused) {
-      _segmentRemainingMs = knownDur?.inMilliseconds;
-      _segmentStartAt = null;
-      try {
-        await player.pause().timeout(const Duration(milliseconds: 800));
-      } catch (_) {}
-      return knownDur;
-    }
-    try {
-      await player
-          .setPlaybackRate(_playbackRate)
-          .timeout(const Duration(milliseconds: 500));
-    } catch (_) {}
-    if (_disposed || gen != _playGen) {
-      try {
-        await player.stop().timeout(const Duration(milliseconds: 200));
-      } catch (_) {}
-      return null;
-    }
-    if (_isPaused) {
-      _segmentRemainingMs = knownDur?.inMilliseconds;
-      _segmentStartAt = null;
-      try {
-        await player.pause().timeout(const Duration(milliseconds: 800));
-      } catch (_) {}
-      return knownDur;
-    }
-    if (safeStart > 0) {
+      if (_disposed || gen != _playGen) {
+        try {
+          await player.stop().timeout(const Duration(milliseconds: 200));
+        } catch (_) {}
+        return null;
+      }
+      if (_isPaused) {
+        _segmentRemainingMs = knownDur?.inMilliseconds;
+        _segmentStartAt = null;
+        try {
+          await player.pause().timeout(const Duration(milliseconds: 800));
+        } catch (_) {}
+        return knownDur;
+      }
       try {
         await player
-            .seek(Duration(milliseconds: (safeStart * 1000).round()))
-            .timeout(const Duration(milliseconds: 2500));
+            .setPlaybackRate(_playbackRate)
+            .timeout(const Duration(milliseconds: 500));
       } catch (_) {}
       if (_disposed || gen != _playGen) {
         try {
@@ -349,11 +351,45 @@ class BoostedAudioPlayer {
         } catch (_) {}
         return null;
       }
-      try {
-        await player
-            .setVolume(targetVol)
-            .timeout(const Duration(milliseconds: 200));
-      } catch (_) {}
+      if (_isPaused) {
+        _segmentRemainingMs = knownDur?.inMilliseconds;
+        _segmentStartAt = null;
+        try {
+          await player.pause().timeout(const Duration(milliseconds: 800));
+        } catch (_) {}
+        return knownDur;
+      }
+      if (startPos != null) {
+        var needsSeek = true;
+        try {
+          final pos = await player
+              .getCurrentPosition()
+              .timeout(const Duration(milliseconds: 400));
+          if (pos != null &&
+              (pos - startPos).abs() <= const Duration(milliseconds: 1500)) {
+            needsSeek = false;
+          }
+        } catch (_) {}
+        if (needsSeek) {
+          try {
+            await player
+                .seek(startPos)
+                .timeout(const Duration(milliseconds: 2500));
+          } catch (_) {}
+        }
+        if (_disposed || gen != _playGen) {
+          try {
+            await player.stop().timeout(const Duration(milliseconds: 200));
+          } catch (_) {}
+          return null;
+        }
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      if (started && !_disposed && gen == _playGen) {
+        await _restoreVolumeReliable(player, targetVol);
+      }
     }
 
     if (_disposed || gen != _playGen) {
@@ -401,8 +437,9 @@ class BoostedAudioPlayer {
   }) async {
     if (_disposed) return null;
     final gen = ++_playGen;
-    if (!_globalConfigured) {
-      await configureGlobalAudioContext();
+    if (!_globalConfigured || _needsContextReassert) {
+      await _configureGlobalContextBounded();
+      _needsContextReassert = false;
       if (_disposed || gen != _playGen) return null;
     }
     await _stopUnderlyingPlayer(keepPaused: true);
@@ -631,6 +668,7 @@ class BoostedAudioPlayer {
     final gen = ++_playGen;
     try {
       await _configureGlobalContextBounded();
+      _needsContextReassert = false;
     } catch (_) {}
     if (_disposed || gen != _playGen) return null;
     await _stopUnderlyingPlayer(keepPaused: true);
@@ -661,8 +699,9 @@ class BoostedAudioPlayer {
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
     if (_disposed) return null;
     final gen = ++_playGen;
-    if (!_globalConfigured) {
-      await configureGlobalAudioContext();
+    if (!_globalConfigured || _needsContextReassert) {
+      await _configureGlobalContextBounded();
+      _needsContextReassert = false;
       if (_disposed || gen != _playGen) return null;
     }
     await _stopUnderlyingPlayer(keepPaused: true);

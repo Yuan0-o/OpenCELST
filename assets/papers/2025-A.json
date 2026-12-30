@@ -292,5 +292,26 @@
       "She nodded at Tom with a smile and then walked right to the stage. At that moment, Tom realized that Mary was the very writer he had always wanted to meet."
     ],
     "sampleAnswer": "Tom loved reading books. He joined a book club not long ago. There, he met Mary and noticed they liked the same kinds of books. One day at the club, Tom told Mary about a book he had just read. He said the writer was his favorite, but no one knew much about the person except the pen name. Tom said he really hoped to meet the writer. Mary smiled and said, \"I think you will.\" 7 Months later, the club held an event where writers met readers. Tom was happy to hear his favorite writer would come. He got there early on the day of the meeting and saw Mary sitting in front. He sat next to her. When the writer's name was called, Mary stood up. She smiled at Tom and walked to the stage. Tom finally understood - Mary was the writer he wanted to meet all along."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

@@ -286,5 +286,26 @@
       "Tom explained that he did not want to be late again. The director called him in and gave him an offer right away, saying that a man who cared so much about time should be trusted."
     ],
     "sampleAnswer": "Tom was invited to a job interview in a university in New York City. The interview started at 10 o'clock a.m. Tom didn't know much about the morning traffic there. When he was near the downtown, the bus was moving very slowly. When he got to the university, the interview had finished. Luckily, he got another offer which was again at 10 o'clock a.m. This time, Tom decided he would never be late again. He started out very early that day. It was very cold and Tom made his way in the falling snow. He got to the university two hours earlier and waited at the gate of the building. When the director came, he was very surprised to see Tom so early. Tom explained that he didn't want to be late again. And the director gave Tom a job right away. He said a man who cared much about time should be trusted."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

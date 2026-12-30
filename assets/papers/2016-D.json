@@ -277,5 +277,26 @@
       "She could not put the boy back into the wheelchair, because he was too heavy for her. Tom ran to the boy, lifted him back up into the wheelchair, wiped the dirt off his face with a handkerchief and sent him to a nearby hospital."
     ],
     "sampleAnswer": "Tom went to travel in his new car. When he was seeing the scenery, suddenly something hit the door of his car. Tom stopped, stepped out and found it was a shoe. He saw a girl standing without a shoe in her foot. He believed the girl threw the shoe at his car. He shouted to the girl to ask why the girl did that. The girl tried to make gestures to explain. Tom knew that she wanted to take him to some place. Then Tom saw a boy lying on the ground, a wheelchair beside him. He realized that the girl was asking for help. He immediately put the boy back in the wheelchair, wiped the dirt off his face and sent him to a hospital."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

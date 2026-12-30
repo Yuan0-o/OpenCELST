@@ -354,5 +354,26 @@
       "The lady held on to him tightly and said, \"Thank you! You gave an old lady a little moment of joy."
     ],
     "sampleAnswer": "Tom was a taxi driver. One day he picked up a passenger at midnight who was an old lady in her eighties. Taking her suitcase, Tom assisted her to walk slowly towards the taxi. When they got in the taxi, the lady asked Tom to take her to the airport and requested him to drive through downtown. Tom immediately told her that it was not the shortest way. But the lady said she was not in a hurry because the fly was in the morning. She told Tom that she has been living her entire life in this city but she was moving abroad to live with her children and not coming back. Hearing her words, Tom started the car without saying anything. For the next several hours, they drove through the city. She showed Tom the places which meant a lot to her, like the church where she got married and the factory where she used to work. At dawn, she finally said, \"Let's go now.\" Then they drove in silence to the airport. When they arrived there, Tom gave her a hug. The lady held on to him tightly and said, \"Thank you! You gave an old lady a little moment of joy."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

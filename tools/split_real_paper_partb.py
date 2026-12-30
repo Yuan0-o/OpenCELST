@@ -470,11 +470,72 @@ def resolve_partb_audio(pid: str, audio_urls: list[str]) -> Path:
     raise RuntimeError(f"{pid}: failed to download partB.m4a from {audio_urls}: {last_err}")
 
 
-def process_paper(pid: str, *, verify_only: bool = False, dry_run: bool = False) -> tuple[str, list[str], dict[str, Any]]:
+CANONICAL_FLOW: dict[str, int] = {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120,
+}
+
+MIN_SEGMENT_RMS = 200.0
+
+
+def segment_rms(env: np.ndarray, start_sec: float, end_sec: float) -> float:
+    s0 = max(0, int(round(start_sec * FRAME_HZ)))
+    e0 = min(len(env), int(round(end_sec * FRAME_HZ)))
+    if e0 <= s0:
+        return 0.0
+    seg = env[s0:e0]
+    return float(np.sqrt(np.mean(seg * seg)))
+
+
+def process_paper(
+    pid: str,
+    *,
+    verify_only: bool = False,
+    dry_run: bool = False,
+    canonicalize_flow: bool = False,
+) -> tuple[str, list[str], dict[str, Any]]:
     asset_path = ASSETS_PAPERS_DIR / f"{pid}.json"
     real_path = PUBLIC_REAL_DIR / f"{pid}.json"
     paper = json.loads(asset_path.read_text(encoding="utf-8"))
     pb = paper["partB"]
+
+    if canonicalize_flow:
+        paper["flow"] = dict(CANONICAL_FLOW)
+        pb["dialoguePlayCount"] = 1
+        for q in pb.get("threeQuestions") or []:
+            q["prepareSec"] = 20
+            q["recordSec"] = 10
+            q["replyPlayCount"] = 2
+            q["replyGapMs"] = 5000
+        for a in pb.get("fiveAnswers") or []:
+            a["prepareSec"] = 10
+            a["recordSec"] = 10
+            a["questionPlayCount"] = 2
+            a["questionGapMs"] = 5000
+            a["includesLeadIn"] = False
+        if not dry_run:
+            payload = json.dumps(paper, ensure_ascii=False, indent=2)
+            asset_path.write_text(payload, encoding="utf-8")
+            real_path.write_text(payload, encoding="utf-8")
+        return pid, [], {"pid": pid, "3q": [], "5a": []}
+
     audio_path = resolve_partb_audio(pid, pb.get("audioUrls") or [])
     env, file_dur = decode_envelope(audio_path)
 
@@ -482,7 +543,15 @@ def process_paper(pid: str, *, verify_only: bool = False, dry_run: bool = False)
     report: dict[str, Any] = {"pid": pid, "audioPath": str(audio_path), "fileDur": round(file_dur, 2), "3q": [], "5a": []}
 
     if verify_only:
-        prev_end = float(pb["dialogueEndSec"])
+        if paper.get("flow") != CANONICAL_FLOW:
+            errors.append(f"{pid}: flow != CANONICAL_FLOW")
+        if pb.get("dialoguePlayCount") != 1:
+            errors.append(f"{pid}: dialoguePlayCount={pb.get('dialoguePlayCount')} != 1")
+        dlg_s, dlg_e = float(pb["dialogueStartSec"]), float(pb["dialogueEndSec"])
+        dlg_rms = segment_rms(env, dlg_s, dlg_e)
+        if dlg_rms < MIN_SEGMENT_RMS:
+            errors.append(f"{pid} dialogue: near-silent rms={dlg_rms:.1f}")
+        prev_end = dlg_e
         for i, q in enumerate(pb["threeQuestions"]):
             s, e = float(q["replyStartSec"]), float(q["replyEndSec"])
             dur = e - s
@@ -494,10 +563,13 @@ def process_paper(pid: str, *, verify_only: bool = False, dry_run: bool = False)
                 errors.append(f"{pid} 3Q[{i}]: dur={dur:.2f}s out of [10, 42]")
             if not (prev_end < s < e <= file_dur + 0.05):
                 errors.append(f"{pid} 3Q[{i}]: non-monotonic {prev_end:.2f} < {s:.2f} < {e:.2f} <= {file_dur:.2f}")
+            rms = segment_rms(env, s, e)
+            if rms < MIN_SEGMENT_RMS:
+                errors.append(f"{pid} 3Q[{i}]: near-silent rms={rms:.1f} [{s:.2f}..{e:.2f}]")
             rep, r, lag = has_internal_repeat(env, s, e)
             if rep:
                 errors.append(f"{pid} 3Q[{i}]: still contains internal repeat (r={r}, lag={lag}s, [{s:.2f}..{e:.2f}])")
-            report["3q"].append({"start": s, "end": e, "dur": round(dur, 2), "selfR": r})
+            report["3q"].append({"start": s, "end": e, "dur": round(dur, 2), "selfR": r, "rms": round(rms, 1)})
             prev_end = e
         for i, a in enumerate(pb["fiveAnswers"]):
             s, e = float(a["questionStartSec"]), float(a["questionEndSec"])
@@ -512,14 +584,20 @@ def process_paper(pid: str, *, verify_only: bool = False, dry_run: bool = False)
                 errors.append(f"{pid} 5A[{i}]: dur={dur:.2f}s out of [0.8, 10.5]")
             if not (prev_end < s < e <= file_dur + 0.05):
                 errors.append(f"{pid} 5A[{i}]: non-monotonic {prev_end:.2f} < {s:.2f} < {e:.2f} <= {file_dur:.2f}")
+            rms = segment_rms(env, s, e)
+            if rms < MIN_SEGMENT_RMS:
+                errors.append(f"{pid} 5A[{i}]: near-silent rms={rms:.1f} [{s:.2f}..{e:.2f}]")
             rep, r, lag = has_internal_repeat(env, s, e)
             if rep:
                 errors.append(f"{pid} 5A[{i}]: still contains internal repeat (r={r}, lag={lag}s, [{s:.2f}..{e:.2f}])")
-            report["5a"].append({"start": s, "end": e, "dur": round(dur, 2), "selfR": r})
+            report["5a"].append({"start": s, "end": e, "dur": round(dur, 2), "selfR": r, "rms": round(rms, 1)})
             prev_end = e
         if asset_path.read_bytes() != real_path.read_bytes():
             errors.append(f"{pid}: assets/papers and papers/real differ")
         return pid, errors, report
+
+    paper["flow"] = dict(CANONICAL_FLOW)
+    pb["dialoguePlayCount"] = 1
 
     # Split 3Q replies
     prev_end = float(pb["dialogueEndSec"])
@@ -579,6 +657,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Split Part B composite audio timestamps in 48 real papers")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--canonicalize-flow", action="store_true")
     parser.add_argument("--ids", type=str, default="", help="Comma-separated paper IDs to process")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
@@ -593,7 +672,13 @@ def main() -> int:
     ok_count = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = {
-            pool.submit(process_paper, pid, verify_only=args.verify, dry_run=args.dry_run): pid
+            pool.submit(
+                process_paper,
+                pid,
+                verify_only=args.verify,
+                dry_run=args.dry_run,
+                canonicalize_flow=args.canonicalize_flow,
+            ): pid
             for pid in pids
         }
         results = {}

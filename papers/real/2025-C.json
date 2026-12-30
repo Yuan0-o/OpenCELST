@@ -289,5 +289,26 @@
       "When Mary picked up Tom from the floor, a blue pill fell off from the toy soldier in Tom's hand. It was the missing pill."
     ],
     "sampleAnswer": "Mary liked her peaceful life after retiring. But everything changed when she had to care for her two-year-old grandson Tom alone all summer. One morning, while Mary read a book, Tom played with his toy soldier nearby. Suddenly, the doorbell rang. Thinking Tom would be safe for a minute, Mary went to answer it. Her new neighbor brought homemade cakes, and they talked briefly. When Mary returned with the cakes, she froze. Her medicine bottle was open on the floor, and blue sleeping pills were scattered everywhere. Afraid Tom had swallowed one, Mary checked his mouth but found nothing. She counted the pills fast - one was missing. She grabbed Tom to go to the hospital. But as she lifted him, a blue pill fell from the toy soldier in his hand. It was the missing one."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

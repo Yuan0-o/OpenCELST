@@ -274,5 +274,26 @@
       "The manager was very pleased to see many more vegetables sold than before. And Tom became the sales star of the day."
     ],
     "sampleAnswer": "Tom had a new job in a local grocery store. On his first day, an old woman walked up to Tom and asked whether she could buy a half package of carrots. Tom hesitated because it was against store policy. But the old woman explained that she lived alone, and one full package was too much for her. Tom decided to help her. He opened the package and sold half to her. The manager saw this and came to Tom. He told Tom that he must follow the policy. He warned that he would fire Tom if he caught Tom doing that again. Just at that time, another customer came and asked Tom whether she could buy the other half. She said a half package of carrots was exactly what she wanted. The manager heard this and then thought about it. He told Tom it might be a good idea to put the carrots and other vegetables into smaller packages. Tom did as the manager instructed. The smaller packages were popular among customers. The manager was very pleased to see many more vegetables sold than before. And Tom became the sales star of the day."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

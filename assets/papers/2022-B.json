@@ -272,5 +272,26 @@
       "Then he had a long talk with Mary in private. After the talk, grandpa told the whole family it's a mistake to give up a genius writer for an average sweets maker."
     ],
     "sampleAnswer": "Mary was born in a traditional family who have been sweets makers for generations. She was expected to carry on the family business. However, Mary hated making sweets, but dreamed of becoming a writer. Recently, she won a national writing award. She thought it a chance to tell the family her dream. When she told the good news of her award, her grandpa looked happy, but her father impatiently interrupted her, saying that she should have spent more time making sweets rather than on writing. Mary was totally upset, thinking her parents would never support her to be a writer. The next day, there was a grand family meal. All her aunts, uncles and cousins came and they kept talking about sweets business. Mary felt like an outsider in this happy crowd. When grandpa joked about Mary sweets making skills, she cried out, \"I hate making sweets. I want to be a writer.\" The crowd immediately went silent. Mary's father jumped in anger. Grandpa stopped him. Then he had a long talk with Mary in private. After the talk, grandpa told the whole family it's a mistake to give up a genius writer for an average sweets maker."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

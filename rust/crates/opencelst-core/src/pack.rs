@@ -388,6 +388,14 @@ pub fn validate_zip_pack(path: &Path) -> Vec<String> {
                             errors.push(format!("threeQuestions[{num}].replyPlayCount 须为 1 或 2"));
                         }
                     }
+                    if let Some(rgm) = q_obj.get("replyGapMs") {
+                        if !rgm.is_null() {
+                            let ok = as_finite_f64(rgm).map_or(false, |f| f >= 0.0);
+                            if !ok {
+                                errors.push(format!("threeQuestions[{num}].replyGapMs 非法 ({rgm})"));
+                            }
+                        }
+                    }
                 }
             }
             Some(qs) => errors.push(format!("threeQuestions 应为 3 题，实际 {} 题", qs.len())),
@@ -413,6 +421,19 @@ pub fn validate_zip_pack(path: &Path) -> Vec<String> {
                     if let Some(qpc) = q_obj.get("questionPlayCount") {
                         if !qpc.is_null() && !is_valid_play_count(qpc) {
                             errors.push(format!("fiveAnswers[{num}].questionPlayCount 须为 1 或 2"));
+                        }
+                    }
+                    if let Some(qgm) = q_obj.get("questionGapMs") {
+                        if !qgm.is_null() {
+                            let ok = as_finite_f64(qgm).map_or(false, |f| f >= 0.0);
+                            if !ok {
+                                errors.push(format!("fiveAnswers[{num}].questionGapMs 非法 ({qgm})"));
+                            }
+                        }
+                    }
+                    if let Some(ili) = q_obj.get("includesLeadIn") {
+                        if !ili.is_null() && !ili.is_boolean() {
+                            errors.push(format!("fiveAnswers[{num}].includesLeadIn 须为布尔值"));
                         }
                     }
                 }
@@ -837,6 +858,60 @@ mod tests {
             errs.iter().any(|e| e.contains("flow.partAPrepSec")),
             "expected flow.partAPrepSec error, got: {errs:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_partb_gap_and_lead_in_validation() {
+        let dir = std::env::temp_dir().join(format!("oc_pack_partb_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("partb.zip");
+        let manifest = serde_json::json!({
+            "id": "partb-edge",
+            "section": "part_b",
+            "title": "Part B Edge Validation",
+            "partB": {
+                "scenarioZh": "场景",
+                "dialogueAudio": "media/partB/dialogue.mp3",
+                "threeQuestions": [
+                    {"promptZh": "问", "computerReplyTranscript": "Yes.", "computerReplyAudio": "media/partB/reply1.mp3", "replyPlayCount": 2, "replyGapMs": -1},
+                    {"promptZh": "问", "computerReplyTranscript": "Yes.", "computerReplyAudio": "media/partB/reply2.mp3", "replyPlayCount": 2, "replyGapMs": 5000},
+                    {"promptZh": "问", "computerReplyTranscript": "Yes.", "computerReplyAudio": "media/partB/reply3.mp3", "replyPlayCount": 2, "replyGapMs": 5000}
+                ],
+                "fiveAnswers": [
+                    {"questionEn": "Why?", "questionAudio": "media/partB/question1.mp3", "questionPlayCount": 2, "questionGapMs": -5, "includesLeadIn": "no"},
+                    {"questionEn": "Why?", "questionAudio": "media/partB/question2.mp3", "questionPlayCount": 2, "questionGapMs": 5000, "includesLeadIn": false},
+                    {"questionEn": "Why?", "questionAudio": "media/partB/question3.mp3", "questionPlayCount": 2, "questionGapMs": 5000, "includesLeadIn": false},
+                    {"questionEn": "Why?", "questionAudio": "media/partB/question4.mp3", "questionPlayCount": 2, "questionGapMs": 5000, "includesLeadIn": false},
+                    {"questionEn": "Why?", "questionAudio": "media/partB/question5.mp3", "questionPlayCount": 2, "questionGapMs": 5000, "includesLeadIn": false}
+                ]
+            }
+        });
+        let f = File::create(&src).unwrap();
+        let mut z = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        z.start_file("manifest.json", opts).unwrap();
+        z.write_all(serde_json::to_string(&manifest).unwrap().as_bytes()).unwrap();
+        for name in [
+            "media/partB/dialogue.mp3",
+            "media/partB/reply1.mp3",
+            "media/partB/reply2.mp3",
+            "media/partB/reply3.mp3",
+            "media/partB/question1.mp3",
+            "media/partB/question2.mp3",
+            "media/partB/question3.mp3",
+            "media/partB/question4.mp3",
+            "media/partB/question5.mp3",
+        ] {
+            z.start_file(name, opts).unwrap();
+            z.write_all(&vec![0x42u8; 1025]).unwrap();
+        }
+        z.finish().unwrap();
+
+        let errs = validate_zip_pack(&src);
+        assert!(errs.iter().any(|e| e.contains("threeQuestions[1].replyGapMs")), "got: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("fiveAnswers[1].questionGapMs")), "got: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("fiveAnswers[1].includesLeadIn")), "got: {errs:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

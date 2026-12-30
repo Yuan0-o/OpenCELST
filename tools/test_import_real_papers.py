@@ -133,6 +133,16 @@ class RealPapersCatalogIntegrityTests(unittest.TestCase):
 
             paper = json.loads(raw_text)
             self.assertEqual(paper["id"], pid)
+            flow = paper.get("flow") or {}
+            self.assertEqual(flow.get("partBReplyPlayCount"), 2, msg=f"{pid} flow.partBReplyPlayCount")
+            self.assertEqual(flow.get("partBReplyGapMs"), 5000, msg=f"{pid} flow.partBReplyGapMs")
+            self.assertEqual(flow.get("partBAnsPlayCount"), 2, msg=f"{pid} flow.partBAnsPlayCount")
+            self.assertEqual(flow.get("partBAnsGapMs"), 5000, msg=f"{pid} flow.partBAnsGapMs")
+            self.assertEqual(flow.get("partBAnsLeadPauseMs"), 2700, msg=f"{pid} flow.partBAnsLeadPauseMs")
+            self.assertEqual(flow.get("partBAskPrepSec"), 20, msg=f"{pid} flow.partBAskPrepSec")
+            self.assertEqual(flow.get("partBAskRecordSec"), 10, msg=f"{pid} flow.partBAskRecordSec")
+            self.assertEqual(flow.get("partBAnsPrepSec"), 10, msg=f"{pid} flow.partBAnsPrepSec")
+            self.assertEqual(flow.get("partBAnsRecordSec"), 10, msg=f"{pid} flow.partBAnsRecordSec")
             pa, pb, pc = paper["partA"], paper["partB"], paper["partC"]
 
             self.assertTrue(pa.get("text", "").strip(), msg=f"{pid} empty partA.text")

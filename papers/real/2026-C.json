@@ -275,5 +275,26 @@
       "On the wall, there was a new poster, \"Less Sugar, Much Healthier\". When Mary saw Tom coming in, she shouted excitedly, \"Grandpa, my recipe works.\""
     ],
     "sampleAnswer": "Tom had an ice cream shop, but recently his business wasn't doing well. He got worried and began trying some new recipes. However, to his disappointment, those new ice creams still didn't sell well. His granddaughter Mary saw this and decided to help. She did market research and learned that customers preferred ice creams with less sugar. She suggested Tom try a recipe based on that, but Tom refused, because he believed that an ice cream not sweet enough was not really an ice cream. So he kept to his own methods. He worked so hard that he got sick and had to stay in bed for several days. He left Mary in charge of the shop, though he secretly doubted if she could manage it alone. A week later, when he came back, he was amazed to see a large crowd outside. He went in quickly and saw Mary busy serving ice creams. There was a new poster on the wall saying \"Less Sugar, Much Healthier\". Mary noticed him and shouted happily, \"Grandpa, my recipe works!\""
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

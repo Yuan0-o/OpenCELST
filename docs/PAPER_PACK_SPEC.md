@@ -209,7 +209,8 @@ my-paper.zip
 
 - `manifest.json` 必须位于 ZIP 根目录且根节点为 JSON 对象。
 - `section` 可选（默认 `full`），仅支持 `full`、`part_a`、`part_b`、`part_c`；专项包仅校验并要求对应板块的字段与音频。
-- `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**；`dialoguePlayCount`、`replyPlayCount`、`questionPlayCount` 若指定须为整数 `1` 或 `2`。
+- `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**；`dialoguePlayCount`、`replyPlayCount`、`questionPlayCount` 若指定须为整数 `1` 或 `2`（标准值：`dialoguePlayCount: 1`、`replyPlayCount: 2`、`questionPlayCount: 2`）。
+- `threeQuestions[*].replyGapMs` 与 `fiveAnswers[*].questionGapMs` 若指定须为有限非负数值（标准值：`5000` 毫秒）；`fiveAnswers[*].includesLeadIn` 若指定须为布尔值（标准值：`false`）。
 - `partA.text` 与 `partC.storyTranscript` 禁止包含 `()` `[]`。
 - 所有音频文件必须真实存在且 > 1KB；`videoAsset` 若指定则必须真实存在且 > 10KB。
 - `partA.modelAudio` 与 `partA.videoAsset` 不能同时为空；已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`；**使用外链 `videoSource` 而未内嵌 `videoAsset` 时，`partA.modelAudio` 仍不可为空且文件须 > 1KB**。
@@ -232,7 +233,22 @@ my-paper.zip
 - **内置 48 套真题（2016–2026）**：媒体归档位于 GitHub prerelease 标签 `media-2016-2026`，由 VPS `/var/www/opencelst-media` 经 Nginx `location ^~ /media/` 静态直出（主 `api.opencelst.cv`，备 `app.opencelst.cv`，`provider: "direct_url"`、`mode: "single_stream"`）。
 - **扩展与自制卷**：支持 B站直链解析（`provider: "bilibili"`）、YouTube 官方无 Cookie 嵌入（`provider: "youtube"`，`youtube-nocookie.com`）与离线内嵌 `media/partA/video.mp4`（`videoAsset`）。
 
-## 7. 与内置 48 套真题（远端 `partB.m4a`）的播放行为
+## 7. 标准广东高考英语听说流程与 Part B 音频契约
+
+### 7.1 标准考试顺序（Part B Role Play）
+
+1. **情景阅读**：30 秒（`partBScenarioReadSec: 30`）
+2. **倒计时**：3-2-1 红色大数字（`partBCountdownSec: 3`）
+3. **双人对话**：播放 **1 遍**（`dialoguePlayCount: 1`）
+4. **三问说明** → **三问 × 3**：每题准备 **20 秒** → "滴"声后录音提问 **10 秒** → 电脑回答 **第 1 遍** → 间隔 **5 秒**（`replyGapMs: 5000`）→ 电脑回答 **第 2 遍**（`replyPlayCount: 2`）
+5. **五答说明** → **五答 × 5**：每题先播内置系统引导语（`Please get ready to answer the X question.`）→ 停顿 **2.7 秒**（`partBAnsLeadPauseMs: 2700`）→ 电脑提问 **第 1 遍** → 间隔 **5 秒**（`questionGapMs: 5000`）→ 电脑提问 **第 2 遍**（`questionPlayCount: 2`）→ 准备 **10 秒** → "滴"声后录音作答 **10 秒**
+
+### 7.2 单遍音频源契约（禁止预拼重复/引导语）
+
+- `media/partB/reply1.mp3` ～ `reply3.mp3`（以及 `computerReplyTranscript`）：**必须仅为单遍电脑回答**，严禁预先重复拼接两遍；两遍播放与 5s 间隔统一由客户端按 `replyPlayCount: 2` / `replyGapMs: 5000` 控制。
+- `media/partB/question1.mp3` ～ `question5.mp3`（以及 `questionEn`）：**必须仅为单遍纯英文提问本体**，严禁预先重复拼接两遍，也严禁包含 `"Please get ready to answer the ... question."` 引导语；须显式写入 `includesLeadIn: false`、`questionPlayCount: 2`、`questionGapMs: 5000`。
+
+### 7.3 与内置 48 套真题（远端 `partB.m4a`）的播放行为
 
 - **`.zip` 题包与内置 48 套真题（已拆分单段时间戳）**行为一致：三问电脑回答播 **2 遍（间隔 5s，`replyPlayCount: 2, replyGapMs: 5000`）**；五答先播内置引导语（`includesLeadIn: false`）再停 **2.7s** 后播电脑提问 **2 遍（间隔 5s，`questionPlayCount: 2, questionGapMs: 5000`）**。
 - **旧版未拆分远端合轨片段**（`replyEndSec - replyStartSec >= 42s`，或未指定 `questionPlayCount: 2` 且 `questionEndSec - questionStartSec >= 9s`）仍自动回退为 `1` 遍 / `includesLeadIn: true`，避免重复播报。

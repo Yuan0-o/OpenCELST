@@ -275,5 +275,26 @@
       "When he was not busy, Tom would play the violin. His music attracted more and more customers."
     ],
     "sampleAnswer": "Tom was the son of a shoe repairer and was taught to repair shoes by his father. But Tom showed great interest in music and dreamed about becoming a violinist. So he was sent to a music school to learn to play the violin. Unfortunately, an earthquake destroyed everything Tom had. So he could not continue his study at the music school. To make a living, Tom had to repair shoes on the street. Many people liked him because he could repair shoes nicely and quickly. One day, an old lady brought a pair of old boots to Tom. He managed to repair the boots perfectly. They looked as shiny as new ones. The old lady was amazed at Tom's skills and asked him how he could be so good at repairing old shoes. Tom said that repairing shoes with needles and threads was just like playing the violin. The old lady learned that Tom loved playing the violin, so she gave her violin to him. Although it was not a very good one, Tom liked it very much. When he was not busy, Tom would play the violin. His music attracted more and more customers."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }

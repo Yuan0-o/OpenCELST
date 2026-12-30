@@ -288,5 +288,26 @@
       "I wrote 5000 instead of 500. But please accept the $5000 because your honesty is worth far more than that.\""
     ],
     "sampleAnswer": "There was a young painter named Mary who needed to make some money. She put some of her paintings up for sale, and Tom, a wealthy man, heard about it. He liked her work, so he came to buy a painting. He picked one, and Mary asked for $500. Tom agreed and wrote her a check. But when Mary went to the bank, she was surprised to find that the check was actually for $5000. She thought there must have been a mistake, so she went to Tom and told him what she had found. Tom smiled, and told her that he had indeed made a mistake. He'd written 5000, instead of 500. But he told Mary to just take the $5000, since her honesty was worth much more than that."
+  },
+  "flow": {
+    "partAPrepSec": 60,
+    "partAListenAgainCountdownSec": 5,
+    "partARecordCountdownSec": 5,
+    "partBScenarioReadSec": 30,
+    "partBCountdownSec": 3,
+    "partBAskPrepSec": 20,
+    "partBAskRecordSec": 10,
+    "partBReplyPlayCount": 2,
+    "partBReplyGapMs": 5000,
+    "partBAnsLeadPauseMs": 2700,
+    "partBAnsPlayCount": 2,
+    "partBAnsGapMs": 5000,
+    "partBAnsPrepSec": 10,
+    "partBAnsRecordSec": 10,
+    "partCSynopsisReadSec": 15,
+    "partCInterPlayGapSec": 5,
+    "partCPrepSec": 60,
+    "partCRetellCountdownSec": 5,
+    "partCRecordSec": 120
   }
 }
