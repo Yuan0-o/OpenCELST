@@ -4,6 +4,30 @@ String buildBrowserThemeSyncJs({required bool isDark}) {
   return '(function(){var isDark=${isDark ? 'true' : 'false'};$_browserThemeSyncBody})();';
 }
 
+/// Returns true when [currentUrl] is Bing's client-side `rdr=1` bounce of the
+/// exact same search query in [previousUrl] (which pushes a duplicate history
+/// entry and traps back navigation).
+bool isBingRedirectBounce(String previousUrl, String currentUrl) {
+  final prev = Uri.tryParse(previousUrl.trim());
+  final cur = Uri.tryParse(currentUrl.trim());
+  if (prev == null || cur == null) return false;
+  final prevHost = prev.host.toLowerCase();
+  final curHost = cur.host.toLowerCase();
+  final isPrevBing = prevHost == 'bing.com' || prevHost.endsWith('.bing.com');
+  final isCurBing = curHost == 'bing.com' || curHost.endsWith('.bing.com');
+  if (!isPrevBing || !isCurBing) return false;
+  if (prev.path.toLowerCase() != '/search' ||
+      cur.path.toLowerCase() != '/search') {
+    return false;
+  }
+  final prevQ = (prev.queryParameters['q'] ?? '').trim();
+  final curQ = (cur.queryParameters['q'] ?? '').trim();
+  if (prevQ.isEmpty || prevQ != curQ) return false;
+  final prevHasRdr = prev.queryParameters.containsKey('rdr');
+  final curHasRdr = cur.queryParameters.containsKey('rdr');
+  return !prevHasRdr && curHasRdr;
+}
+
 const String _browserThemeSyncBody = r'''
   try {
     var theme = isDark ? 'dark' : 'light';
@@ -270,6 +294,58 @@ const String _browserThemeSyncBody = r'''
       }
     }
 
+    function clearAutoDarkTags(doc) {
+      if (doc && typeof doc.querySelectorAll === 'function') {
+        var tagged = doc.querySelectorAll('[data-oc-dark-surface],[data-oc-dark-text]');
+        for (var i = 0; i < tagged.length; i++) {
+          tagged[i].removeAttribute('data-oc-dark-surface');
+          tagged[i].removeAttribute('data-oc-dark-text');
+        }
+      }
+      window.__ocAutoDarkUrl = '';
+    }
+
+    function darkenLightSurfaces() {
+      var doc = document;
+      var body = doc && doc.body;
+      if (!body || typeof body.querySelectorAll !== 'function' || typeof window.getComputedStyle !== 'function') {
+        return;
+      }
+      var skipTags = {
+        IMG: 1, SVG: 1, PATH: 1, CIRCLE: 1, RECT: 1, POLYGON: 1,
+        VIDEO: 1, CANVAS: 1, IFRAME: 1, EMBED: 1, OBJECT: 1, PICTURE: 1,
+        SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, BR: 1, HR: 1
+      };
+      var nodes = body.querySelectorAll('*');
+      var limit = Math.min(nodes.length, 400);
+      for (var i = 0; i < limit; i++) {
+        var el = nodes[i];
+        if (!el || !el.tagName || skipTags[el.tagName.toUpperCase()]) continue;
+        var st;
+        try {
+          st = window.getComputedStyle(el);
+        } catch (e) {
+          continue;
+        }
+        if (!st) continue;
+        if (st.backgroundImage && st.backgroundImage !== 'none') continue;
+        var bg = parseRgb(st.backgroundColor);
+        if (bg && bg.a > 0.75 && luminance(bg) > 0.62) {
+          if (el.getAttribute('data-oc-dark-surface') !== '1') {
+            el.setAttribute('data-oc-dark-surface', '1');
+          }
+        }
+        if (el.tagName.toUpperCase() !== 'A') {
+          var fg = parseRgb(st.color);
+          if (fg && fg.a > 0.5 && luminance(fg) < 0.35) {
+            if (el.getAttribute('data-oc-dark-text') !== '1') {
+              el.setAttribute('data-oc-dark-text', '1');
+            }
+          }
+        }
+      }
+    }
+
     function setAutoDark(enable) {
       var doc = document;
       var root = doc.documentElement;
@@ -280,37 +356,89 @@ const String _browserThemeSyncBody = r'''
         if (existing && existing.parentNode) {
           existing.parentNode.removeChild(existing);
         }
+        clearAutoDarkTags(doc);
         return;
       }
       if (!existing && typeof doc.createElement === 'function') {
         var style = doc.createElement('style');
         style.id = 'oc-browser-theme-style';
         style.textContent = [
-          'html[data-oc-auto-dark="1"] {',
+          'html[data-oc-auto-dark="1"], html[data-oc-auto-dark="1"] body {',
           '  color-scheme: dark !important;',
-          '  background-color: #ffffff !important;',
-          '  min-height: 100% !important;',
-          '  filter: invert(0.94) hue-rotate(180deg) !important;',
+          '  background-color: #121214 !important;',
+          '  color: #e5e5ea !important;',
           '}',
-          'html[data-oc-auto-dark="1"] img,',
-          'html[data-oc-auto-dark="1"] video,',
-          'html[data-oc-auto-dark="1"] canvas,',
-          'html[data-oc-auto-dark="1"] iframe,',
-          'html[data-oc-auto-dark="1"] embed,',
-          'html[data-oc-auto-dark="1"] object,',
-          'html[data-oc-auto-dark="1"] svg image,',
-          'html[data-oc-auto-dark="1"] .img_cont,',
-          'html[data-oc-auto-dark="1"] #bgDiv {',
-          '  filter: invert(1) hue-rotate(180deg) !important;',
+          'html[data-oc-auto-dark="1"] header, html[data-oc-auto-dark="1"] nav,',
+          'html[data-oc-auto-dark="1"] main, html[data-oc-auto-dark="1"] footer,',
+          'html[data-oc-auto-dark="1"] article, html[data-oc-auto-dark="1"] section,',
+          'html[data-oc-auto-dark="1"] aside {',
+          '  background-color: #121214 !important;',
+          '  color: #e5e5ea !important;',
+          '  border-color: rgba(255, 255, 255, 0.12) !important;',
           '}',
-          'html[data-oc-auto-dark="1"] .img_cont img,',
-          'html[data-oc-auto-dark="1"] #bgDiv img {',
-          '  filter: none !important;',
+          'html[data-oc-auto-dark="1"] #b_header, html[data-oc-auto-dark="1"] #b_content,',
+          'html[data-oc-auto-dark="1"] #b_results, html[data-oc-auto-dark="1"] #b_context,',
+          'html[data-oc-auto-dark="1"] #b_pole, html[data-oc-auto-dark="1"] #b_tween,',
+          'html[data-oc-auto-dark="1"] .b_scopebar, html[data-oc-auto-dark="1"] #b_search_tools,',
+          'html[data-oc-auto-dark="1"] #tallhead {',
+          '  background-color: #121214 !important;',
+          '  color: #e5e5ea !important;',
+          '  border-color: rgba(255, 255, 255, 0.12) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] li.b_algo, html[data-oc-auto-dark="1"] li.b_ans,',
+          'html[data-oc-auto-dark="1"] .b_ans, html[data-oc-auto-dark="1"] .b_pag,',
+          'html[data-oc-auto-dark="1"] .b_searchboxForm, html[data-oc-auto-dark="1"] .b_searchbox,',
+          'html[data-oc-auto-dark="1"] #sb_form, html[data-oc-auto-dark="1"] .b_vlist2col,',
+          'html[data-oc-auto-dark="1"] .b_rs {',
+          '  background-color: #1c1c1e !important;',
+          '  color: #e5e5ea !important;',
+          '  border-color: rgba(255, 255, 255, 0.12) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] [data-oc-dark-surface="1"] {',
+          '  background-color: #1c1c1e !important;',
+          '  border-color: rgba(255, 255, 255, 0.12) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] [data-oc-dark-text="1"] {',
+          '  color: #e5e5ea !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] p, html[data-oc-auto-dark="1"] li,',
+          'html[data-oc-auto-dark="1"] h1, html[data-oc-auto-dark="1"] h2,',
+          'html[data-oc-auto-dark="1"] h3, html[data-oc-auto-dark="1"] h4,',
+          'html[data-oc-auto-dark="1"] h5, html[data-oc-auto-dark="1"] h6,',
+          'html[data-oc-auto-dark="1"] td, html[data-oc-auto-dark="1"] th,',
+          'html[data-oc-auto-dark="1"] dt, html[data-oc-auto-dark="1"] dd,',
+          'html[data-oc-auto-dark="1"] label, html[data-oc-auto-dark="1"] blockquote,',
+          'html[data-oc-auto-dark="1"] pre, html[data-oc-auto-dark="1"] code {',
+          '  color: #e5e5ea !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] .b_caption p, html[data-oc-auto-dark="1"] .b_attribution,',
+          'html[data-oc-auto-dark="1"] cite, html[data-oc-auto-dark="1"] .b_tpcn,',
+          'html[data-oc-auto-dark="1"] .b_factrow {',
+          '  color: #aeaeb2 !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] a, html[data-oc-auto-dark="1"] h2 a,',
+          'html[data-oc-auto-dark="1"] h3 a {',
+          '  color: #64a8ff !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] a:visited {',
+          '  color: #b491ff !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] input, html[data-oc-auto-dark="1"] textarea,',
+          'html[data-oc-auto-dark="1"] select {',
+          '  background-color: #1c1c1e !important;',
+          '  color: #f2f2f7 !important;',
+          '  border-color: rgba(255, 255, 255, 0.18) !important;',
+          '}',
+          'html[data-oc-auto-dark="1"] button {',
+          '  background-color: #2c2c2e !important;',
+          '  color: #f2f2f7 !important;',
+          '  border-color: rgba(255, 255, 255, 0.16) !important;',
           '}'
         ].join('\n');
         (doc.head || root).appendChild(style);
       }
       root.setAttribute('data-oc-auto-dark', '1');
+      darkenLightSurfaces();
     }
 
     function applyNow() {
@@ -320,8 +448,18 @@ const String _browserThemeSyncBody = r'''
       if (!handledBySite) {
         syncStyleSheets(isDark);
       }
+      var curHref = String((window.location && window.location.href) || '');
       if (isDark && !handledBySite) {
-        setAutoDark(isPageStillLight());
+        var root = document && document.documentElement;
+        if (root && root.getAttribute('data-oc-auto-dark') === '1' && window.__ocAutoDarkUrl === curHref) {
+          darkenLightSurfaces();
+        } else {
+          var stillLight = isPageStillLight();
+          setAutoDark(stillLight);
+          if (stillLight) {
+            window.__ocAutoDarkUrl = curHref;
+          }
+        }
       } else {
         setAutoDark(false);
       }

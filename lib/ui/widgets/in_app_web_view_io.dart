@@ -178,6 +178,7 @@ const String _bingSerpCleanJs = r'''
       style.id = 'oc-bing-clean-style';
       style.textContent = [
         'html, body, a, button, input { -webkit-tap-highlight-color: transparent !important; outline: none !important; }',
+        '#b_content, #b_results, #b_content main { visibility: visible !important; opacity: 1 !important; }',
         'li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, .b_adSlug, [data-ad],',
         '#bnp_container, .bnp_cookie_banner, #b_notificationContainer_bop, #b_mkt_banner,',
         '.b_appbanner, #m_h_app_banner, .edge_promo, .b_edgePromo,',
@@ -187,16 +188,43 @@ const String _bingSerpCleanJs = r'''
       ].join('\n');
       (document.head || document.documentElement).appendChild(style);
     }
-    if (!window.__ocBingCleanObserver && document.body && typeof MutationObserver !== 'undefined') {
-      var hideAds = function() {
-        var ads = document.querySelectorAll('li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, [data-ad], .edge_promo, .b_edgePromo, .b_appbanner, #m_h_app_banner');
-        for (var i = 0; i < ads.length; i++) {
+    var ensureResultsVisible = function() {
+      var ids = ['b_content', 'b_results'];
+      for (var i = 0; i < ids.length; i++) {
+        var el = document.getElementById(ids[i]);
+        if (el && el.style && el.style.visibility === 'hidden') {
+          el.style.setProperty('visibility', 'visible', 'important');
+        }
+      }
+    };
+    var hideAds = function() {
+      var ads = document.querySelectorAll('li.b_ad, .b_ad, .b_adTop, .b_adBottom, .sb_adTA, [data-ad], .edge_promo, .b_edgePromo, .b_appbanner, #m_h_app_banner');
+      for (var i = 0; i < ads.length; i++) {
+        if (ads[i].style && ads[i].style.display !== 'none') {
           ads[i].style.setProperty('display', 'none', 'important');
         }
-      };
+      }
+    };
+    var cleanAndReveal = function() {
       hideAds();
-      var observer = new MutationObserver(hideAds);
-      observer.observe(document.body, { childList: true, subtree: true });
+      ensureResultsVisible();
+    };
+    cleanAndReveal();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(cleanAndReveal);
+    }
+    if (typeof setTimeout === 'function') {
+      setTimeout(cleanAndReveal, 150);
+      setTimeout(cleanAndReveal, 600);
+    }
+    if (!window.__ocBingCleanObserver && document.body && typeof MutationObserver !== 'undefined') {
+      var observer = new MutationObserver(cleanAndReveal);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class']
+      });
       window.__ocBingCleanObserver = observer;
     }
   } catch (e) {}
@@ -275,6 +303,46 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
   bool _intercepted = false;
   bool _desktopMode = false;
   String _currentPageUrl = '';
+  final List<String> _navTrail = <String>[];
+  final Set<String> _bingRdrBouncedUrls = <String>{};
+  DateTime? _suppressBingRdrUntil;
+
+  bool get _isAtRootBingRdr =>
+      _navTrail.length <= 1 && _bingRdrBouncedUrls.contains(_currentPageUrl);
+
+  void _recordNavigation(String rawUrl) {
+    final clean = rawUrl.trim();
+    if (clean.isEmpty) return;
+    if (clean == _currentPageUrl) {
+      if (_navTrail.isEmpty) _navTrail.add(clean);
+      return;
+    }
+    if (isBingRedirectBounce(_currentPageUrl, clean)) {
+      _bingRdrBouncedUrls.add(clean);
+      if (_navTrail.isNotEmpty) {
+        _navTrail[_navTrail.length - 1] = clean;
+      } else {
+        _navTrail.add(clean);
+      }
+    } else {
+      if (_navTrail.length >= 2 && _navTrail[_navTrail.length - 2] == clean) {
+        _navTrail.removeLast();
+      } else if (_navTrail.isEmpty || _navTrail.last != clean) {
+        _navTrail.add(clean);
+        if (_navTrail.length > 64) {
+          _navTrail.removeAt(0);
+        }
+      }
+    }
+    _currentPageUrl = clean;
+  }
+
+  Future<void> _applyBingSerpClean() async {
+    if (!mounted) return;
+    try {
+      await _controller.runJavaScript(_bingSerpCleanJs);
+    } catch (_) {}
+  }
 
   Future<void> _applyWebViewTheme() async {
     if (!mounted) return;
@@ -299,7 +367,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
       final back = await _controller.canGoBack();
       final fwd = await _controller.canGoForward();
       if (mounted) {
-        widget.onHistoryChanged?.call(back, fwd);
+        widget.onHistoryChanged?.call(back && !_isAtRootBingRdr, fwd);
       }
     } catch (_) {}
   }
@@ -336,7 +404,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     }
     final uri = Uri.tryParse(clean);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      _currentPageUrl = uri.toString();
+      _recordNavigation(uri.toString());
       widget.onProgressChanged?.call(0.15);
       await _controller.loadRequest(uri);
     }
@@ -400,6 +468,9 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             WidgetsBinding.instance.platformDispatcher.platformBrightness) ==
         Brightness.dark;
     _currentPageUrl = widget.url.trim();
+    if (_currentPageUrl.isNotEmpty) {
+      _navTrail.add(_currentPageUrl);
+    }
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(_chromeUserAgent(desktopMode: _desktopMode))
@@ -413,6 +484,11 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
         NavigationDelegate(
           onNavigationRequest: (NavigationRequest request) {
             if (_maybeIntercept(request.url)) {
+              return NavigationDecision.prevent;
+            }
+            if (_suppressBingRdrUntil != null &&
+                DateTime.now().isBefore(_suppressBingRdrUntil!) &&
+                isBingRedirectBounce(_currentPageUrl, request.url)) {
               return NavigationDecision.prevent;
             }
             if (isLikelyDownloadUrl(request.url)) {
@@ -434,8 +510,9 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
           },
           onPageStarted: (String startedUrl) {
             if (_maybeIntercept(startedUrl)) return;
-            _currentPageUrl = startedUrl;
+            _recordNavigation(startedUrl);
             widget.onUrlChanged?.call(startedUrl);
+            unawaited(_applyBingSerpClean());
             unawaited(_applyWebViewTheme());
             unawaited(_emitHistoryState());
           },
@@ -443,7 +520,7 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
             final u = change.url;
             if (u == null) return;
             if (_maybeIntercept(u)) return;
-            _currentPageUrl = u;
+            _recordNavigation(u);
             widget.onUrlChanged?.call(u);
             unawaited(_emitHistoryState());
           },
@@ -454,16 +531,14 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
           },
           onPageFinished: (finishedUrl) async {
             if (_maybeIntercept(finishedUrl)) return;
-            _currentPageUrl = finishedUrl;
+            _recordNavigation(finishedUrl);
             widget.onProgressChanged?.call(1.0);
             widget.onUrlChanged?.call(finishedUrl);
             unawaited(_emitHistoryState());
             try {
               await _controller.runJavaScript(_chromeBridgeJs);
             } catch (_) {}
-            try {
-              await _controller.runJavaScript(_bingSerpCleanJs);
-            } catch (_) {}
+            await _applyBingSerpClean();
             await _applyWebViewTheme();
             try {
               final title = await _controller.getTitle();
@@ -525,9 +600,24 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
       widget.onControllerReady?.call(
         InAppWebControllerHandle(
           reload: _controller.reload,
-          canGoBack: _controller.canGoBack,
+          canGoBack: () async =>
+              (await _controller.canGoBack()) && !_isAtRootBingRdr,
           canGoForward: _controller.canGoForward,
-          goBack: _controller.goBack,
+          goBack: () async {
+            if (_bingRdrBouncedUrls.contains(_currentPageUrl)) {
+              if (_navTrail.length <= 1) return;
+              _suppressBingRdrUntil =
+                  DateTime.now().add(const Duration(seconds: 2));
+              _navTrail.removeLast();
+              try {
+                await _controller.runJavaScript('window.history.go(-2)');
+                return;
+              } catch (_) {}
+              await _controller.goBack();
+              return;
+            }
+            await _controller.goBack();
+          },
           goForward: _controller.goForward,
           loadUrl: _loadUrl,
           setDesktopMode: (bool desktopMode) async {

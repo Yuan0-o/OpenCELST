@@ -150,6 +150,33 @@ class InAppBrowserContractTest(unittest.TestCase):
         self.assertIn("oc-bing-clean-style", wv_io)
         self.assertIn("li.b_ad", wv_io)
         self.assertIn("MutationObserver", wv_io)
+        self.assertIn("#b_content", wv_io)
+        self.assertIn("visibility: visible !important", wv_io)
+        self.assertIn("isBingRedirectBounce", wv_io)
+        self.assertGreaterEqual(
+            wv_io.count("_applyBingSerpClean()"),
+            3,
+            msg="Expected _applyBingSerpClean() definition plus calls in onPageStarted and onPageFinished",
+        )
+        m_started = re.search(r"onPageStarted:[\s\S]*?onUrlChange:", wv_io)
+        self.assertIsNotNone(m_started)
+        self.assertIn("_applyBingSerpClean()", m_started.group(0))
+        m_finished = re.search(r"onPageFinished:[\s\S]*?onWebResourceError:", wv_io)
+        self.assertIsNotNone(m_finished)
+        self.assertIn("_applyBingSerpClean()", m_finished.group(0))
+
+        m_js = re.search(r"const\s+String\s+_bingSerpCleanJs\s*=\s*r'''([\s\S]*?)''';", wv_io)
+        self.assertIsNotNone(m_js, "Could not extract _bingSerpCleanJs from in_app_web_view_io.dart")
+        node = shutil.which("node")
+        if node:
+            proc = subprocess.run(
+                [node, "--check"],
+                input=m_js.group(1),
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=f"_bingSerpCleanJs syntax check failed: {proc.stderr}")
 
     def test_landing_download_page_bridges_downloads_to_host(self) -> None:
         html = (ROOT / "landing/download.html").read_text(encoding="utf-8")
@@ -212,6 +239,11 @@ class InAppBrowserContractTest(unittest.TestCase):
             self.assertIn("oc-in-app-browser-theme", html, msg=f"Missing oc-in-app-browser-theme in {rel}")
 
         theme_dart = (ROOT / "lib/core/browser/in_app_browser_theme.dart").read_text(encoding="utf-8")
+        self.assertNotIn(
+            "filter: invert",
+            theme_dart,
+            "Root CSS filter: invert triggers Android WebView blanking on tall SERP pages",
+        )
         m = re.search(r"const\s+String\s+_browserThemeSyncBody\s*=\s*r'''([\s\S]*?)''';", theme_dart)
         self.assertIsNotNone(m, "Could not extract _browserThemeSyncBody from in_app_browser_theme.dart")
         body = m.group(1)

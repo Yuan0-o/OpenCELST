@@ -1247,6 +1247,8 @@ void main() {
       expect(darkJs, contains('color-scheme'));
       expect(darkJs, contains('prefers-color-scheme'));
       expect(darkJs, contains('data-oc-auto-dark'));
+      expect(darkJs, isNot(contains('filter: invert')));
+      expect(darkJs, contains('data-oc-dark-surface'));
 
       final lightJs = buildBrowserThemeSyncJs(isDark: false);
       expect(lightJs, contains('var isDark=false;'));
@@ -1255,6 +1257,52 @@ void main() {
       expect(lightJs, contains('color-scheme'));
       expect(lightJs, contains('data-oc-auto-dark'));
       expect(lightJs, contains("removeAttribute('data-oc-auto-dark')"));
+      expect(lightJs, isNot(contains('filter: invert')));
+    });
+
+    test('isBingRedirectBounce detects same-query Bing rdr=1 redirects only', () {
+      expect(
+        isBingRedirectBounce(
+          'https://cn.bing.com/search?q=%E8%B0%B7%E6%AD%8C',
+          'https://cn.bing.com/search?q=%E8%B0%B7%E6%AD%8C&rdr=1&rdrig=ABC',
+        ),
+        isTrue,
+      );
+      expect(
+        isBingRedirectBounce(
+          'https://www.bing.com/search?q=flutter',
+          'https://www.bing.com/search?q=flutter&rdr=1',
+        ),
+        isTrue,
+      );
+      expect(
+        isBingRedirectBounce(
+          'https://cn.bing.com/search?q=a',
+          'https://cn.bing.com/search?q=b&rdr=1',
+        ),
+        isFalse,
+      );
+      expect(
+        isBingRedirectBounce(
+          'https://cn.bing.com/search?q=flutter&rdr=1',
+          'https://cn.bing.com/search?q=flutter&rdr=1&rdrig=XYZ',
+        ),
+        isFalse,
+      );
+      expect(
+        isBingRedirectBounce(
+          'https://example.com/search?q=flutter',
+          'https://example.com/search?q=flutter&rdr=1',
+        ),
+        isFalse,
+      );
+      expect(
+        isBingRedirectBounce(
+          'https://cn.bing.com/',
+          'https://cn.bing.com/search?q=flutter&rdr=1',
+        ),
+        isFalse,
+      );
     });
 
     testWidgets(
