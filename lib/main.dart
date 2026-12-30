@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import 'core/fonts/glyph_guard.dart';
 import 'core/history/exam_history_store.dart';
 import 'core/models/celst_paper.dart';
 import 'core/models/exam_result.dart';
+import 'core/navigation/web_focus_guard.dart';
 import 'core/network/cf_ip_accelerator.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/papers/paper_repository.dart';
@@ -39,6 +41,7 @@ import 'ui/screens/sound_check_screen.dart';
 import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/theme_controller.dart';
+import 'ui/widgets/ai_paper_ready_dialog.dart';
 import 'ui/widgets/app_update_dialog.dart';
 import 'ui/widgets/server_announcement_dialog.dart';
 
@@ -75,11 +78,24 @@ Future<void> main() async {
 class OpenCelstApp extends StatefulWidget {
   final AnnouncementService? announcementService;
   final AppUpdateManager? updateManager;
+  final AiPaperService? aiPaperService;
+  final BackgroundPaperJobManager? backgroundJobManager;
+  final AuthController? authController;
+  final Future<String?> Function()? initialNotificationPayloadLoader;
+  final void Function(void Function(String payload)? handler)?
+      notificationTapRegistrar;
+  final Duration readyPromptResumeGraceDuration;
 
   const OpenCelstApp({
     super.key,
     this.announcementService,
     this.updateManager,
+    this.aiPaperService,
+    this.backgroundJobManager,
+    this.authController,
+    this.initialNotificationPayloadLoader,
+    this.notificationTapRegistrar,
+    this.readyPromptResumeGraceDuration = const Duration(milliseconds: 350),
   });
 
   @override
@@ -109,12 +125,18 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   );
   final ValueNotifier<String?> _notificationPayloadNotifier =
       ValueNotifier<String?>(null);
-  late final AiPaperService _aiPaperService = AiPaperService(_keyPool);
+  late final AiPaperService _aiPaperService =
+      widget.aiPaperService ?? AiPaperService(_keyPool);
   late final BackgroundPaperJobManager _backgroundJobManager =
-      BackgroundPaperJobManager(service: _aiPaperService);
-  late final AuthController _authController = AuthController(
-    apiBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
-  );
+      widget.backgroundJobManager ??
+          BackgroundPaperJobManager(service: _aiPaperService);
+  late final bool _ownsBackgroundJobManager =
+      widget.backgroundJobManager == null;
+  late final AuthController _authController = widget.authController ??
+      AuthController(
+        apiBaseUrlProvider: () => _aiPaperService.config.apiBaseUrl,
+      );
+  late final bool _ownsAuthController = widget.authController == null;
   late final ExamHistoryStore _historyStore = ExamHistoryStore(
     authController: _authController,
   );
@@ -164,6 +186,13 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   bool _updateDialogShowing = false;
   bool _pendingUpdatePrompt = false;
   bool _pendingNotificationUpdateDialog = false;
+  bool _isAppForeground = true;
+  bool _initialNotificationChecked = false;
+  WebFocusGuardHandle? _webFocusGuard;
+  Timer? _resumeReadyPromptTimer;
+  bool _readyPaperDialogShowing = false;
+  ReadyAiPaperPrompt? _showingReadyPaperPrompt;
+  BuildContext? _readyPaperDialogContext;
   Timer? _sessionWatchdogTimer;
 
   void _startSessionWatchdog() {
@@ -190,6 +219,13 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final initLifecycle = WidgetsBinding.instance.lifecycleState;
+    _isAppForeground = !isWebDocumentHiddenOrUnfocused() &&
+        (initLifecycle == null || initLifecycle == AppLifecycleState.resumed);
+    _webFocusGuard = installWebFocusGuard(
+      onFocusLost: _handleAppBackgrounded,
+      onFocusRegained: () => _handleAppForegrounded(triggerSync: true),
+    );
     GlyphGuard.scheduleIdlePreload();
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
     _aiPaperService.setUnauthorizedHandler(
@@ -200,12 +236,22 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         unawaited(_authController.refreshMe());
       }
     };
+    _backgroundJobManager.addListener(_onBackgroundJobsChanged);
     _authController.addListener(_onAuthChanged);
-    setLocalNotificationTapHandler(_handleNotificationPayload);
+    final registerTap =
+        widget.notificationTapRegistrar ?? setLocalNotificationTapHandler;
+    registerTap(_handleNotificationPayload);
+    final loadInitial = widget.initialNotificationPayloadLoader ??
+        consumeInitialNotificationPayload;
     unawaited(
-      consumeInitialNotificationPayload().then((p) {
+      loadInitial().then((p) {
         if (p != null && p.isNotEmpty) {
           _handleNotificationPayload(p);
+        }
+      }).whenComplete(() {
+        _initialNotificationChecked = true;
+        if (mounted) {
+          _maybeShowPendingReadyPaperDialog();
         }
       }),
     );
@@ -236,8 +282,39 @@ class _OpenCelstAppState extends State<OpenCelstApp>
           unawaited(_checkAppUpdateOnStartup());
         }
       }
+      if (widget.authController != null && _authController.isAuthenticated) {
+        _onAuthChanged();
+        return;
+      }
       await _authController.initialize();
       if (mounted) setState(() {});
+    });
+  }
+
+  void _handleAppBackgrounded() {
+    _isAppForeground = false;
+    _resumeReadyPromptTimer?.cancel();
+    _resumeReadyPromptTimer = null;
+  }
+
+  void _handleAppForegrounded({bool triggerSync = false}) {
+    if (_isAppForeground) return;
+    _isAppForeground = true;
+    if (triggerSync && _authController.user != null) {
+      unawaited(_backgroundJobManager.syncNow());
+    }
+    _resumeReadyPromptTimer?.cancel();
+    final grace = widget.readyPromptResumeGraceDuration;
+    if (grace <= Duration.zero) {
+      _resumeReadyPromptTimer = null;
+      _maybeShowPendingReadyPaperDialog();
+      return;
+    }
+    _resumeReadyPromptTimer = Timer(grace, () {
+      _resumeReadyPromptTimer = null;
+      if (mounted) {
+        _maybeShowPendingReadyPaperDialog();
+      }
     });
   }
 
@@ -266,6 +343,28 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       _openPendingUpdateDialogNow();
       return;
     }
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map && decoded['type']?.toString() == 'paper_ready') {
+        final jobId = (decoded['jobId'] ?? '').toString().trim();
+        final paperId = (decoded['paperId'] ?? '').toString().trim();
+        _resumeReadyPromptTimer?.cancel();
+        _resumeReadyPromptTimer = null;
+        _backgroundJobManager.markPromptHandled(
+          jobId: jobId,
+          paperId: paperId,
+        );
+        final dialogCtx = _readyPaperDialogContext;
+        if (_readyPaperDialogShowing &&
+            _showingReadyPaperPrompt?.matches(jobId: jobId, paperId: paperId) ==
+                true &&
+            dialogCtx != null &&
+            dialogCtx.mounted) {
+          Navigator.of(dialogCtx).pop(false);
+        }
+        _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+      }
+    } catch (_) {}
     _notificationPayloadNotifier.value = trimmed;
     if (mounted && _route != _AppRoute.home) {
       setState(() {
@@ -280,6 +379,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _assistantController.setAppLifecycleState(state);
     _updateManager.setAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
+      _handleAppForegrounded(triggerSync: false);
       if (_pendingNotificationUpdateDialog && !_isInActiveExam) {
         _pendingNotificationUpdateDialog = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -310,6 +410,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       if (_route == _AppRoute.home) {
         unawaited(_checkServerAnnouncement(apiBase));
       }
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _handleAppBackgrounded();
     }
   }
 
@@ -401,6 +506,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       } finally {
         _announcementDialogShowing = false;
         _maybeShowPendingUpdateDialog();
+        _maybeShowPendingReadyPaperDialog();
       }
     });
   }
@@ -457,6 +563,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       canAutoInstallNow: () => mounted && !_isInActiveExam,
     ).whenComplete(() {
       _updateDialogShowing = false;
+      _maybeShowPendingReadyPaperDialog();
     });
   }
 
@@ -503,9 +610,164 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         canAutoInstallNow: () => mounted && !_isInActiveExam,
       ).whenComplete(() {
         _updateDialogShowing = false;
+        _maybeShowPendingReadyPaperDialog();
       });
     });
   }
+
+  void _onBackgroundJobsChanged() {
+    _maybeShowPendingReadyPaperDialog();
+  }
+
+  bool _canShowReadyPaperPromptNow() {
+    return mounted &&
+        _initialNotificationChecked &&
+        _isAppForeground &&
+        _resumeReadyPromptTimer == null &&
+        _backgroundJobManager.pendingReadyPrompt != null &&
+        !_backgroundJobManager.hasOpenGenerationDialog &&
+        !_readyPaperDialogShowing &&
+        !_announcementDialogShowing &&
+        _pendingAnnouncement == null &&
+        !_updateDialogShowing &&
+        !_pendingUpdatePrompt &&
+        !_isInActiveExam &&
+        _route == _AppRoute.home &&
+        !_showWelcome &&
+        _authController.status == AuthStatus.authenticated &&
+        _authController.user != null;
+  }
+
+  void _maybeShowPendingReadyPaperDialog() {
+    if (!_canShowReadyPaperPromptNow()) return;
+    _readyPaperDialogShowing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ctx = _navigatorKey.currentContext;
+      if (!_canShowReadyPaperPromptNowIgnoreShowing() ||
+          ctx == null ||
+          !ctx.mounted) {
+        _readyPaperDialogShowing = false;
+        return;
+      }
+      final prompt = _backgroundJobManager.takeNextPendingReadyPrompt();
+      if (prompt == null) {
+        _readyPaperDialogShowing = false;
+        return;
+      }
+      _showingReadyPaperPrompt = prompt;
+      bool? enter;
+      try {
+        enter = await showAiPaperReadyDialog(
+          ctx,
+          paper: prompt.paper,
+          section: prompt.examSection,
+          onDialogContext: (dCtx) => _readyPaperDialogContext = dCtx,
+        );
+      } finally {
+        _showingReadyPaperPrompt = null;
+        _readyPaperDialogContext = null;
+        _readyPaperDialogShowing = false;
+      }
+      if (enter == true && mounted) {
+        await _enterReadyPaper(prompt);
+      } else if (_backgroundJobManager.pendingReadyPrompt != null) {
+        _maybeShowPendingReadyPaperDialog();
+      }
+    });
+  }
+
+  bool _canShowReadyPaperPromptNowIgnoreShowing() {
+    return mounted &&
+        _initialNotificationChecked &&
+        _isAppForeground &&
+        _resumeReadyPromptTimer == null &&
+        _backgroundJobManager.pendingReadyPrompt != null &&
+        !_backgroundJobManager.hasOpenGenerationDialog &&
+        !_announcementDialogShowing &&
+        _pendingAnnouncement == null &&
+        !_updateDialogShowing &&
+        !_pendingUpdatePrompt &&
+        !_isInActiveExam &&
+        _route == _AppRoute.home &&
+        !_showWelcome &&
+        _authController.status == AuthStatus.authenticated &&
+        _authController.user != null;
+  }
+
+  Future<void> _enterReadyPaper(ReadyAiPaperPrompt prompt) async {
+    final paper = prompt.paper;
+    final section = prompt.examSection;
+    final user = _authController.user;
+    if (section.isSectionTraining) {
+      if (user != null && !user.isProActive && !user.hasDailyExamRemaining) {
+        final nav = _navigatorKey.currentState;
+        if (nav != null && nav.mounted) {
+          final upgraded = await pushProMembershipPage(
+            nav,
+            _authController,
+            reasonMessage:
+                '非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次练习。',
+          );
+          if (!upgraded || !mounted) return;
+        } else {
+          return;
+        }
+      }
+      unlockAudioOnUserGesture();
+      final ok = await _consumeExamStartOrPrompt(paper);
+      if (ok && mounted) {
+        _activeConfig = ExamStartConfig(
+          candidateNo: user?.userId ?? '202700010088',
+          candidateName: user?.username ?? '考生',
+          practiceMode: true,
+          strictExamMode: false,
+          volume: 1.0,
+          recordVolume: 0.85,
+          paper: paper,
+          section: section,
+        );
+        _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+        setState(() => _route = _AppRoute.exam);
+      }
+      return;
+    }
+
+    if (user != null && !user.isProActive && !user.hasDailyExamRemaining) {
+      final nav = _navigatorKey.currentState;
+      if (nav != null && nav.mounted) {
+        final upgraded = await pushProMembershipPage(
+          nav,
+          _authController,
+          reasonMessage:
+              '非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次模考。',
+        );
+        if (!upgraded || !mounted) return;
+      } else {
+        return;
+      }
+    }
+    final ctx = _navigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final strictMode = await showExamModeChoiceDialog(ctx);
+    if (strictMode == null || !mounted) return;
+    unlockAudioOnUserGesture();
+    _returnTab = HomeTab.home;
+    _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+    setState(() {
+      _activeConfig = ExamStartConfig(
+        candidateNo: user?.userId ?? '202700010088',
+        candidateName: user?.username ?? '考生',
+        practiceMode: !strictMode,
+        strictExamMode: strictMode,
+        volume: 1.0,
+        recordVolume: 0.85,
+        paper: paper,
+        section: ExamSection.full,
+      );
+      _route = _AppRoute.soundCheck;
+    });
+  }
+
   void _onAuthChanged() {
     if (_authController.sessionGeneration != _lastSeenSessionGen) {
       _lastSeenSessionGen = _authController.sessionGeneration;
@@ -563,22 +825,34 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     }
     _maybeShowPendingAnnouncement();
     _maybeShowPendingUpdateDialog();
+    _maybeShowPendingReadyPaperDialog();
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _resumeReadyPromptTimer?.cancel();
+    _resumeReadyPromptTimer = null;
+    _webFocusGuard?.dispose();
+    _webFocusGuard = null;
     _stopSessionWatchdog();
-    setLocalNotificationTapHandler(null);
+    final registerTap =
+        widget.notificationTapRegistrar ?? setLocalNotificationTapHandler;
+    registerTap(null);
     _notificationPayloadNotifier.dispose();
     _authController.removeListener(_onAuthChanged);
+    _backgroundJobManager.removeListener(_onBackgroundJobsChanged);
     _backgroundJobManager.onJobSettled = null;
-    _backgroundJobManager.dispose();
+    if (_ownsBackgroundJobManager) {
+      _backgroundJobManager.dispose();
+    }
     _assistantController.dispose();
     _assistantStore.dispose();
     _historyStore.dispose();
-    _authController.dispose();
+    if (_ownsAuthController) {
+      _authController.dispose();
+    }
     _themeController.dispose();
     if (_ownsUpdateManager) {
       _updateManager.dispose();
@@ -707,6 +981,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
             setState(() => _showWelcome = false);
             _maybeShowPendingAnnouncement();
             _maybeShowPendingUpdateDialog();
+            _maybeShowPendingReadyPaperDialog();
           },
         ),
       );
@@ -738,6 +1013,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 onAssistantConversationChanged: (c) =>
                     _activeAssistantConversation = c,
                 notificationPayloadNotifier: _notificationPayloadNotifier,
+                handleReadyPaperPrompt: false,
                 initialTab: shouldOpenIssue ? HomeTab.account : _returnTab,
                 openIssueOnStart: shouldOpenIssue,
                 initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,
@@ -783,7 +1059,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 onRecordVolumeChanged: (rv) {
                   _activeConfig = _activeConfig!.copyWith(recordVolume: rv);
                 },
-                onBack: () => setState(() => _route = _AppRoute.home),
+                onBack: () {
+                  setState(() => _route = _AppRoute.home);
+                  _maybeShowPendingReadyPaperDialog();
+                },
                 onConfirmed: (vol, recVol) {
                   final nextCfg = _activeConfig!.copyWith(
                     volume: vol,
@@ -809,7 +1088,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                     _route = _AppRoute.report;
                   });
                 },
-                onExit: () => setState(() => _route = _AppRoute.home),
+                onExit: () {
+                  setState(() => _route = _AppRoute.home);
+                  _maybeShowPendingReadyPaperDialog();
+                },
               ),
             _AppRoute.report => ScoreReportScreen(
                 paper: _activeConfig!.paper,
@@ -831,7 +1113,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                     }),
                   );
                 },
-                onHome: () => setState(() => _route = _AppRoute.home),
+                onHome: () {
+                  setState(() => _route = _AppRoute.home);
+                  _maybeShowPendingReadyPaperDialog();
+                },
               ),
           },
         ),

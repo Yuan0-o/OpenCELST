@@ -29,6 +29,7 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
+import '../widgets/ai_paper_ready_dialog.dart';
 import '../widgets/app_update_dialog.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/floating_glass_nav_bar.dart';
@@ -103,6 +104,7 @@ class HomeScreen extends StatefulWidget {
   final AssistantConversation? initialAssistantConversation;
   final ValueChanged<AssistantConversation>? onAssistantConversationChanged;
   final ValueNotifier<String?>? notificationPayloadNotifier;
+  final bool handleReadyPaperPrompt;
   final HomeTab initialTab;
   final bool openIssueOnStart;
   final String? initialIssueTicket;
@@ -126,6 +128,7 @@ class HomeScreen extends StatefulWidget {
     this.initialAssistantConversation,
     this.onAssistantConversationChanged,
     this.notificationPayloadNotifier,
+    this.handleReadyPaperPrompt = true,
     this.initialTab = HomeTab.home,
     this.openIssueOnStart = false,
     this.initialIssueTicket,
@@ -448,6 +451,11 @@ class _HomeScreenState extends State<HomeScreen> {
       if (obj['type']?.toString() != 'paper_ready') return;
       final jobId = obj['jobId']?.toString() ?? '';
       final paperId = obj['paperId']?.toString() ?? '';
+      final section = parseExamSectionKey(obj['section']?.toString() ?? 'full');
+      widget.backgroundJobManager?.markPromptHandled(
+        jobId: jobId,
+        paperId: paperId,
+      );
       CelstPaper? paper = _localPaperCache[paperId] ??
           widget.backgroundJobManager?.getDownloadedPaper(
             jobId: jobId,
@@ -459,15 +467,52 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (paper == null || !mounted) return;
       final resolved = paper;
+      widget.backgroundJobManager?.markPromptHandled(
+        jobId: jobId,
+        paperId: resolved.id,
+      );
       _sessionGeneratedAiPaperIds.add(resolved.id);
       _localPaperCache[resolved.id] = resolved;
+      if (section.isSectionTraining) {
+        if (_enforcePro && !_isPro && !_currentUser!.hasDailyExamRemaining) {
+          await _promptUpgrade(
+            '非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次练习。',
+          );
+          return;
+        }
+        unlockAudioOnUserGesture();
+        final user = widget.authController?.user;
+        final cfg = ExamStartConfig(
+          candidateNo: user?.userId ?? '202700010088',
+          candidateName: user?.username ?? '考生',
+          practiceMode: true,
+          strictExamMode: false,
+          volume: _volume,
+          recordVolume: 0.85,
+          paper: resolved,
+          section: section,
+        );
+        if (widget.onEnterExamDirect != null) {
+          await widget.onEnterExamDirect!(cfg);
+        } else {
+          widget.onEnterSoundCheck(cfg);
+        }
+        return;
+      }
       setState(() {
         _activeTab = HomeTab.home;
         _selectedPaper = resolved;
         _setStatusMessage(null);
       });
+      if (_enforcePro && !_isPro && !_currentUser!.hasDailyExamRemaining) {
+        await _promptUpgrade(
+          '非 Premium 账号每天最多进行 2 次模考，今日次数已用完，升级 Premium 享无限次模考。',
+        );
+        return;
+      }
       final strictMode = await _askExamModeDialog();
       if (strictMode == null || !mounted) return;
+      unlockAudioOnUserGesture();
       final user = widget.authController?.user;
       widget.onEnterSoundCheck(
         ExamStartConfig(
@@ -748,33 +793,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return result;
   }
 
-  Future<bool?> _askExamModeDialog() async {
-    return showDialog<bool>(
-      context: context,
-      builder: (ctx) {
-        final p = CelstColors.of(ctx);
-        return CelstAlertDialog(
-          title: Text('是否进入考试模式？', style: IosText.headline(color: p.label)),
-          content: Text(
-            '考试模式中禁止跳步、禁止调节倍速、禁止暂停（可随时退出）；自由练习模式允许跳步与倍速调整。',
-            textAlign: TextAlign.center,
-            style: IosText.footnote(color: p.secondaryLabel)
-                .copyWith(height: 1.5),
-          ),
-          actions: [
-            CelstAlertAction(
-              label: const Text('自由练习'),
-              onPressed: () => Navigator.of(ctx).pop(false),
-            ),
-            CelstAlertAction(
-              label: const Text('进入考试模式'),
-              isDefault: true,
-              onPressed: () => Navigator.of(ctx).pop(true),
-            ),
-          ],
-        );
-      },
-    );
+  Future<bool?> _askExamModeDialog() {
+    return showExamModeChoiceDialog(context);
   }
 
   Future<void> _startOnlineFeedPaper(OnlinePaperEntry entry) async {
@@ -1278,6 +1298,8 @@ class _HomeScreenState extends State<HomeScreen> {
     AiGenerationCancelToken? activeToken;
     var elapsedSec = 0;
     bool continuedInBackground = false;
+    bool markedDialogOpen = false;
+    CelstPaper? completedPaper;
     String? proRequiredMessage;
 
     void cancelActiveGeneration({bool clearState = true}) {
@@ -1379,6 +1401,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                 widget.backgroundJobManager != null)
                             ? () {
                                 continuedInBackground = true;
+                                if (markedDialogOpen) {
+                                  markedDialogOpen = false;
+                                  widget.backgroundJobManager
+                                      ?.endForegroundGenerationDialog();
+                                }
                                 elapsedTimer?.cancel();
                                 elapsedTimer = null;
                                 final tok = activeToken;
@@ -1431,6 +1458,11 @@ class _HomeScreenState extends State<HomeScreen> {
                             final seq = ++_aiGenerationSeq;
                             activeToken = token;
                             _aiCancelToken = token;
+                            if (!markedDialogOpen) {
+                              markedDialogOpen = true;
+                              widget.backgroundJobManager
+                                  ?.beginForegroundGenerationDialog();
+                            }
                             final startedAt = DateTime.now();
                             elapsedSec = 0;
                             elapsedTimer?.cancel();
@@ -1477,6 +1509,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 return;
                               }
                               _sessionGeneratedAiPaperIds.add(paper.id);
+                              completedPaper = paper;
                               setState(() {
                                 _generatingPaper = false;
                                 _aiProgress = null;
@@ -1567,9 +1600,38 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!continuedInBackground) {
         cancelActiveGeneration(clearState: true);
       }
+      final finished = completedPaper;
+      if (finished != null && mounted) {
+        widget.backgroundJobManager?.recordCompletedPaper(
+          paper: finished,
+          section: 'full',
+          sendSystemNotification: true,
+        );
+        if (widget.handleReadyPaperPrompt) {
+          widget.backgroundJobManager?.markPromptHandled(
+            paperId: finished.id,
+          );
+        }
+      }
+      if (markedDialogOpen) {
+        markedDialogOpen = false;
+        widget.backgroundJobManager?.endForegroundGenerationDialog();
+      }
     }
     if (proRequiredMessage != null && mounted) {
       await _promptUpgrade(proRequiredMessage);
+      return;
+    }
+    final finishedPaper = completedPaper;
+    if (finishedPaper != null && mounted && widget.handleReadyPaperPrompt) {
+      final enter = await showAiPaperReadyDialog(
+        context,
+        paper: finishedPaper,
+        section: ExamSection.full,
+      );
+      if (enter == true && mounted) {
+        await _enterSoundCheck();
+      }
     }
   }
 
@@ -1647,6 +1709,7 @@ class _HomeScreenState extends State<HomeScreen> {
           paperRepository: widget.paperRepository,
           aiPaperService: widget.aiPaperService,
           backgroundJobManager: widget.backgroundJobManager,
+          handleReadyPaperPrompt: widget.handleReadyPaperPrompt,
           keyPool: widget.keyPool,
           authController: widget.authController,
           isPaperLocked: _isPaperLocked,

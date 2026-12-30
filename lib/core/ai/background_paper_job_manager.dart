@@ -5,10 +5,55 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/celst_paper.dart';
+import '../models/exam_result.dart';
 import '../notifications/local_notification_service.dart';
 import 'ai_paper_service.dart';
 
 enum BackgroundJobStatus { running, succeeded, failed, cancelled }
+
+ExamSection parseExamSectionKey(String section) {
+  return switch (section.trim().toLowerCase()) {
+    'part_a' => ExamSection.partA,
+    'part_b' => ExamSection.partB,
+    'part_c' => ExamSection.partC,
+    _ => ExamSection.full,
+  };
+}
+
+String examSectionKey(ExamSection section) {
+  return switch (section) {
+    ExamSection.partA => 'part_a',
+    ExamSection.partB => 'part_b',
+    ExamSection.partC => 'part_c',
+    ExamSection.full => 'full',
+  };
+}
+
+class ReadyAiPaperPrompt {
+  final CelstPaper paper;
+  final String section;
+  final String jobId;
+
+  const ReadyAiPaperPrompt({
+    required this.paper,
+    required this.section,
+    this.jobId = '',
+  });
+
+  ExamSection get examSection => parseExamSectionKey(section);
+
+  bool matches({String? jobId, String? paperId}) {
+    final targetJob = jobId?.trim() ?? '';
+    final targetPaper = paperId?.trim() ?? '';
+    if (targetJob.isNotEmpty && this.jobId.isNotEmpty && this.jobId == targetJob) {
+      return true;
+    }
+    if (targetPaper.isNotEmpty && paper.id.isNotEmpty && paper.id == targetPaper) {
+      return true;
+    }
+    return false;
+  }
+}
 
 class BackgroundPaperJob {
   final String jobId;
@@ -87,21 +132,36 @@ class BackgroundPaperJob {
 /// - Persists active job snapshot so reopening the app keeps the progress bar
 ///   pinned immediately without re-popping/jumping.
 /// - Persists notified job IDs so completed jobs never fire duplicate alerts.
+/// - Persists an unhandled completed-paper prompt across OS background death so
+///   returning to the app without tapping the system notification still prompts.
 /// - Automatically ingests finished papers via [onPaperReady] without keeping
 ///   a sticky "已生成" banner on the Home screen.
 class BackgroundPaperJobManager extends ChangeNotifier {
   static const String _activeCacheKey = 'opencelst_active_paper_job_v1';
   static const String _notifiedIdsKey = 'opencelst_notified_paper_jobs_v1';
+  static const String _pendingPromptKey = 'opencelst_pending_paper_prompt_v1';
 
   final AiPaperService service;
   void Function(CelstPaper paper, String section, String jobId)? onPaperReady;
   VoidCallback? onJobSettled;
+  final Future<void> Function({
+    required String title,
+    required String body,
+    String? payload,
+    String? tag,
+  })? systemNotificationOverride;
 
   final List<BackgroundPaperJob> _jobs = [];
   final Set<String> _notifiedTerminalIds = {};
+  final Set<String> _notifiedPaperIds = {};
   final Map<String, CelstPaper> _downloadedPapers = {};
   final Set<String> _dismissedIds = {};
   final Set<String> _ingestedPaperJobIds = {};
+  final Set<String> _cachedActiveJobIds = {};
+  final Set<String> _handledPromptKeys = {};
+  final List<ReadyAiPaperPrompt> _pendingReadyPrompts = [];
+  Map<String, String>? _persistedPendingPromptMeta;
+  int _activeForegroundDialogCount = 0;
   bool _initialSyncDone = false;
   bool _cacheLoaded = false;
   Timer? _pollTimer;
@@ -112,6 +172,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     required this.service,
     this.onPaperReady,
     this.onJobSettled,
+    this.systemNotificationOverride,
   });
 
   /// Only active (running/queued) jobs are surfaced as a pinned Home banner.
@@ -123,6 +184,24 @@ class BackgroundPaperJobManager extends ChangeNotifier {
   List<BackgroundPaperJob> get visibleJobs => activeJobs;
 
   bool get hasActiveJob => _jobs.any((j) => j.isActive);
+
+  ReadyAiPaperPrompt? get pendingReadyPrompt =>
+      _pendingReadyPrompts.isEmpty ? null : _pendingReadyPrompts.first;
+
+  bool get hasOpenGenerationDialog => _activeForegroundDialogCount > 0;
+
+  void beginForegroundGenerationDialog() {
+    _activeForegroundDialogCount += 1;
+  }
+
+  void endForegroundGenerationDialog() {
+    if (_activeForegroundDialogCount > 0) {
+      _activeForegroundDialogCount -= 1;
+    }
+    if (_activeForegroundDialogCount == 0 && _pendingReadyPrompts.isNotEmpty) {
+      notifyListeners();
+    }
+  }
 
   CelstPaper? getDownloadedPaper({String? jobId, String? paperId}) {
     if (jobId != null && jobId.isNotEmpty) {
@@ -137,6 +216,72 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     return null;
   }
 
+  bool _isPromptHandled({String? jobId, String? paperId}) {
+    final j = jobId?.trim() ?? '';
+    final p = paperId?.trim() ?? '';
+    if (j.isNotEmpty && _handledPromptKeys.contains('job:$j')) return true;
+    if (p.isNotEmpty && _handledPromptKeys.contains('paper:$p')) return true;
+    return false;
+  }
+
+  void _recordHandledKeys({String? jobId, String? paperId}) {
+    final j = jobId?.trim() ?? '';
+    final p = paperId?.trim() ?? '';
+    if (j.isNotEmpty) _handledPromptKeys.add('job:$j');
+    if (p.isNotEmpty) _handledPromptKeys.add('paper:$p');
+  }
+
+  bool _matchesPersistedPendingMeta({String? jobId, String? paperId}) {
+    final meta = _persistedPendingPromptMeta;
+    if (meta == null) return false;
+    final metaJob = meta['job_id'] ?? '';
+    final metaPaper = meta['paper_id'] ?? '';
+    final targetJob = jobId?.trim() ?? '';
+    final targetPaper = paperId?.trim() ?? '';
+    if (targetJob.isNotEmpty && metaJob.isNotEmpty && targetJob == metaJob) {
+      return true;
+    }
+    if (targetPaper.isNotEmpty &&
+        metaPaper.isNotEmpty &&
+        targetPaper == metaPaper) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _emitSystemNotification({
+    required String title,
+    required String body,
+    String? payload,
+    String? tag,
+  }) async {
+    final override = systemNotificationOverride;
+    if (override != null) {
+      await override(title: title, body: body, payload: payload, tag: tag);
+      return;
+    }
+    await showLocalSystemNotification(
+      title: title,
+      body: body,
+      payload: payload,
+      tag: tag,
+    );
+  }
+
+  Future<void> _persistPendingPromptMeta() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final meta = _persistedPendingPromptMeta;
+      if (meta != null &&
+          ((meta['job_id'] ?? '').isNotEmpty ||
+              (meta['paper_id'] ?? '').isNotEmpty)) {
+        await prefs.setString(_pendingPromptKey, jsonEncode(meta));
+      } else {
+        await prefs.remove(_pendingPromptKey);
+      }
+    } catch (_) {}
+  }
+
   Future<void> loadCachedSnapshot() async {
     if (_cacheLoaded) return;
     _cacheLoaded = true;
@@ -146,12 +291,30 @@ class BackgroundPaperJobManager extends ChangeNotifier {
       if (notified != null) {
         _notifiedTerminalIds.addAll(notified);
       }
+      final rawPending = prefs.getString(_pendingPromptKey);
+      if (rawPending != null && rawPending.isNotEmpty) {
+        final decoded = jsonDecode(rawPending);
+        if (decoded is Map) {
+          final jid = (decoded['job_id'] ?? '').toString().trim();
+          final pid = (decoded['paper_id'] ?? '').toString().trim();
+          final sec = (decoded['section'] ?? 'full').toString().trim();
+          if ((jid.isNotEmpty || pid.isNotEmpty) &&
+              !_isPromptHandled(jobId: jid, paperId: pid)) {
+            _persistedPendingPromptMeta = {
+              'job_id': jid,
+              'paper_id': pid,
+              'section': sec.isEmpty ? 'full' : sec,
+            };
+          }
+        }
+      }
       final rawActive = prefs.getString(_activeCacheKey);
       if (rawActive != null && rawActive.isNotEmpty) {
         final decoded = jsonDecode(rawActive);
         if (decoded is Map<String, dynamic>) {
           final cached = BackgroundPaperJob.fromCacheJson(decoded);
           if (cached != null && _jobs.isEmpty) {
+            _cachedActiveJobIds.add(cached.jobId);
             _jobs.add(cached);
             notifyListeners();
           }
@@ -165,7 +328,10 @@ class BackgroundPaperJobManager extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final active = _jobs.where((j) => j.isActive).toList(growable: false);
       if (active.isNotEmpty) {
-        await prefs.setString(_activeCacheKey, jsonEncode(active.first.toCacheJson()));
+        await prefs.setString(
+          _activeCacheKey,
+          jsonEncode(active.first.toCacheJson()),
+        );
       } else {
         await prefs.remove(_activeCacheKey);
       }
@@ -175,6 +341,142 @@ class BackgroundPaperJobManager extends ChangeNotifier {
           : trimmedNotified;
       await prefs.setStringList(_notifiedIdsKey, keep);
     } catch (_) {}
+  }
+
+  String _resolveJobIdForPaper(String paperId, String explicitJobId) {
+    final jid = explicitJobId.trim();
+    if (jid.isNotEmpty) return jid;
+    if (paperId.trim().isEmpty) return '';
+    for (final j in _jobs) {
+      if (j.paperId == paperId && j.jobId.isNotEmpty) {
+        return j.jobId;
+      }
+    }
+    return '';
+  }
+
+  bool _recordCompletedPaperInternal({
+    required CelstPaper paper,
+    required String section,
+    String jobId = '',
+    bool sendSystemNotification = true,
+  }) {
+    final resolvedSec = examSectionKey(parseExamSectionKey(section));
+    final jid = _resolveJobIdForPaper(paper.id, jobId);
+    if (jid.isNotEmpty) {
+      _downloadedPapers[jid] = paper;
+    }
+
+    final alreadyNotified =
+        (jid.isNotEmpty && _notifiedTerminalIds.contains(jid)) ||
+            (paper.id.isNotEmpty && _notifiedPaperIds.contains(paper.id));
+    if (jid.isNotEmpty) _notifiedTerminalIds.add(jid);
+    if (paper.id.isNotEmpty) _notifiedPaperIds.add(paper.id);
+
+    if (sendSystemNotification && !alreadyNotified) {
+      final payload = jsonEncode({
+        'type': 'paper_ready',
+        'jobId': jid,
+        'paperId': paper.id,
+        'section': resolvedSec,
+      });
+      final label = switch (resolvedSec) {
+        'part_a' => 'Part A 专项题',
+        'part_b' => 'Part B 专项题',
+        'part_c' => 'Part C 专项题',
+        _ => 'AI 模拟全卷',
+      };
+      unawaited(
+        _emitSystemNotification(
+          title: 'OpenCELST · $label已生成',
+          body: paper.title.isNotEmpty
+              ? '「${paper.title}」已就绪，点击进入考试。'
+              : '云端试卷已生成完成，点击进入考试。',
+          payload: payload,
+          tag: 'opencelst-ai-gen',
+        ),
+      );
+    }
+
+    var promptChanged = false;
+    final alreadyQueued =
+        _pendingReadyPrompts.any((p) => p.matches(jobId: jid, paperId: paper.id));
+    if (!_isPromptHandled(jobId: jid, paperId: paper.id) && !alreadyQueued) {
+      _pendingReadyPrompts.add(
+        ReadyAiPaperPrompt(paper: paper, section: resolvedSec, jobId: jid),
+      );
+      promptChanged = true;
+      if (jid.isNotEmpty) {
+        _persistedPendingPromptMeta = {
+          'job_id': jid,
+          'paper_id': paper.id,
+          'section': resolvedSec,
+        };
+        unawaited(_persistPendingPromptMeta());
+      }
+    }
+    return promptChanged;
+  }
+
+  /// Records a completed AI paper (from foreground generation or tests), emits
+  /// a deduplicated system notification, and queues an in-app entry prompt if
+  /// not already handled.
+  void recordCompletedPaper({
+    required CelstPaper paper,
+    required String section,
+    String jobId = '',
+    bool sendSystemNotification = true,
+  }) {
+    _recordCompletedPaperInternal(
+      paper: paper,
+      section: section,
+      jobId: jobId,
+      sendSystemNotification: sendSystemNotification,
+    );
+    unawaited(_persistActiveAndNotified());
+    notifyListeners();
+  }
+
+  /// Marks a ready-paper prompt as handled (e.g. user tapped the system
+  /// notification or saw the in-app prompt) so it will never pop again.
+  void markPromptHandled({String? jobId, String? paperId}) {
+    final j = jobId?.trim() ?? '';
+    final p = paperId?.trim() ?? '';
+    if (j.isEmpty && p.isEmpty) return;
+    _recordHandledKeys(jobId: j, paperId: p);
+    var changed = false;
+    _pendingReadyPrompts.removeWhere((item) {
+      if (item.matches(jobId: j, paperId: p)) {
+        _recordHandledKeys(jobId: item.jobId, paperId: item.paper.id);
+        changed = true;
+        return true;
+      }
+      return false;
+    });
+    if (_matchesPersistedPendingMeta(jobId: j, paperId: p)) {
+      _persistedPendingPromptMeta = null;
+      unawaited(_persistPendingPromptMeta());
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  /// Dequeues the next pending ready-paper prompt and marks it handled.
+  ReadyAiPaperPrompt? takeNextPendingReadyPrompt() {
+    if (_pendingReadyPrompts.isEmpty) return null;
+    final prompt = _pendingReadyPrompts.removeAt(0);
+    _recordHandledKeys(jobId: prompt.jobId, paperId: prompt.paper.id);
+    if (_matchesPersistedPendingMeta(
+      jobId: prompt.jobId,
+      paperId: prompt.paper.id,
+    )) {
+      _persistedPendingPromptMeta = null;
+      unawaited(_persistPendingPromptMeta());
+    }
+    notifyListeners();
+    return prompt;
   }
 
   void startWatching() {
@@ -190,8 +492,15 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     _downloadedPapers.clear();
     _dismissedIds.clear();
     _ingestedPaperJobIds.clear();
+    _cachedActiveJobIds.clear();
+    _handledPromptKeys.clear();
+    _notifiedPaperIds.clear();
+    _pendingReadyPrompts.clear();
+    _persistedPendingPromptMeta = null;
+    _activeForegroundDialogCount = 0;
     _initialSyncDone = false;
     unawaited(_persistActiveAndNotified());
+    unawaited(_persistPendingPromptMeta());
     notifyListeners();
   }
 
@@ -237,10 +546,15 @@ class BackgroundPaperJobManager extends ChangeNotifier {
         final msg = (raw['message'] ?? '').toString().trim();
         final err = raw['error']?.toString().trim();
 
+        final isNewlyCompleted =
+            _initialSyncDone || _cachedActiveJobIds.contains(jid);
+        final isPersistedPending =
+            _matchesPersistedPendingMeta(jobId: jid, paperId: pid);
+
         CelstPaper? paper = _downloadedPapers[jid];
         if (status == BackgroundJobStatus.succeeded &&
             paper == null &&
-            !_notifiedTerminalIds.contains(jid)) {
+            (!_notifiedTerminalIds.contains(jid) || isPersistedPending)) {
           paper = await service.downloadFinishedJobPaper(
             jid,
             downloadUrl: dlUrl,
@@ -258,44 +572,45 @@ class BackgroundPaperJobManager extends ChangeNotifier {
           onPaperReady?.call(paper, sec, jid);
         }
 
-        final canMarkNotified = status == BackgroundJobStatus.failed ||
-            (status == BackgroundJobStatus.succeeded && paper != null);
-        if (canMarkNotified && !_notifiedTerminalIds.contains(jid)) {
-          _notifiedTerminalIds.add(jid);
-          onJobSettled?.call();
-          if (_initialSyncDone) {
-            final payload = jsonEncode({
-              'type': 'paper_ready',
-              'jobId': jid,
-              'paperId': paper?.id ?? pid,
-              'section': sec,
-            });
-            if (status == BackgroundJobStatus.succeeded) {
-              final label = switch (sec) {
-                'part_a' => 'Part A 专项题',
-                'part_b' => 'Part B 专项题',
-                'part_c' => 'Part C 专项题',
-                _ => 'AI 模拟全卷',
-              };
-              unawaited(
-                showLocalSystemNotification(
-                  title: 'OpenCELST · $label已生成',
-                  body: paper?.title.isNotEmpty == true
-                      ? '「${paper!.title}」已就绪，点击进入考试。'
-                      : '云端试卷已生成完成，点击进入考试。',
-                  payload: payload,
-                ),
+        if (status == BackgroundJobStatus.succeeded && paper != null) {
+          if (!_notifiedTerminalIds.contains(jid)) {
+            if (isNewlyCompleted) {
+              onJobSettled?.call();
+              _recordCompletedPaperInternal(
+                paper: paper,
+                section: sec,
+                jobId: jid,
+                sendSystemNotification: true,
               );
             } else {
-              unawaited(
-                showLocalSystemNotification(
-                  title: 'OpenCELST · AI 生成失败',
-                  body: (err != null && err.isNotEmpty)
-                      ? err
-                      : '云端生成任务未完成，请稍后重试。',
-                ),
-              );
+              _notifiedTerminalIds.add(jid);
+              if (pid.isNotEmpty) _notifiedPaperIds.add(pid);
+              if (paper.id.isNotEmpty) _notifiedPaperIds.add(paper.id);
             }
+          } else if (isPersistedPending) {
+            _persistedPendingPromptMeta = null;
+            unawaited(_persistPendingPromptMeta());
+            _recordCompletedPaperInternal(
+              paper: paper,
+              section: sec,
+              jobId: jid,
+              sendSystemNotification: false,
+            );
+          }
+        } else if (status == BackgroundJobStatus.failed &&
+            !_notifiedTerminalIds.contains(jid)) {
+          _notifiedTerminalIds.add(jid);
+          onJobSettled?.call();
+          if (isNewlyCompleted) {
+            unawaited(
+              _emitSystemNotification(
+                title: 'OpenCELST · AI 生成失败',
+                body: (err != null && err.isNotEmpty)
+                    ? err
+                    : '云端生成任务未完成，请稍后重试。',
+                tag: 'opencelst-ai-gen',
+              ),
+            );
           }
         }
 
@@ -322,6 +637,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
         ..clear()
         ..addAll(next.take(6));
       _initialSyncDone = true;
+      _cachedActiveJobIds.clear();
       unawaited(_persistActiveAndNotified());
       notifyListeners();
     } catch (_) {

@@ -15,6 +15,7 @@ import 'package:opencelst/ui/screens/home_screen.dart';
 import 'package:opencelst/ui/screens/pro_membership_page.dart';
 import 'package:opencelst/ui/screens/section_training_tab_view.dart';
 import 'package:opencelst/ui/theme/celst_theme.dart';
+import 'package:opencelst/ui/widgets/ai_paper_ready_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'test_fixtures.dart';
@@ -204,6 +205,10 @@ void main() {
     await tester.tap(find.text('立即生成'));
     await pumpUi(tester);
     expect(aiSvc.generateCalls, 1);
+    expect(find.byKey(AiPaperReadyDialog.dialogKey), findsOneWidget);
+    _expectNoSmallPrintQuotaNotes();
+    await tester.tap(find.byKey(AiPaperReadyDialog.laterButtonKey));
+    await pumpUi(tester);
 
     // 2nd tap must be immediately blocked and navigate directly to ProMembershipPage.
     await tester.ensureVisible(find.text('AI 生成新卷'));
@@ -322,6 +327,10 @@ void main() {
     await pumpUi(tester);
     expect(aiSvc.generateCalls, 1);
     expect(sessionIds, isNotEmpty);
+    expect(find.byKey(AiPaperReadyDialog.dialogKey), findsOneWidget);
+    _expectNoSmallPrintQuotaNotes();
+    await tester.tap(find.byKey(AiPaperReadyDialog.laterButtonKey));
+    await pumpUi(tester);
 
     // 2nd tap in the same session must be blocked and navigate to ProMembershipPage.
     await tester.ensureVisible(find.text('AI 生成 Part A 专项'));

@@ -16,6 +16,7 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
+import '../widgets/ai_paper_ready_dialog.dart';
 import '../widgets/difficulty_spectrum_bar.dart';
 import '../widgets/tab_hero_card.dart';
 import 'pro_membership_page.dart';
@@ -515,6 +516,7 @@ class SectionTrainingDetailPage extends StatefulWidget {
   final PaperRepository paperRepository;
   final AiPaperService? aiPaperService;
   final BackgroundPaperJobManager? backgroundJobManager;
+  final bool handleReadyPaperPrompt;
   final XfKeyPool keyPool;
   final AuthController? authController;
   final bool Function(OnlinePaperEntry entry)? isPaperLocked;
@@ -534,6 +536,7 @@ class SectionTrainingDetailPage extends StatefulWidget {
     required this.paperRepository,
     this.aiPaperService,
     this.backgroundJobManager,
+    this.handleReadyPaperPrompt = true,
     required this.keyPool,
     this.authController,
     this.isPaperLocked,
@@ -909,6 +912,8 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     AiGenerationCancelToken? activeToken;
     var elapsedSec = 0;
     bool continuedInBackground = false;
+    bool markedDialogOpen = false;
+    CelstPaper? completedPaper;
     String? proError;
 
     void cancelGen({bool clear = true}) {
@@ -1014,6 +1019,11 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                                 widget.backgroundJobManager != null)
                             ? () {
                                 continuedInBackground = true;
+                                if (markedDialogOpen) {
+                                  markedDialogOpen = false;
+                                  widget.backgroundJobManager
+                                      ?.endForegroundGenerationDialog();
+                                }
                                 elapsedTimer?.cancel();
                                 elapsedTimer = null;
                                 final tok = activeToken;
@@ -1064,6 +1074,11 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                             final seq = ++_genSeq;
                             activeToken = token;
                             _cancelToken = token;
+                            if (!markedDialogOpen) {
+                              markedDialogOpen = true;
+                              widget.backgroundJobManager
+                                  ?.beginForegroundGenerationDialog();
+                            }
                             final startedAt = DateTime.now();
                             elapsedSec = 0;
                             elapsedTimer?.cancel();
@@ -1114,6 +1129,7 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                               widget.sessionGeneratedAiPaperIds.add(paper.id);
                               widget.paperCache[paper.id] = paper;
                               widget.onAiSectionPaperGenerated?.call(paper);
+                              completedPaper = paper;
                               final entry = OnlinePaperEntry(
                                 id: paper.id,
                                 title: paper.title,
@@ -1210,9 +1226,43 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
       if (!continuedInBackground) {
         cancelGen(clear: true);
       }
+      final finished = completedPaper;
+      if (finished != null && mounted) {
+        widget.backgroundJobManager?.recordCompletedPaper(
+          paper: finished,
+          section: examSectionKey(section),
+          sendSystemNotification: true,
+        );
+        if (widget.handleReadyPaperPrompt) {
+          widget.backgroundJobManager?.markPromptHandled(
+            paperId: finished.id,
+          );
+        }
+      }
+      if (markedDialogOpen) {
+        markedDialogOpen = false;
+        widget.backgroundJobManager?.endForegroundGenerationDialog();
+      }
     }
     if (proError != null && mounted) {
       await _promptUpgrade(proError!);
+      return;
+    }
+    final finishedPaper = completedPaper;
+    if (finishedPaper != null && mounted && widget.handleReadyPaperPrompt) {
+      final enter = await showAiPaperReadyDialog(
+        context,
+        paper: finishedPaper,
+        section: section,
+      );
+      if (enter == true && mounted) {
+        unlockAudioOnUserGesture();
+        if (widget.onStartTrainingAsync != null) {
+          await widget.onStartTrainingAsync!(finishedPaper, section);
+        } else {
+          widget.onStartTraining(finishedPaper, section);
+        }
+      }
     }
   }
 
