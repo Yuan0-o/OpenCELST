@@ -138,6 +138,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         or "cv.opencelst.app/notifications" not in new_content
                         or "cv.opencelst.app/updater" not in new_content
                         or "saveFileToDownloads" not in new_content
+                        or "apkFile.delete()" not in new_content
                     )
                 ):
                     new_content = (
@@ -446,7 +447,13 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            }\n"
                         "            val stdout = proc.inputStream.bufferedReader().use { it.readText() }\n"
                         "            val exitCode = proc.waitFor()\n"
-                        '            exitCode == 0 || stdout.contains("Success")\n'
+                        '            val ok = exitCode == 0 || stdout.contains("Success")\n'
+                        "            if (ok) {\n"
+                        "                try {\n"
+                        "                    if (apkFile.exists()) apkFile.delete()\n"
+                        "                } catch (_: Throwable) {}\n"
+                        "            }\n"
+                        "            ok\n"
                         "        } catch (_: Throwable) {\n"
                         "            false\n"
                         "        }\n"
@@ -871,6 +878,29 @@ def _configure_android(root: Path, app_id: str) -> None:
                 target = src_root / pkg_rel / f"MainActivity.{ext}"
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(new_content, encoding="utf-8")
+                if ext == "kt" and "FlutterActivity" in new_content:
+                    receiver_path = target.parent / "UpdateCleanupReceiver.kt"
+                    receiver_src = (
+                        f"package {app_id}\n\n"
+                        "import android.content.BroadcastReceiver\n"
+                        "import android.content.Context\n"
+                        "import android.content.Intent\n"
+                        "import java.io.File\n\n"
+                        "class UpdateCleanupReceiver : BroadcastReceiver() {\n"
+                        "    override fun onReceive(context: Context, intent: Intent?) {\n"
+                        "        if (intent?.action != Intent.ACTION_MY_PACKAGE_REPLACED) return\n"
+                        '        val dir = File(context.cacheDir, "updates")\n'
+                        "        if (!dir.exists()) return\n"
+                        "        dir.listFiles()?.forEach { file ->\n"
+                        "            try {\n"
+                        "                if (file.isFile) file.delete()\n"
+                        "            } catch (_: Throwable) {}\n"
+                        "        }\n"
+                        "    }\n"
+                        "}\n"
+                    )
+                    receiver_path.write_text(receiver_src, encoding="utf-8")
+                    print(f"[Android] UpdateCleanupReceiver -> {receiver_path.relative_to(root)}")
                 if ma.resolve() != target.resolve():
                     old_parent = ma.parent
                     ma.unlink()
@@ -999,6 +1029,19 @@ def _configure_android(root: Path, app_id: str) -> None:
                 '            android:exported="true"\n'
                 '            android:multiprocess="false"\n'
                 '            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />\n'
+            )
+        if (
+            (android_dir / "app" / "src" / "main" / "kotlin" / pkg_rel / "UpdateCleanupReceiver.kt").is_file()
+            and "UpdateCleanupReceiver" not in mtxt
+        ):
+            providers_to_add.append(
+                "        <receiver\n"
+                '            android:name=".UpdateCleanupReceiver"\n'
+                '            android:exported="false">\n'
+                "            <intent-filter>\n"
+                '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n'
+                "            </intent-filter>\n"
+                "        </receiver>\n"
             )
         if providers_to_add and "</application>" in mtxt:
             mtxt = mtxt.replace(

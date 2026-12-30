@@ -229,6 +229,335 @@ void main() {
       expect(await File('${tmpDir.path}/bad.apk').exists(), isFalse);
     });
 
+    test('downloadUpdatePackage deletes part and target on all failure modes',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('opencelst_upd_fail');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      Future<void> seedExisting(String name) async {
+        await File('${tmpDir.path}/$name').writeAsBytes(utf8.encode('stale'));
+        await File('${tmpDir.path}/$name.part')
+            .writeAsBytes(utf8.encode('old-part'));
+      }
+
+      // 1. HTTP 500 failure
+      await seedExisting('http500.apk');
+      final failClient = MockClient.streaming((req, body) async {
+        return http.StreamedResponse(
+          const Stream<List<int>>.empty(),
+          500,
+        );
+      });
+      await expectLater(
+        () => downloadUpdatePackage(
+          url: 'https://example.com/http500.apk',
+          fileName: 'http500.apk',
+          onProgress: (_, __, ___) {},
+          client: failClient,
+          directoryOverride: tmpDir.path,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+      expect(await File('${tmpDir.path}/http500.apk.part').exists(), isFalse);
+      expect(await File('${tmpDir.path}/http500.apk').exists(), isFalse);
+
+      // 2. Stream error mid-download
+      await seedExisting('stream_err.apk');
+      final errClient = MockClient.streaming((req, body) async {
+        final ctrl = StreamController<List<int>>();
+        ctrl.add(utf8.encode('partial'));
+        ctrl.addError(const SocketException('dropped'));
+        unawaited(ctrl.close());
+        return http.StreamedResponse(ctrl.stream, 200, contentLength: 100);
+      });
+      await expectLater(
+        () => downloadUpdatePackage(
+          url: 'https://example.com/stream_err.apk',
+          fileName: 'stream_err.apk',
+          onProgress: (_, __, ___) {},
+          client: errClient,
+          directoryOverride: tmpDir.path,
+        ),
+        throwsA(isA<SocketException>()),
+      );
+      expect(await File('${tmpDir.path}/stream_err.apk.part').exists(), isFalse);
+      expect(await File('${tmpDir.path}/stream_err.apk').exists(), isFalse);
+
+      // 3. Truncated download
+      await seedExisting('truncated.apk');
+      final truncClient = MockClient.streaming((req, body) async {
+        return http.StreamedResponse(
+          Stream<List<int>>.value(utf8.encode('short')),
+          200,
+          contentLength: 100,
+        );
+      });
+      await expectLater(
+        () => downloadUpdatePackage(
+          url: 'https://example.com/truncated.apk',
+          fileName: 'truncated.apk',
+          expectedBytes: 100,
+          onProgress: (_, __, ___) {},
+          client: truncClient,
+          directoryOverride: tmpDir.path,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await File('${tmpDir.path}/truncated.apk.part').exists(), isFalse);
+      expect(await File('${tmpDir.path}/truncated.apk').exists(), isFalse);
+
+      // 4. Empty download
+      await seedExisting('empty.apk');
+      final emptyClient = MockClient.streaming((req, body) async {
+        return http.StreamedResponse(
+          const Stream<List<int>>.empty(),
+          200,
+          contentLength: 0,
+        );
+      });
+      await expectLater(
+        () => downloadUpdatePackage(
+          url: 'https://example.com/empty.apk',
+          fileName: 'empty.apk',
+          onProgress: (_, __, ___) {},
+          client: emptyClient,
+          directoryOverride: tmpDir.path,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await File('${tmpDir.path}/empty.apk.part').exists(), isFalse);
+      expect(await File('${tmpDir.path}/empty.apk').exists(), isFalse);
+
+      // 5. Cancellation mid-download
+      await seedExisting('cancelled.apk');
+      final cancelToken = UpdateCancelToken();
+      final cancelCtrl = StreamController<List<int>>();
+      final cancelClient = MockClient.streaming((req, body) async {
+        return http.StreamedResponse(
+          cancelCtrl.stream,
+          200,
+          contentLength: 100,
+        );
+      });
+      final future = downloadUpdatePackage(
+        url: 'https://example.com/cancelled.apk',
+        fileName: 'cancelled.apk',
+        onProgress: (_, __, ___) {},
+        cancelToken: cancelToken,
+        client: cancelClient,
+        directoryOverride: tmpDir.path,
+      );
+      final expectation = expectLater(
+        future,
+        throwsA(isA<UpdateDownloadCancelledException>()),
+      );
+      cancelCtrl.add(utf8.encode('chunk1'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      cancelToken.cancel();
+      await cancelCtrl.close();
+      await expectation;
+      expect(await File('${tmpDir.path}/cancelled.apk.part').exists(), isFalse);
+      expect(await File('${tmpDir.path}/cancelled.apk').exists(), isFalse);
+    });
+
+    test('cleanupUpdateCacheDirectory removes parts and stale installers safely',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('opencelst_upd_gc');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final partFile = File('${tmpDir.path}/a.apk.part');
+      final staleFile = File('${tmpDir.path}/old.apk');
+      final keepFile = File('${tmpDir.path}/active.apk');
+      await partFile.writeAsBytes(utf8.encode('part'));
+      await staleFile.writeAsBytes(utf8.encode('old'));
+      await keepFile.writeAsBytes(utf8.encode('keep'));
+
+      final deletedPartOnly = await cleanupUpdateCacheDirectory(
+        directoryOverride: tmpDir.path,
+        deleteCompletedPackages: false,
+      );
+      expect(deletedPartOnly, 1);
+      expect(await partFile.exists(), isFalse);
+      expect(await staleFile.exists(), isTrue);
+      expect(await keepFile.exists(), isTrue);
+
+      final deletedStale = await cleanupUpdateCacheDirectory(
+        directoryOverride: tmpDir.path,
+        deleteCompletedPackages: true,
+        keepFilePath: keepFile.path,
+      );
+      expect(deletedStale, 1);
+      expect(await staleFile.exists(), isFalse);
+      expect(await keepFile.exists(), isTrue);
+    });
+
+    test('AppUpdateManager auto-deletes after silent install and upgraded restart',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('opencelst_mgr_gc');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final auth = _makeAuthController(releaseJson: _sampleRelease());
+      addTearDown(auth.dispose);
+
+      // A. Silent install completion deletes package immediately and clears store.
+      final silentPkg = File('${tmpDir.path}/silent.apk');
+      await silentPkg.writeAsBytes(utf8.encode('apk'));
+      final silentMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: true,
+        platformKeyOverride: 'android',
+        initialShizukuEnabled: true,
+        shizukuStatusOverride: () async => ShizukuStatus.ready,
+        supportedAbisOverride: () async => const ['arm64-v8a'],
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          return silentPkg.path;
+        },
+        installOverride: ({required filePath, required preferShizuku}) async {
+          return const UpdateInstallResult(
+            ok: true,
+            usedShizuku: true,
+            needsUserAction: false,
+          );
+        },
+      );
+      addTearDown(silentMgr.dispose);
+      await silentMgr.checkForUpdates(authController: auth, force: true);
+      await silentMgr.startDownload(canAutoInstallNow: () => true);
+      expect(silentMgr.phase, AppUpdatePhase.installed);
+      expect(silentMgr.downloadedFilePath, isNull);
+      expect(await silentPkg.exists(), isFalse);
+      expect(await AppUpdateSettingsStore.loadPendingCleanup(), isNull);
+
+      // B. External installer handoff keeps package until upgraded app restarts.
+      final extPkg = File('${tmpDir.path}/external.exe');
+      await extPkg.writeAsBytes(utf8.encode('exe'));
+      final extMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: false,
+        platformKeyOverride: 'windows',
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) async {
+          return extPkg.path;
+        },
+        installOverride: ({required filePath, required preferShizuku}) async {
+          return const UpdateInstallResult(
+            ok: true,
+            needsUserAction: true,
+          );
+        },
+      );
+      addTearDown(extMgr.dispose);
+      await extMgr.checkForUpdates(authController: auth, force: true);
+      await extMgr.startDownload(canAutoInstallNow: () => true);
+      expect(extMgr.phase, AppUpdatePhase.installed);
+      expect(await extPkg.exists(), isTrue);
+      expect(await AppUpdateSettingsStore.loadPendingCleanup(), isNotNull);
+
+      // Restarting on old version while pending record is fresh preserves file.
+      String? preservedKeepPath;
+      final oldRestartMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: false,
+        platformKeyOverride: 'windows',
+        cleanupCacheOverride: ({
+          bool deleteCompletedPackages = false,
+          String? keepFilePath,
+        }) async {
+          preservedKeepPath = keepFilePath;
+          return 0;
+        },
+      );
+      addTearDown(oldRestartMgr.dispose);
+      await oldRestartMgr.initialize();
+      expect(preservedKeepPath, extPkg.path);
+      expect(await extPkg.exists(), isTrue);
+      expect(await AppUpdateSettingsStore.loadPendingCleanup(), isNotNull);
+
+      // Restarting on upgraded version deletes the installer and clears store.
+      final upgradedMgr = AppUpdateManager(
+        currentVersion: '1.2.0-alpha',
+        currentBuildNumber: 300,
+        currentBuildId: 'P20261229120000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: false,
+        platformKeyOverride: 'windows',
+        cleanupCacheOverride: ({
+          bool deleteCompletedPackages = false,
+          String? keepFilePath,
+        }) async {
+          return 0;
+        },
+      );
+      addTearDown(upgradedMgr.dispose);
+      await upgradedMgr.initialize();
+      expect(await extPkg.exists(), isFalse);
+      expect(await AppUpdateSettingsStore.loadPendingCleanup(), isNull);
+
+      // C. Late cancellation right as downloadOverride resolves still deletes file.
+      final latePkg = File('${tmpDir.path}/late.apk');
+      await latePkg.writeAsBytes(utf8.encode('late'));
+      final lateDl = Completer<String>();
+      final deletedPaths = <String>[];
+      final cancelMgr = AppUpdateManager(
+        currentVersion: '1.0.0-alpha',
+        currentBuildNumber: 200,
+        currentBuildId: 'P20261229080000',
+        releaseChannel: 'preview',
+        isWebOverride: false,
+        isAndroidOverride: true,
+        platformKeyOverride: 'android',
+        supportedAbisOverride: () async => const ['arm64-v8a'],
+        downloadOverride: ({
+          required target,
+          required onProgress,
+          required cancelToken,
+        }) {
+          return lateDl.future;
+        },
+        deleteFileOverride: (filePath) async {
+          deletedPaths.add(filePath);
+          final f = File(filePath);
+          if (await f.exists()) await f.delete();
+          return true;
+        },
+      );
+      addTearDown(cancelMgr.dispose);
+      await cancelMgr.checkForUpdates(authController: auth, force: true);
+      final dlFuture = cancelMgr.startDownload(canAutoInstallNow: () => false);
+      cancelMgr.cancelDownload();
+      lateDl.complete(latePkg.path);
+      await dlFuture;
+      expect(deletedPaths, contains(latePkg.path));
+      expect(await latePkg.exists(), isFalse);
+      expect(cancelMgr.downloadedFilePath, isNull);
+    });
+
     test('background continuation, cancel, and deferred mid-exam install',
         () async {
       final auth = _makeAuthController(releaseJson: _sampleRelease());

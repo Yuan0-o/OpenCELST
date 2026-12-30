@@ -38,4 +38,16 @@ Future<UpdateInstallResult> installDownloadedUpdate({
   );
 }
 
-Future<bool> deleteUpdateFile(String filePath) async => false;
+Future<bool> deleteUpdateFile(
+  String filePath, {
+  int maxAttempts = 1,
+  Duration retryDelay = const Duration(milliseconds: 800),
+}) async =>
+    false;
+
+Future<int> cleanupUpdateCacheDirectory({
+  String? directoryOverride,
+  bool deleteCompletedPackages = false,
+  String? keepFilePath,
+}) async =>
+    0;

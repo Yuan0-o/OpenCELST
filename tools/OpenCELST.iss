@@ -61,3 +61,33 @@ Name: "{autodesktop}\OpenCELST"; Filename: "{app}\opencelst.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\opencelst.exe"; Description: "{cm:LaunchProgram,OpenCELST}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  InstallCompleted: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    InstallCompleted := True;
+end;
+
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+  SetupExe: String;
+begin
+  if InstallCompleted and (ExpandConstant('{param:OCDELETEAFTERINSTALL|0}') = '1') then
+  begin
+    SetupExe := ExpandConstant('{srcexe}');
+    if FileExists(SetupExe) then
+      Exec(
+        ExpandConstant('{cmd}'),
+        '/C ping 127.0.0.1 -n 3 >NUL & del /F /Q "' + SetupExe + '"',
+        '',
+        SW_HIDE,
+        ewNoWait,
+        ResultCode
+      );
+  end;
+end;

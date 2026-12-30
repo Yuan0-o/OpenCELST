@@ -69,6 +69,11 @@ class AppUpdateManager extends ChangeNotifier {
   final Future<ShizukuStatus> Function()? shizukuStatusOverride;
   final Future<ShizukuStatus> Function()? shizukuRequestOverride;
   final Future<List<String>> Function()? supportedAbisOverride;
+  final Future<bool> Function(String filePath)? deleteFileOverride;
+  final Future<int> Function({
+    bool deleteCompletedPackages,
+    String? keepFilePath,
+  })? cleanupCacheOverride;
 
   bool _initialized = false;
   bool _disposed = false;
@@ -106,6 +111,8 @@ class AppUpdateManager extends ChangeNotifier {
     this.shizukuStatusOverride,
     this.shizukuRequestOverride,
     this.supportedAbisOverride,
+    this.deleteFileOverride,
+    this.cleanupCacheOverride,
     bool initialAutoUpdateEnabled = true,
     bool initialShizukuEnabled = false,
     String? initialUpdateChannel,
@@ -187,6 +194,81 @@ class AppUpdateManager extends ChangeNotifier {
     super.dispose();
   }
 
+  Future<bool> _deletePackageFile(
+    String? filePath, {
+    int maxAttempts = 1,
+    Duration retryDelay = const Duration(milliseconds: 800),
+  }) async {
+    final clean = (filePath ?? '').trim();
+    if (clean.isEmpty) return false;
+    try {
+      if (deleteFileOverride != null) {
+        return await deleteFileOverride!(clean);
+      }
+      return await deleteUpdateFile(
+        clean,
+        maxAttempts: maxAttempts,
+        retryDelay: retryDelay,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _cleanupOnStartup() async {
+    final pending = await AppUpdateSettingsStore.loadPendingCleanup();
+    String? keepPath;
+    if (pending != null) {
+      final installed = pending.isInstalledBy(
+        currentVersion: currentVersion,
+        currentBuildNumber: currentBuildNumber,
+        currentBuildId: currentBuildId,
+      );
+      final ageMs = DateTime.now().millisecondsSinceEpoch - pending.savedAtMs;
+      final stale = pending.savedAtMs > 0 &&
+          (ageMs > const Duration(minutes: 10).inMilliseconds ||
+              ageMs < -const Duration(minutes: 5).inMilliseconds);
+      if (installed || stale) {
+        await AppUpdateSettingsStore.clearPendingCleanup();
+        if (deleteFileOverride != null) {
+          await _deletePackageFile(pending.filePath);
+        } else {
+          final deleted = await _deletePackageFile(
+            pending.filePath,
+            maxAttempts: 1,
+          );
+          if (!deleted && platformKey == 'windows') {
+            unawaited(
+              _deletePackageFile(
+                pending.filePath,
+                maxAttempts: 6,
+                retryDelay: const Duration(seconds: 1),
+              ),
+            );
+          }
+        }
+      } else {
+        keepPath = pending.filePath;
+      }
+    }
+
+    if (cleanupCacheOverride != null) {
+      try {
+        await cleanupCacheOverride!(
+          deleteCompletedPackages: true,
+          keepFilePath: keepPath,
+        );
+      } catch (_) {}
+    } else {
+      unawaited(
+        cleanupUpdateCacheDirectory(
+          deleteCompletedPackages: true,
+          keepFilePath: keepPath,
+        ),
+      );
+    }
+  }
+
   Future<void> initialize() async {
     if (isWeb) {
       _initialized = true;
@@ -200,6 +282,7 @@ class AppUpdateManager extends ChangeNotifier {
     _autoUpdateEnabled = results[0] as bool;
     _shizukuEnabled = results[1] as bool;
     _updateChannel = kReleaseChannelPreview;
+    await _cleanupOnStartup();
     if (isAndroid) {
       await refreshShizukuStatus(notify: false);
     }
@@ -397,6 +480,12 @@ class AppUpdateManager extends ChangeNotifier {
     _lastAutoInstallWhenDone = autoInstallWhenDone;
     _activeCanAutoInstallNow = canAutoInstallNow;
 
+    final prevPath = _downloadedFilePath;
+    if (prevPath != null && prevPath.isNotEmpty) {
+      _downloadedFilePath = null;
+      unawaited(_deletePackageFile(prevPath));
+    }
+
     final token = UpdateCancelToken();
     _cancelToken = token;
     _phase = AppUpdatePhase.downloading;
@@ -498,7 +587,10 @@ class AppUpdateManager extends ChangeNotifier {
         }
       }
 
-      if (token.isCancelled || _disposed) return;
+      if (token.isCancelled || _disposed) {
+        await _deletePackageFile(path);
+        return;
+      }
       _downloadedFilePath = path;
       _cancelToken = null;
       _bytesPerSecond = 0;
@@ -523,6 +615,11 @@ class AppUpdateManager extends ChangeNotifier {
         );
       }
     } on UpdateDownloadCancelledException {
+      final oldPath = _downloadedFilePath;
+      _downloadedFilePath = null;
+      if (oldPath != null && oldPath.isNotEmpty) {
+        await _deletePackageFile(oldPath);
+      }
       _cancelToken = null;
       _bytesPerSecond = 0;
       _runningInBackground = false;
@@ -533,6 +630,11 @@ class AppUpdateManager extends ChangeNotifier {
       _safeNotify();
     } catch (e) {
       if (token.isCancelled) return;
+      final oldPath = _downloadedFilePath;
+      _downloadedFilePath = null;
+      if (oldPath != null && oldPath.isNotEmpty) {
+        await _deletePackageFile(oldPath);
+      }
       _cancelToken = null;
       _bytesPerSecond = 0;
       _phase = AppUpdatePhase.error;
@@ -600,6 +702,17 @@ class AppUpdateManager extends ChangeNotifier {
     _errorMessage = null;
     _safeNotify();
 
+    final release = _availableRelease;
+    await AppUpdateSettingsStore.savePendingCleanup(
+      PendingUpdatePackage(
+        filePath: path,
+        targetVersion: release?.version ?? '',
+        targetBuildNumber: release?.buildNumber ?? 0,
+        targetBuildId: release?.buildId ?? '',
+        savedAtMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+
     UpdateInstallResult result;
     try {
       if (installOverride != null) {
@@ -621,12 +734,18 @@ class AppUpdateManager extends ChangeNotifier {
     }
 
     if (result.needsPermission) {
+      await AppUpdateSettingsStore.clearPendingCleanup();
       _phase = AppUpdatePhase.readyToInstall;
       _statusMessage = result.message.isNotEmpty
           ? result.message
           : '请允许安装未知应用后点击「立即安装」';
       _errorMessage = null;
     } else if (result.ok) {
+      if (!result.needsUserAction) {
+        await _deletePackageFile(path);
+        _downloadedFilePath = null;
+        await AppUpdateSettingsStore.clearPendingCleanup();
+      }
       _phase = AppUpdatePhase.installed;
       _runningInBackground = false;
       _statusMessage = result.message.isNotEmpty
@@ -634,6 +753,7 @@ class AppUpdateManager extends ChangeNotifier {
           : (result.usedShizuku ? '已通过 Shizuku 静默安装更新' : '已调起安装程序');
       _errorMessage = null;
     } else {
+      await AppUpdateSettingsStore.clearPendingCleanup();
       _phase = AppUpdatePhase.error;
       _errorMessage =
           result.message.isNotEmpty ? result.message : '安装失败，请重试';

@@ -115,6 +115,13 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertIn("Shizuku", txt)
             self.assertIn("FileProvider", txt)
             self.assertIn("pm install -r -S", txt)
+            self.assertIn("apkFile.delete()", txt)
+
+            receiver_kt = root / "android" / "app" / "src" / "main" / "kotlin" / "cv" / "opencelst" / "app" / "UpdateCleanupReceiver.kt"
+            self.assertTrue(receiver_kt.is_file())
+            rtxt = receiver_kt.read_text(encoding="utf-8")
+            self.assertIn("ACTION_MY_PACKAGE_REPLACED", rtxt)
+            self.assertIn('"updates"', rtxt)
 
             paths_xml = res_dir / "xml" / "opencelst_update_paths.xml"
             self.assertTrue(paths_xml.is_file())
@@ -125,8 +132,11 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertIn("update_fileprovider", mtxt)
             self.assertIn("rikka.shizuku.ShizukuProvider", mtxt)
             self.assertIn("moe.shizuku.privileged.api", mtxt)
+            self.assertIn("UpdateCleanupReceiver", mtxt)
+            self.assertIn("MY_PACKAGE_REPLACED", mtxt)
             self.assertEqual(mtxt.count("rikka.shizuku.ShizukuProvider"), 1)
             self.assertEqual(mtxt.count("update_fileprovider"), 1)
+            self.assertEqual(mtxt.count("UpdateCleanupReceiver"), 1)
 
     def test_configure_ios_macos_linux_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as td:

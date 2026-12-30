@@ -111,6 +111,38 @@ Future<Directory> _resolveUpdateDirectory(String? overridePath) async {
   return fallback;
 }
 
+bool _isCompressedContentEncoding(Map<String, String> headers) {
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == 'content-encoding') {
+      final encoding = entry.value.toLowerCase();
+      return encoding.contains('gzip') ||
+          encoding.contains('deflate') ||
+          encoding.contains('br');
+    }
+  }
+  return false;
+}
+
+Future<Directory> _resolveDedicatedUpdateDirectory(
+  String? overridePath,
+) async {
+  if (overridePath != null && overridePath.trim().isNotEmpty) {
+    return Directory(overridePath.trim());
+  }
+  if (Platform.isAndroid) {
+    try {
+      final path =
+          await _updaterChannel.invokeMethod<String>('getUpdateCacheDir');
+      if (path != null && path.trim().isNotEmpty) {
+        return Directory(path.trim());
+      }
+    } catch (_) {}
+  }
+  return Directory(
+    '${Directory.systemTemp.path}${Platform.pathSeparator}opencelst_updates',
+  );
+}
+
 Future<String> downloadUpdatePackage({
   required String url,
   required String fileName,
@@ -142,21 +174,26 @@ Future<String> downloadUpdatePackage({
   final httpClient = client ?? http.Client();
   IOSink? sink;
   StreamSubscription<List<int>>? sub;
-  var cleanedUp = false;
 
-  Future<void> cleanupPart() async {
-    if (cleanedUp) return;
-    cleanedUp = true;
-    try {
-      await sink?.flush();
-    } catch (_) {}
-    try {
-      await sink?.close();
-    } catch (_) {}
+  Future<void> cleanupOnFailure() async {
+    final activeSink = sink;
     sink = null;
+    if (activeSink != null) {
+      try {
+        await activeSink.flush();
+      } catch (_) {}
+      try {
+        await activeSink.close();
+      } catch (_) {}
+    }
     try {
       if (await partFile.exists()) {
         await partFile.delete();
+      }
+    } catch (_) {}
+    try {
+      if (await targetFile.exists()) {
+        await targetFile.delete();
       }
     } catch (_) {}
   }
@@ -260,17 +297,32 @@ Future<String> downloadUpdatePackage({
     await sink?.flush();
     await sink?.close();
     sink = null;
-    cleanedUp = true;
 
     emitProgress(force: true);
+
+    if (received <= 0) {
+      throw const FormatException('安装包下载为空，请重试');
+    }
+
+    final compressed = _isCompressedContentEncoding(response.headers);
+    if (!compressed && headerTotal > 0 && received < headerTotal) {
+      throw const FormatException('安装包下载不完整，请重试');
+    }
+    if (!compressed &&
+        headerTotal <= 0 &&
+        expectedBytes != null &&
+        expectedBytes > 0 &&
+        received < expectedBytes) {
+      throw const FormatException('安装包下载不完整，请重试');
+    }
+    if (!await partFile.exists() || await partFile.length() != received) {
+      throw const FormatException('安装包写入校验失败，请重试');
+    }
 
     if (hashInput != null) {
       hashInput.close();
       final actualHex = _toLowerHex(hashBytes);
       if (actualHex != wantHash) {
-        try {
-          if (await partFile.exists()) await partFile.delete();
-        } catch (_) {}
         throw const FormatException('安装包校验失败（SHA-256 不匹配），请重试');
       }
     }
@@ -281,10 +333,13 @@ Future<String> downloadUpdatePackage({
       } catch (_) {}
     }
     await partFile.rename(targetPath);
+    if (cancelToken?.isCancelled == true) {
+      throw const UpdateDownloadCancelledException();
+    }
     return targetPath;
   } catch (_) {
     await sub?.cancel();
-    await cleanupPart();
+    await cleanupOnFailure();
     rethrow;
   } finally {
     if (ownsClient) {
@@ -343,13 +398,17 @@ Future<UpdateInstallResult> installDownloadedUpdate({
           message: '安装器未返回结果，请重试',
         );
       }
-      return UpdateInstallResult(
+      final res = UpdateInstallResult(
         ok: raw['ok'] == true,
         usedShizuku: raw['usedShizuku'] == true,
         needsPermission: raw['needsPermission'] == true,
         needsUserAction: raw['needsUserAction'] == true,
         message: (raw['message'] ?? '').toString(),
       );
+      if (res.ok && !res.needsUserAction) {
+        await deleteUpdateFile(file.path);
+      }
+      return res;
     } catch (_) {
       return const UpdateInstallResult(
         ok: false,
@@ -370,7 +429,7 @@ Future<UpdateInstallResult> installDownloadedUpdate({
       } else {
         await Process.start(
           file.path,
-          ['/SP-', '/CLOSEAPPLICATIONS'],
+          ['/SP-', '/CLOSEAPPLICATIONS', '/OCDELETEAFTERINSTALL=1'],
           mode: ProcessStartMode.detached,
         );
       }
@@ -412,11 +471,12 @@ Future<UpdateInstallResult> installDownloadedUpdate({
       await Process.run('chmod', ['0755', file.path]);
       final currentAppImage = Platform.environment['APPIMAGE']?.trim() ?? '';
       if (currentAppImage.isNotEmpty) {
+        final staged = File('$currentAppImage.new');
         try {
-          final staged = File('$currentAppImage.new');
           await file.copy(staged.path);
           await Process.run('chmod', ['0755', staged.path]);
           await staged.rename(currentAppImage);
+          await deleteUpdateFile(file.path);
           await Process.start(
             currentAppImage,
             const [],
@@ -430,6 +490,11 @@ Future<UpdateInstallResult> installDownloadedUpdate({
             message: '已完成 AppImage 替换，正在重启应用',
           );
         } catch (_) {
+          try {
+            if (await staged.exists()) {
+              await staged.delete();
+            }
+          } catch (_) {}
           // Fall back to opening containing directory.
         }
       }
@@ -457,13 +522,73 @@ Future<UpdateInstallResult> installDownloadedUpdate({
   );
 }
 
-Future<bool> deleteUpdateFile(String filePath) async {
+Future<bool> deleteUpdateFile(
+  String filePath, {
+  int maxAttempts = 1,
+  Duration retryDelay = const Duration(milliseconds: 800),
+}) async {
+  final clean = filePath.trim();
+  if (clean.isEmpty) return false;
+  var deletedPart = false;
   try {
-    final file = File(filePath);
-    if (await file.exists()) {
-      await file.delete();
-      return true;
+    final part = File('$clean.part');
+    if (await part.exists()) {
+      await part.delete();
+      deletedPart = true;
     }
   } catch (_) {}
-  return false;
+
+  final file = File(clean);
+  final attempts = maxAttempts < 1 ? 1 : maxAttempts;
+  for (var attempt = 0; attempt < attempts; attempt++) {
+    try {
+      if (!await file.exists()) {
+        return attempt > 0 || deletedPart;
+      }
+      await file.delete();
+      return true;
+    } catch (_) {
+      if (attempt + 1 < attempts) {
+        await Future<void>.delayed(retryDelay);
+      }
+    }
+  }
+  return deletedPart;
+}
+
+String _normalizePathForCompare(String path) {
+  final normalized = File(path.trim()).absolute.path;
+  return Platform.isWindows ? normalized.toLowerCase() : normalized;
+}
+
+Future<int> cleanupUpdateCacheDirectory({
+  String? directoryOverride,
+  bool deleteCompletedPackages = false,
+  String? keepFilePath,
+}) async {
+  final dir = await _resolveDedicatedUpdateDirectory(directoryOverride);
+  if (!await dir.exists()) return 0;
+
+  final keepNorm = (keepFilePath != null && keepFilePath.trim().isNotEmpty)
+      ? _normalizePathForCompare(keepFilePath)
+      : null;
+  var deletedCount = 0;
+
+  try {
+    await for (final entity in dir.list(recursive: false, followLinks: false)) {
+      if (entity is! File) continue;
+      final path = entity.path;
+      final lower = path.toLowerCase();
+      final isPart = lower.endsWith('.part');
+      if (!isPart && !deleteCompletedPackages) continue;
+      if (keepNorm != null && _normalizePathForCompare(path) == keepNorm) {
+        continue;
+      }
+      try {
+        await entity.delete();
+        deletedCount++;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return deletedCount;
 }
