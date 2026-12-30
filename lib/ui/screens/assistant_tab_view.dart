@@ -1387,7 +1387,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                     icon: Icons.auto_awesome_rounded,
                     iconBg: p.indigo,
                     title: 'Spark-X2.6-4B',
-                    subtitle: '内置模型',
+                    subtitle: BaseModelCatalog.builtinModels.first.subtitle,
                     trailing: !isUsingCustom
                         ? Icon(Icons.check_circle_rounded, size: 22, color: p.accent)
                         : null,

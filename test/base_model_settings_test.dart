@@ -296,8 +296,8 @@ void main() {
     expect(find.textContaining('用于 Part B'), findsNothing);
     expect(find.textContaining('Aure 对话时使用'), findsNothing);
     expect(find.textContaining('已开启下方自定义 API'), findsNothing);
-    expect(find.text('Spark-X2.6-4B'), findsNWidgets(3));
-    expect(find.text('内置'), findsNothing);
+    expect(find.text('Spark-X2.6-4B'), findsNWidgets(4));
+    expect(find.textContaining('内置'), findsNothing);
     expect(find.text('Spark Lite'), findsNothing);
     expect(find.text('接口规范说明'), findsNothing);
   });

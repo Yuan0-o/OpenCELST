@@ -987,7 +987,7 @@ class _AdvancedSettingsPageState extends State<AdvancedSettingsPage> {
     );
     final activeSubtitle = _useCustom
         ? '自定义 ${_customProtocol.toUpperCase()} 接口'
-        : '内置 $assistantLabel';
+        : assistantLabel;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
