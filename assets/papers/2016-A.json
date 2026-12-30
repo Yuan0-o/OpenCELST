@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2016-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 63.64,
-    "recStartSec": 63.64,
-    "recEndSec": 127.33,
+    "listenEndSec": 66.44,
+    "recStartSec": 66.44,
+    "recEndSec": 130.13,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 63.64,
-      "recStartSec": 63.64,
-      "recEndSec": 127.33
+      "listenEndSec": 66.44,
+      "recStartSec": 66.44,
+      "recEndSec": 130.13
     },
     "text": "The modern city is a new kind of nature,man-made nature. It reflects back an image of ourselves through the things we have designed.But for the designer, the world is not enough. Plans for a new,improved version are always on the drawing board.At the Home Exhibition in London, people come and go, dreaming about new labor-saving devices, new possibilities,new designs for living. Not everything here is a design classic, but everything here has been designed to meet a need, fulfill a desire, or simply to raise a cheer at the breakfast table.",
     "highlightSentence": "Plans for a new,improved version are always on the drawing board.At the Home Exhibition in London, people come and go, dreaming about new labor-saving devices, new possibilities,new designs for living.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2016-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2016-A_partA",
-      "durationMs": 127330,
+      "cacheKey": "vps_720p_v2_2016-A_partA",
+      "durationMs": 130130,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 63640,
-        "recordStartMs": 63640,
-        "recordEndMs": 127330
+        "listenEndMs": 66440,
+        "recordStartMs": 66440,
+        "recordEndMs": 130130
       }
     }
   },

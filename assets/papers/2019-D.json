@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2019-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 64.0,
-    "recStartSec": 64.0,
-    "recEndSec": 125.67,
+    "listenEndSec": 64.28,
+    "recStartSec": 64.28,
+    "recEndSec": 125.97,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 64.0,
-      "recStartSec": 64.0,
-      "recEndSec": 125.67
+      "listenEndSec": 64.28,
+      "recStartSec": 64.28,
+      "recEndSec": 125.97
     },
     "text": "In the 19th century, Switzerland was a popular summer destination for English tourists. The Englishmen returned for Christmas and became so hooked on snow pursuits that they stayed for three months. Soon, others followed and winter holidays were born. But these days the outlook is darkening. Skiers in rich countries are gradually leaving the sport and younger people are less inclined to take it up. Many head to cheaper, hotter destinations for winter sun. In the last ten years, the number of skiers in the world's major ski destinations has fallen. Locals here are worried. Winter sports are essential to people's livelihoods.",
     "highlightSentence": "The Englishmen returned for Christmas and became so hooked on snow pursuits that they stayed for three months.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2019-D/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2019-D_partA",
-      "durationMs": 125670,
+      "cacheKey": "vps_720p_v2_2019-D_partA",
+      "durationMs": 125970,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 64000,
-        "recordStartMs": 64000,
-        "recordEndMs": 125670
+        "listenEndMs": 64280,
+        "recordStartMs": 64280,
+        "recordEndMs": 125970
       }
     }
   },

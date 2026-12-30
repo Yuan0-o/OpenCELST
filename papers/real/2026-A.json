@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2026-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 68.58,
-    "recStartSec": 68.58,
-    "recEndSec": 137.2,
+    "listenEndSec": 68.38,
+    "recStartSec": 68.38,
+    "recEndSec": 137.0,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 68.58,
-      "recStartSec": 68.58,
-      "recEndSec": 137.2
+      "listenEndSec": 68.38,
+      "recStartSec": 68.38,
+      "recEndSec": 137.0
     },
     "text": "Today, Mars is dry, desolate and cold. But billions of years ago, the planet was much warmer and had a watery surface. Lake beds and river valleys snake along the face of Mars, indicating that liquid water was present. Water on the Red Planet still exists today, but mostly in the form of polar ice caps. Because of factors such as the presence of water, some scientists believe life may have existed on the Red Planet, and may exist again. Space programs from around the world have launched missions to Mars in attempts to understand the planet's past, present, and potential for sustaining life.",
     "highlightSentence": "Space programs from around the world have launched missions to Mars in attempts to understand the planet's past, present, and potential for sustaining life.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2026-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2026-A_partA",
-      "durationMs": 137200,
+      "cacheKey": "vps_720p_v2_2026-A_partA",
+      "durationMs": 137000,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 68580,
-        "recordStartMs": 68580,
-        "recordEndMs": 137200
+        "listenEndMs": 68380,
+        "recordStartMs": 68380,
+        "recordEndMs": 137000
       }
     }
   },

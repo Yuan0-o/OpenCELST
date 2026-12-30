@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2018-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 64.0,
-    "recStartSec": 64.0,
-    "recEndSec": 125.67,
+    "listenEndSec": 64.06,
+    "recStartSec": 64.06,
+    "recEndSec": 125.73,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 64.0,
-      "recStartSec": 64.0,
-      "recEndSec": 125.67
+      "listenEndSec": 64.06,
+      "recStartSec": 64.06,
+      "recEndSec": 125.73
     },
     "text": "For thousands of years, human beings have been fascinated by whales. It is uncertain when, how or why the ancestors of the whale gradually moved into a purely aquatic environment. Freed from the gravity of the land, the whales evolved to become the true ocean beings of the planet. For most of our shared history, our relationship with the whales has been a distant one. If a memory remains behind the eyes of these gentle creatures, it is rarely if ever shown. Rather our first furtive attempts to enter the whale's domain seem greeted with curiosity and a longing for communication and understanding.",
     "highlightSentence": "Rather our first furtive attempts to enter the whale's domain seem greeted with curiosity and a longing for communication and understanding.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2018-C/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2018-C_partA",
-      "durationMs": 125670,
+      "cacheKey": "vps_720p_v2_2018-C_partA",
+      "durationMs": 125730,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 64000,
-        "recordStartMs": 64000,
-        "recordEndMs": 125670
+        "listenEndMs": 64060,
+        "recordStartMs": 64060,
+        "recordEndMs": 125730
       }
     }
   },

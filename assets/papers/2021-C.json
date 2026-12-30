@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2021-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 58.0,
-    "recStartSec": 58.0,
-    "recEndSec": 122.03,
+    "listenEndSec": 66.15,
+    "recStartSec": 66.15,
+    "recEndSec": 130.2,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 58.0,
-      "recStartSec": 58.0,
-      "recEndSec": 122.03
+      "listenEndSec": 66.15,
+      "recStartSec": 66.15,
+      "recEndSec": 130.2
     },
     "text": "Macronutrients are in meats, nuts , grains, fish, eggs,and other things. They give us energy and keep us healthy. So, be sure to eat the right amount of macronutrients each day. The reason most junk food is bad for you is because it contains too much of one thing and not enough of anything else. Junk foods may be too high in fat and not have enough protein, for example. It's OK to have junk food once in a while. But you should try to eat a healthy diet every day. Make sure you get plenty of micro- and macronutrients for your health and wellbeing.",
     "highlightSentence": "The reason most junk food is bad for you is because it contains too much of one thing and not enough of anything else.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2021-C/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2021-C_partA",
-      "durationMs": 122030,
+      "cacheKey": "vps_720p_v2_2021-C_partA",
+      "durationMs": 130200,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 58000,
-        "recordStartMs": 58000,
-        "recordEndMs": 122030
+        "listenEndMs": 66150,
+        "recordStartMs": 66150,
+        "recordEndMs": 130200
       }
     }
   },

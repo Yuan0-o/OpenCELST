@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2022-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 65.0,
-    "recStartSec": 65.0,
-    "recEndSec": 130.47,
+    "listenEndSec": 67.25,
+    "recStartSec": 67.25,
+    "recEndSec": 132.73,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 65.0,
-      "recStartSec": 65.0,
-      "recEndSec": 130.47
+      "listenEndSec": 67.25,
+      "recStartSec": 67.25,
+      "recEndSec": 132.73
     },
     "text": "Do you ever wake up and think, is today going to be a good day or a bad day? Well, the ancient Maya believed they could answer that question. The Maya lived here, in parts of Mexico and Central America. They are famous for their complex calendars. In Mayan cities, they closely watched the movement of the sun, moon, stars, and planets. They built their king's tombs under rays of sunlight. And they waited for the moon to pass here above the palace before they got the crops out of the fields. Their knowledge of the sun and moon helped them make their calendar.",
     "highlightSentence": "And they waited for the moon to pass here above the palace before they got the crops out of the fields.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2022-D/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2022-D_partA",
-      "durationMs": 130470,
+      "cacheKey": "vps_720p_v2_2022-D_partA",
+      "durationMs": 132730,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 65000,
-        "recordStartMs": 65000,
-        "recordEndMs": 130470
+        "listenEndMs": 67250,
+        "recordStartMs": 67250,
+        "recordEndMs": 132730
       }
     }
   },

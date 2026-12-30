@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2022-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 62.0,
-    "recStartSec": 62.0,
-    "recEndSec": 121.8,
+    "listenEndSec": 61.57,
+    "recStartSec": 61.57,
+    "recEndSec": 121.4,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 62.0,
-      "recStartSec": 62.0,
-      "recEndSec": 121.8
+      "listenEndSec": 61.57,
+      "recStartSec": 61.57,
+      "recEndSec": 121.4
     },
     "text": "Everyone has their own routine and personal habits. Although it is difficult to change them, sometimes it's a good idea to try something different, like Rodman and Gina. They're adopting a greener family lifestyle for a TV show called Urban Conversion. Rodman doesn't care much about the environment. But his wife, Gina, is in favour of a life that is environmentally responsible and closer to to nature. Rodman has promised to learn how to live a more eco-friendly life, but he'll have to step outside his comfort zone to succeed. So what is stopping us from trying new things?",
     "highlightSentence": "Rodman has promised to learn how to live a more eco-friendly life, but he'll have to step outside his comfort zone to succeed.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2022-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2022-A_partA",
-      "durationMs": 121800,
+      "cacheKey": "vps_720p_v2_2022-A_partA",
+      "durationMs": 121400,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 62000,
-        "recordStartMs": 62000,
-        "recordEndMs": 121800
+        "listenEndMs": 61570,
+        "recordStartMs": 61570,
+        "recordEndMs": 121400
       }
     }
   },

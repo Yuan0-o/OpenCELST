@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2020-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 73.0,
-    "recStartSec": 73.0,
-    "recEndSec": 143.9,
+    "listenEndSec": 73.13,
+    "recStartSec": 73.13,
+    "recEndSec": 144.03,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 73.0,
-      "recStartSec": 73.0,
-      "recEndSec": 143.9
+      "listenEndSec": 73.13,
+      "recStartSec": 73.13,
+      "recEndSec": 144.03
     },
     "text": "It was the beginning of a totally new way of life. But there was another very important difference between these hunter-gatherers and any of their predecessors. They were settling down. A huge shift, which would help spark Europe-wide revolution. Communities settled down and populations expanded. This could've driven the need to start producing food. And as farming spread, the landscape was transformed . Forests were cleared and villages, then towns, then cities would grow, founded by descendants of the small groups of pioneers who first entered Europe around 45, 000 years ago. Those early Europeans were people just like you and me .",
     "highlightSentence": "Forests were cleared and villages, then towns, then cities would grow, founded by descendants of the small groups of pioneers who first entered Europe around 45, 000 years ago.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2020-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2020-A_partA",
-      "durationMs": 143900,
+      "cacheKey": "vps_720p_v2_2020-A_partA",
+      "durationMs": 144030,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 73000,
-        "recordStartMs": 73000,
-        "recordEndMs": 143900
+        "listenEndMs": 73130,
+        "recordStartMs": 73130,
+        "recordEndMs": 144030
       }
     }
   },

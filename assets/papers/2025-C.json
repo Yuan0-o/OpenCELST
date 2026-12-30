@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2025-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 64.0,
-    "recStartSec": 64.0,
-    "recEndSec": 126.7,
+    "listenEndSec": 63.73,
+    "recStartSec": 63.73,
+    "recEndSec": 126.43,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 64.0,
-      "recStartSec": 64.0,
-      "recEndSec": 126.7
+      "listenEndSec": 63.73,
+      "recStartSec": 63.73,
+      "recEndSec": 126.43
     },
     "text": "Our oceans give us life and food. They can feed one billion people every day forever. But plastic waste is hurting our oceans. Every minute, a truckload of plastic goes into the sea. Plastic floats on top, mixes with water, and sits at the bottom of the ocean. It never disappears. Instead, it breaks into tiny pieces called microplastics. This plastic is killing sea animals. Turtles, whales, and small sea creatures eat it. Even humans eat and drink plastic without knowing it. We can help by using less plastic and choosing plastic-free products. Together, we can save our oceans.",
     "highlightSentence": "Plastic floats on top, mixes with water, and sits at the bottom of the ocean.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2025-C/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2025-C_partA",
-      "durationMs": 126700,
+      "cacheKey": "vps_720p_v2_2025-C_partA",
+      "durationMs": 126430,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 64000,
-        "recordStartMs": 64000,
-        "recordEndMs": 126700
+        "listenEndMs": 63730,
+        "recordStartMs": 63730,
+        "recordEndMs": 126430
       }
     }
   },

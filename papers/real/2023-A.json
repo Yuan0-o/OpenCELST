@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2023-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 59.0,
-    "recStartSec": 59.0,
-    "recEndSec": 115.83,
+    "listenEndSec": 58.94,
+    "recStartSec": 58.94,
+    "recEndSec": 115.8,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 59.0,
-      "recStartSec": 59.0,
-      "recEndSec": 115.83
+      "listenEndSec": 58.94,
+      "recStartSec": 58.94,
+      "recEndSec": 115.8
     },
     "text": "When we think of our childhood, we often think of it as a time of long school holidays, a time of exploration. As well as growing new talents, we also think of this stage of childhood as a time of growing upwards. But the strange thing is our growth actually slows right down. In studying our consumption of energy, scientists have provided one of the reasons why we take so long to grow up. It's a trade-off between growing our body versus growing our brain. We simply can't get enough calories to fully grow both at the same time.",
     "highlightSentence": "In studying our consumption of energy, scientists have provided one of the reasons why we take so long to grow up.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2023-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2023-A_partA",
-      "durationMs": 115830,
+      "cacheKey": "vps_720p_v2_2023-A_partA",
+      "durationMs": 115800,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 59000,
-        "recordStartMs": 59000,
-        "recordEndMs": 115830
+        "listenEndMs": 58940,
+        "recordStartMs": 58940,
+        "recordEndMs": 115800
       }
     }
   },

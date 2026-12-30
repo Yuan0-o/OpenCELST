@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2025-B/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 67.31,
-    "recStartSec": 67.31,
-    "recEndSec": 134.67,
+    "listenEndSec": 68.25,
+    "recStartSec": 68.25,
+    "recEndSec": 135.6,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 67.31,
-      "recStartSec": 67.31,
-      "recEndSec": 134.67
+      "listenEndSec": 68.25,
+      "recStartSec": 68.25,
+      "recEndSec": 135.6
     },
     "text": "Caffeine occurs naturally in coffee beans, tea leaves and some tree nuts. People have been consuming it for centuries, but daily consumption took off at different times in different places around the world. Coffee became popular in the 15th and 16th centuries. Tea became popular by the 14th century in China, but didn't catch on in Britain until almost 400 years later. Today, caffeine can be found nearly everywhere, and more and more caffeine-infused products are hitting the shelves every day. While caffeine may provide great benefits, such as increased focus, alertness and energy, it comes with considerable risks just like any other substance.",
     "highlightSentence": "While caffeine may provide great benefits, such as increased focus, alertness and energy, it comes with considerable risks just like any other substance.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2025-B/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2025-B_partA",
-      "durationMs": 134670,
+      "cacheKey": "vps_720p_v2_2025-B_partA",
+      "durationMs": 135600,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 67310,
-        "recordStartMs": 67310,
-        "recordEndMs": 134670
+        "listenEndMs": 68250,
+        "recordStartMs": 68250,
+        "recordEndMs": 135600
       }
     }
   },

@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2018-E/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 61.9,
-    "recStartSec": 61.9,
-    "recEndSec": 123.8,
+    "listenEndSec": 64.84,
+    "recStartSec": 64.84,
+    "recEndSec": 126.77,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 61.9,
-      "recStartSec": 61.9,
-      "recEndSec": 123.8
+      "listenEndSec": 64.84,
+      "recStartSec": 64.84,
+      "recEndSec": 126.77
     },
     "text": "The consumer revolution created both a huge opportunity and a problem for manufacturers. The potential to increase trade was there. But at the beginning of the 18th century, the difficulty of getting raw materials to their workshops, and the finished products to the market was obvious. From 1706, the length of roads increased from 3 hundred miles to 15 thousand miles just 70 years later. And they didn't only connect big cities, they also created a trading network between small towns, increasing the movement of goods and ideas around the country. As the roads improved in Britain, so journey time's decreased.",
     "highlightSentence": "And they didn't only connect big cities, they also created a trading network between small towns, increasing the movement of goods and ideas around the country.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2018-E/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2018-E_partA",
-      "durationMs": 123800,
+      "cacheKey": "vps_720p_v2_2018-E_partA",
+      "durationMs": 126770,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 61900,
-        "recordStartMs": 61900,
-        "recordEndMs": 123800
+        "listenEndMs": 64840,
+        "recordStartMs": 64840,
+        "recordEndMs": 126770
       }
     }
   },

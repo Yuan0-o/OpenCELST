@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-F/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 63.87,
-    "recStartSec": 63.87,
-    "recEndSec": 127.8,
+    "listenEndSec": 66.69,
+    "recStartSec": 66.69,
+    "recEndSec": 130.6,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 63.87,
-      "recStartSec": 63.87,
-      "recEndSec": 127.8
+      "listenEndSec": 66.69,
+      "recStartSec": 66.69,
+      "recEndSec": 130.6
     },
     "text": "In this part, you are required to watch a video clip and read after the speaker in the video. A night that lasts for months. Without the sun's light, nothing can grow. How can anything survive here? For the first explorers who came here from Europe 400 years ago, the Svalbard winter felt like an eternity . They must have wondered whether the sun would ever return. For many, it never did. But there is light here. When the moon rises, it can stay up for a week. And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
     "highlightSentence": "And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2017-F/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2017-F_partA",
-      "durationMs": 127800,
+      "cacheKey": "vps_720p_v2_2017-F_partA",
+      "durationMs": 130600,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 63870,
-        "recordStartMs": 63870,
-        "recordEndMs": 127800
+        "listenEndMs": 66690,
+        "recordStartMs": 66690,
+        "recordEndMs": 130600
       }
     }
   },

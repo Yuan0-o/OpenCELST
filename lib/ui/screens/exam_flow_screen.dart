@@ -317,8 +317,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _startedAt = DateTime.now();
     _beepWav = generateBeepWav();
     final partASrc = paper.effectivePartAVideoSource;
-    if (partASrc != null && partASrc.mode == VideoPlaybackMode.clipPlaylist) {
-      unawaited(VideoSourceResolver.prefetchPartAClips(partASrc));
+    if (partASrc != null &&
+        (_section == ExamSection.full || _section == ExamSection.partA)) {
+      unawaited(VideoSourceResolver.prefetchPartAVideo(partASrc));
     }
     _lifecycleListener = AppLifecycleListener(
       onStateChange: _handleAppLifecycleStateChanged,
@@ -1176,8 +1177,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.aIntro:
         _partAVideoFallback = false;
         final partASrc = paper.effectivePartAVideoSource;
-        if (partASrc != null && partASrc.mode == VideoPlaybackMode.clipPlaylist) {
-          unawaited(VideoSourceResolver.prefetchPartAClips(partASrc));
+        if (partASrc != null) {
+          unawaited(VideoSourceResolver.prefetchPartAVideo(partASrc));
         }
         unawaited(_playSystemPrompt('partA_intro', 'assets/audio/partA_intro.mp3', epoch, fallbackMs: 12253));
       case _Stage.aListen:

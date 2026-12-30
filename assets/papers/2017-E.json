@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-E/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 68.0,
-    "recStartSec": 68.0,
-    "recEndSec": 135.67,
+    "listenEndSec": 70.41,
+    "recStartSec": 70.41,
+    "recEndSec": 138.1,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 68.0,
-      "recStartSec": 68.0,
-      "recEndSec": 135.67
+      "listenEndSec": 70.41,
+      "recStartSec": 70.41,
+      "recEndSec": 138.1
     },
     "text": "As the weather warms,water courses through every tree and it picks up sugar stored in the wood. This liquid energy is the life force of theentire forest. The spring sunshine warms the land and the sugar surges faster, fuelling the growth of nutrient-rich buds.These tiny packages contain everything needed to build a leaf. But from this point on, the buds race to open before they can be attacked. Gradually the first flush of green spreads across the forest.But it will be a few weeks before the leaves are fully expanded and they will need a constant supply of sugary sap from under the bark.",
     "highlightSentence": "Gradually the first flush of green spreads across the forest.But it will be a few weeks before the leaves are fully expanded and they will need a constant supply of sugary sap from under the bark.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2017-E/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2017-E_partA",
-      "durationMs": 135670,
+      "cacheKey": "vps_720p_v2_2017-E_partA",
+      "durationMs": 138100,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 68000,
-        "recordStartMs": 68000,
-        "recordEndMs": 135670
+        "listenEndMs": 70410,
+        "recordStartMs": 70410,
+        "recordEndMs": 138100
       }
     }
   },

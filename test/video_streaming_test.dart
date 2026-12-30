@@ -112,12 +112,13 @@ void main() {
         url: 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4',
         backupUrls: const ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4'],
         durationMs: 124000,
-        cacheKey: 'vps_720p_2026-A_partA',
+        cacheKey: 'vps_720p_v2_2026-A_partA',
       );
       final directBack = PartAVideoSource.fromJson(direct.toJson());
       expect(directBack.provider, VideoProvider.directUrl);
       expect(directBack.url, 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4');
       expect(directBack.backupUrls, ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4']);
+      expect(directBack.effectiveCacheKey, 'vps_720p_v2_2026-A_partA');
     });
 
     test('CelstPaper synthesizes Bilibili PartAVideoSource from legacy fields', () {
@@ -293,6 +294,18 @@ void main() {
       );
       expect(direct.uri, 'https://api.opencelst.cv/media/papers/2026-A/partA.mp4');
       expect(direct.backupUris, ['https://app.opencelst.cv/media/papers/2026-A/partA.mp4']);
+    });
+
+    test('prefetchPartAVideo safely handles empty directUrl and embedded providers', () async {
+      await VideoSourceResolver.prefetchPartAVideo(
+        PartAVideoSource.directUrl(
+          url: '',
+          cacheKey: 'vps_720p_v2_empty',
+        ),
+      );
+      await VideoSourceResolver.prefetchPartAVideo(
+        PartAVideoSource.youtube(youtubeId: 'dQw4w9WgXcQ'),
+      );
     });
   });
 

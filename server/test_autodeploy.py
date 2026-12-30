@@ -398,7 +398,7 @@ server {
         deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
         self.assertIn("/var/www/opencelst-media", deploy_sh)
         self.assertIn("media-2016-2026", deploy_sh)
-        self.assertIn("2556ae0dbf1fa6f99aa4b4415268081c35e4e4a33700cb2c7721770667758744", deploy_sh)
+        self.assertIn("e62f16bcc5d69f6bad13fd0315efc7c13a101071d59a931fbd93223ca2750280", deploy_sh)
         self.assertIn("python3 tools/configure_android_release.py --root .", wf)
         self.assertIn(
             "python3 tools/configure_android_release.py --root . --verify --apk-dir build/app/outputs/flutter-apk",

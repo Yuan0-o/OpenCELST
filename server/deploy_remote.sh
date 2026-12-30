@@ -686,7 +686,7 @@ fi
 echo "=== [B2] Sync 48-paper 720p media pack -> /var/www/opencelst-media ==="
 MEDIA_RELEASE_TAG="media-2016-2026"
 MEDIA_ASSET="opencelst-papers-media-2016-2026.tar.gz"
-MEDIA_RELEASE_SHA256="2556ae0dbf1fa6f99aa4b4415268081c35e4e4a33700cb2c7721770667758744"
+MEDIA_RELEASE_SHA256="e62f16bcc5d69f6bad13fd0315efc7c13a101071d59a931fbd93223ca2750280"
 MEDIA_ROOT="${VPS_MEDIA_ROOT:-/var/www/opencelst-media}"
 MEDIA_STAMP="${MEDIA_ROOT}/.media-release.sha256"
 

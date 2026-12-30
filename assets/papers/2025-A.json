@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2025-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 66.0,
-    "recStartSec": 66.0,
-    "recEndSec": 130.7,
+    "listenEndSec": 65.67,
+    "recStartSec": 65.67,
+    "recEndSec": 130.4,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 66.0,
-      "recStartSec": 66.0,
-      "recEndSec": 130.7
+      "listenEndSec": 65.67,
+      "recStartSec": 65.67,
+      "recEndSec": 130.4
     },
     "text": "As Chinese New Year draws near, while some are having fun on ice, for others, ice is an obstruction. While sailing an ice-bound sea, a ship can very easily get stuck. But it can't suppress people's desire to go home for reunion. That's why people have come up with this combination. Whenever they run into obstructing sea ice, the excavator comes into play, breaking up the ice and allowing passengers to return home safely. This is what Chinese people are like. No matter how far away they are or how difficult it is, they get together for reunion on this day.",
     "highlightSentence": "Whenever they run into obstructing sea ice, the excavator comes into play, breaking up the ice and allowing passengers to return home safely.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2025-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2025-A_partA",
-      "durationMs": 130700,
+      "cacheKey": "vps_720p_v2_2025-A_partA",
+      "durationMs": 130400,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 66000,
-        "recordStartMs": 66000,
-        "recordEndMs": 130700
+        "listenEndMs": 65670,
+        "recordStartMs": 65670,
+        "recordEndMs": 130400
       }
     }
   },

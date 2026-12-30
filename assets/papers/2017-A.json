@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 70.0,
-    "recStartSec": 70.0,
-    "recEndSec": 137.63,
+    "listenEndSec": 70.4,
+    "recStartSec": 70.4,
+    "recEndSec": 138.03,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 70.0,
-      "recStartSec": 70.0,
-      "recEndSec": 137.63
+      "listenEndSec": 70.4,
+      "recStartSec": 70.4,
+      "recEndSec": 138.03
     },
     "text": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls. But then everything changed, as richer farmland and gold were discovered in the west. And many of the settlers chased their fortunes elsewhere. Towns like Livermore disappeared as quickly as they had been formed. Slowly, the trees of New England grew around the ruins and reclaimed the land. This new forest was very different. By chopping down the old-growth trees, people had given fast-growing maples and oaks a chance to claim the land. They grew back in greater numbers than ever before.",
     "highlightSentence": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2017-A/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2017-A_partA",
-      "durationMs": 137630,
+      "cacheKey": "vps_720p_v2_2017-A_partA",
+      "durationMs": 138030,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 70000,
-        "recordStartMs": 70000,
-        "recordEndMs": 137630
+        "listenEndMs": 70400,
+        "recordStartMs": 70400,
+        "recordEndMs": 138030
       }
     }
   },

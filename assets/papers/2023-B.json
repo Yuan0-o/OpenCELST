@@ -10,13 +10,13 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2023-B/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 64.0,
-    "recStartSec": 64.0,
+    "listenEndSec": 63.97,
+    "recStartSec": 63.97,
     "recEndSec": 125.8,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 64.0,
-      "recStartSec": 64.0,
+      "listenEndSec": 63.97,
+      "recStartSec": 63.97,
       "recEndSec": 125.8
     },
     "text": "Music. It's the universal language we all know, we all feel. It holds the remarkable power to bring us together in moments both big and small. A single lyric can sweep you up and pull you back to a treasured moment lost in time. It sees no lines of race or nationality. It's universal, generational, multicultural. It gives us hope, joy, harmony, harmony within ourselves and with one another. The great power of music binds us all together, especially when we need it most, when the world seems to need it most. Music is harmonious . And the world can be, too.",
@@ -32,12 +32,12 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2023-B/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2023-B_partA",
+      "cacheKey": "vps_720p_v2_2023-B_partA",
       "durationMs": 125800,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 64000,
-        "recordStartMs": 64000,
+        "listenEndMs": 63970,
+        "recordStartMs": 63970,
         "recordEndMs": 125800
       }
     }

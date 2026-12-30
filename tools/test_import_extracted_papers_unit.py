@@ -324,6 +324,108 @@ class ImportExtractedPapersUnitTests(unittest.TestCase):
             self.assertTrue(out_m4a.is_file())
             self.assertEqual(size, len(b"encoded-bytes"))
 
+    def test_detect_exact_part_a_listen_start_breaks_on_first_transition(self) -> None:
+        # 5fps over [70, 83] => 65 frames.
+        # Static intro slide (value 10) for frames 0..37 (t=70.0..77.4).
+        # Video starts at frame 38 (t=77.6, value 80) and has a later scene cut at frame 55 (t=81.0, value 200).
+        fsz = 64 * 36
+        frames = [bytes([10]) * fsz] * 38 + [bytes([80]) * fsz] * 17 + [bytes([200]) * fsz] * 10
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src.mp4"
+            src.write_bytes(b"src")
+            # Case 1: v_start=77.6, silence gap [76.13, 77.65] -> pulls back to 77.25 (>= 0.40s lead silence)
+            with (
+                mock.patch.object(iep, "_sample_gray_frames_fps", return_value=(frames, 64, 36)),
+                mock.patch.object(iep, "detect_silences", return_value=[(76.13, 77.65, 1.52)]),
+            ):
+                ls, meta = iep.detect_exact_part_a_listen_start(src, listen_end=143.0, rec_dur=65.0)
+            self.assertEqual(meta["vStartSec"], 77.6)
+            self.assertAlmostEqual(ls, 77.25, places=2)
+            self.assertGreaterEqual(meta["leadSilenceSec"], 0.40)
+            self.assertGreaterEqual(meta["introMarginSec"], 0.15)
+
+            # Case 2: silence gap [76.13, 78.25] -> keeps v_start=77.6 (already has 0.65s lead silence)
+            with (
+                mock.patch.object(iep, "_sample_gray_frames_fps", return_value=(frames, 64, 36)),
+                mock.patch.object(iep, "detect_silences", return_value=[(76.13, 78.25, 2.12)]),
+            ):
+                ls2, meta2 = iep.detect_exact_part_a_listen_start(src, listen_end=143.0, rec_dur=65.0)
+            self.assertAlmostEqual(ls2, 77.6, places=2)
+            self.assertGreaterEqual(meta2["leadSilenceSec"], 0.60)
+            self.assertGreaterEqual(meta2["introMarginSec"], 0.15)
+
+            # Case 3: very short gap where v_start is near sil_start -> stays >= sil_start + 0.15
+            with (
+                mock.patch.object(iep, "_sample_gray_frames_fps", return_value=(frames, 64, 36)),
+                mock.patch.object(iep, "detect_silences", return_value=[(77.55, 77.95, 0.40)]),
+            ):
+                ls3, meta3 = iep.detect_exact_part_a_listen_start(src, listen_end=143.0, rec_dur=65.0)
+            self.assertAlmostEqual(ls3, 77.7, places=2)
+            self.assertGreaterEqual(meta3["introMarginSec"], 0.15)
+
+    def test_verify_part_a_leading_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            mp4 = Path(td) / "partA.mp4"
+            mp4.write_bytes(b"mp4")
+
+            ok_vol = subprocess.CompletedProcess([], 0, "", "max_volume: -48.5 dB\n")
+            ok_sil = subprocess.CompletedProcess(
+                [],
+                0,
+                "",
+                "silence_start: 0\nsilence_end: 0.42 | silence_duration: 0.42\n",
+            )
+            with mock.patch("subprocess.run", side_effect=[ok_vol, ok_sil]):
+                self.assertEqual(iep.verify_part_a_leading_audio(mp4), [])
+
+            bad_vol = subprocess.CompletedProcess([], 0, "", "max_volume: -8.2 dB\n")
+            bad_sil = subprocess.CompletedProcess([], 0, "", "silence_start: 1.2\n")
+            with mock.patch("subprocess.run", side_effect=[bad_vol, bad_sil]):
+                errs = iep.verify_part_a_leading_audio(mp4)
+            self.assertEqual(len(errs), 2)
+            self.assertTrue(any("max_volume" in e for e in errs))
+            self.assertTrue(any("<=0.05s" in e for e in errs))
+
+            inf_vol = subprocess.CompletedProcess([], 0, "", "max_volume: -inf dB\n")
+            short_sil = subprocess.CompletedProcess(
+                [],
+                0,
+                "",
+                "silence_start: 0\nsilence_end: 0.12 | silence_duration: 0.12\n",
+            )
+            with mock.patch("subprocess.run", side_effect=[inf_vol, short_sil]):
+                errs2 = iep.verify_part_a_leading_audio(mp4)
+            self.assertEqual(len(errs2), 1)
+            self.assertIn("leading silence", errs2[0])
+
+    def test_load_raw_2018_e_timeline_prefers_legacy(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            legacy = Path(td) / "papers.json"
+            legacy.write_text(
+                json.dumps(
+                    {
+                        "papers": [
+                            {
+                                "id": "2018-E",
+                                "partA": {
+                                    "timeline": {
+                                        "prepStartSec": 77.8,
+                                        "recStartSec": 221.1,
+                                        "recEndSec": 283.0,
+                                    }
+                                },
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(iep, "CELST_LEGACY_JSON", legacy):
+                tl = iep._load_raw_2018_e_timeline()
+            self.assertEqual(tl["listenEndSec"], 77.8)
+            self.assertEqual(tl["recStartSec"], 221.1)
+            self.assertEqual(tl["recEndSec"], 283.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

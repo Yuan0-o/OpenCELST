@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2024-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 66.0,
-    "recStartSec": 66.0,
-    "recEndSec": 131.27,
+    "listenEndSec": 66.26,
+    "recStartSec": 66.26,
+    "recEndSec": 131.53,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 66.0,
-      "recStartSec": 66.0,
-      "recEndSec": 131.27
+      "listenEndSec": 66.26,
+      "recStartSec": 66.26,
+      "recEndSec": 131.53
     },
     "text": "Wave energy comes from ocean waves, which are endless because they're caused by how the Earth and Moon move. This energy can be turned into electricity, even from small waves. Unlike solar or wind power, wave energy is reliable, working day and night and getting stronger in bad weather. Technology now lets us capture this energy more efficiently. Devices in the ocean turn wave movement into electricity, which can power homes and cities, especially since many people live near coasts. But using wave energy is challenging because ocean water can damage devices. They need to be tough and protected against rust and water.",
     "highlightSentence": "Devices in the ocean turn wave movement into electricity, which can power homes and cities, especially since many people live near coasts.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2024-C/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2024-C_partA",
-      "durationMs": 131270,
+      "cacheKey": "vps_720p_v2_2024-C_partA",
+      "durationMs": 131530,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 66000,
-        "recordStartMs": 66000,
-        "recordEndMs": 131270
+        "listenEndMs": 66260,
+        "recordStartMs": 66260,
+        "recordEndMs": 131530
       }
     }
   },

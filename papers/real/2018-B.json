@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2018-B/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 71.0,
-    "recStartSec": 71.0,
-    "recEndSec": 140.1,
+    "listenEndSec": 71.7,
+    "recStartSec": 71.7,
+    "recEndSec": 140.8,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 71.0,
-      "recStartSec": 71.0,
-      "recEndSec": 140.1
+      "listenEndSec": 71.7,
+      "recStartSec": 71.7,
+      "recEndSec": 140.8
     },
     "text": "Even though the polar bears can cope with the cold they just hate falling through the ice. They pick their way very carefully indeed. He spreads his legs to distribute his weight and progresses carefully. But it's not enough. For a hunting bear, it doesn't get much worse than this. The disappearing ice is also troubling the family. The ice is now so thin. It only supports the weight of the lighter cubs, leaving the mother struggling. On the way, she taught her cub the survival skills for what could be an ice-free future. More than anything, the cub learnt that curiosity is the key to survival.",
     "highlightSentence": "Even though the polar bears can cope with the cold they just hate falling through the ice.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2018-B/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2018-B_partA",
-      "durationMs": 140100,
+      "cacheKey": "vps_720p_v2_2018-B_partA",
+      "durationMs": 140800,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 71000,
-        "recordStartMs": 71000,
-        "recordEndMs": 140100
+        "listenEndMs": 71700,
+        "recordStartMs": 71700,
+        "recordEndMs": 140800
       }
     }
   },

@@ -265,6 +265,33 @@ class VideoSourceResolver {
     }
   }
 
+  /// Warms native cache for Part A videos (`clipPlaylist` clips or `singleStream` direct URLs).
+  static Future<void> prefetchPartAVideo(PartAVideoSource source) async {
+    if (kIsWeb) return;
+    if (source.mode == VideoPlaybackMode.clipPlaylist) {
+      await prefetchPartAClips(source);
+      return;
+    }
+    if (source.mode == VideoPlaybackMode.singleStream &&
+        source.provider == VideoProvider.directUrl) {
+      final cacheKey = source.effectiveCacheKey;
+      final candidates = <String>[
+        if ((source.url ?? '').trim().isNotEmpty) source.url!.trim(),
+        ...source.backupUrls.map((u) => u.trim()).where((u) => u.isNotEmpty),
+      ];
+      for (final uri in candidates) {
+        if (!uri.startsWith('http')) continue;
+        try {
+          final cached = await ClientVideoCache.cacheRemoteStream(
+            cacheKey: cacheKey,
+            url: uri,
+          );
+          if (cached != null) return;
+        } catch (_) {}
+      }
+    }
+  }
+
   Future<ResolvedVideoStream> _resolveClipPlaylist(
     PartAVideoSource source,
   ) async {

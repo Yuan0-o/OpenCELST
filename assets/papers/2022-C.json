@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2022-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 65.0,
-    "recStartSec": 65.0,
-    "recEndSec": 127.9,
+    "listenEndSec": 64.69,
+    "recStartSec": 64.69,
+    "recEndSec": 127.6,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 65.0,
-      "recStartSec": 65.0,
-      "recEndSec": 127.9
+      "listenEndSec": 64.69,
+      "recStartSec": 64.69,
+      "recEndSec": 127.6
     },
     "text": "Dickens was born into a comfortable middle class family and as a child he loved books and reading. But in 1823, his father got into debt. The family were locked up in Marshalsea prison, and 12-year-old Charles was sent out to work. He found himself in a blacking factory by the river Thames, putting labels on bottles of shoe polish. Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society. He wrote about what he saw: the huge houses of the rich and the terrible conditions that the poor lived in.",
     "highlightSentence": "Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2022-C/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2022-C_partA",
-      "durationMs": 127900,
+      "cacheKey": "vps_720p_v2_2022-C_partA",
+      "durationMs": 127600,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 65000,
-        "recordStartMs": 65000,
-        "recordEndMs": 127900
+        "listenEndMs": 64690,
+        "recordStartMs": 64690,
+        "recordEndMs": 127600
       }
     }
   },

@@ -10,14 +10,14 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2021-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 61.81,
-    "recStartSec": 61.81,
-    "recEndSec": 123.67,
+    "listenEndSec": 63.61,
+    "recStartSec": 63.61,
+    "recEndSec": 125.47,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 61.81,
-      "recStartSec": 61.81,
-      "recEndSec": 123.67
+      "listenEndSec": 63.61,
+      "recStartSec": 63.61,
+      "recEndSec": 125.47
     },
     "text": "The living room and bedroom of Eon Felton's new home are large and comfortable. The building has a new kind of green construction that is becoming popular in Europe. It is made of recycled shipping containers. The shipping containers bring goods back and forth between Asia and Europe. But the trade is mostly one way because it's too expensive to send empty containers back thousands of kilometers. In the past, the empty containers became junk and a problem for the ports. Now the containers are used as a quick and cheap way to build homes, schools and offices.",
     "highlightSentence": "But the trade is mostly one way because it's too expensive to send empty containers back thousands of kilometers.",
@@ -32,13 +32,13 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2021-D/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2021-D_partA",
-      "durationMs": 123670,
+      "cacheKey": "vps_720p_v2_2021-D_partA",
+      "durationMs": 125470,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 61810,
-        "recordStartMs": 61810,
-        "recordEndMs": 123670
+        "listenEndMs": 63610,
+        "recordStartMs": 63610,
+        "recordEndMs": 125470
       }
     }
   },

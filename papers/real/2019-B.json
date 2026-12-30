@@ -32,7 +32,7 @@
       "backupUrls": [
         "https://app.opencelst.cv/media/papers/2019-B/partA.mp4"
       ],
-      "cacheKey": "vps_720p_2019-B_partA",
+      "cacheKey": "vps_720p_v2_2019-B_partA",
       "durationMs": 131200,
       "window": {
         "listenStartMs": 0,

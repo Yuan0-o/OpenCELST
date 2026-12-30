@@ -43,6 +43,13 @@ EXTRA_EXISTING_IDS = ["2018-E"]
 
 URL_2018E_RAW = "https://github.com/caijizy2/celst/releases/download/v2018/2018-E_partA.mp4"
 TMP_2018E_RAW = Path("/tmp/2018-E_raw.mp4")
+RAW_2018E_TIMELINE: dict[str, float] = {
+    "listenEndSec": 77.8,
+    "recStartSec": 221.1,
+    "recEndSec": 283.0,
+}
+PART_A_MIN_LEAD_SILENCE_SEC = 0.40
+PART_A_MIN_INTRO_MARGIN_SEC = 0.15
 
 # Verified metadata from official video slides (2026-A..D)
 VERIFIED_2026_META: dict[str, dict[str, Any]] = {
@@ -213,10 +220,15 @@ def detect_silences(
     return results
 
 
-def _sample_gray_frames(
-    path: Path, start_sec: float, duration_sec: float
+def _sample_gray_frames_fps(
+    path: Path,
+    start_sec: float,
+    duration_sec: float,
+    *,
+    fps: int = 5,
+    width: int = 64,
+    height: int = 36,
 ) -> tuple[list[bytes], int, int]:
-    w, h = 80, 45
     cmd = [
         "ffmpeg",
         "-hide_banner",
@@ -229,20 +241,184 @@ def _sample_gray_frames(
         "-t",
         f"{duration_sec:.3f}",
         "-vf",
-        f"fps=1,crop=iw*0.65:ih*0.6:iw*0.25:ih*0.2,scale={w}:{h},format=gray",
+        f"fps={fps},crop=iw*0.65:ih*0.6:iw*0.25:ih*0.2,scale={width}:{height},format=gray",
         "-f",
         "rawvideo",
         "-",
     ]
     raw = subprocess.check_output(cmd)
-    frame_size = w * h
+    frame_size = width * height
     n_frames = len(raw) // frame_size
     frames = [raw[i * frame_size : (i + 1) * frame_size] for i in range(n_frames)]
-    return frames, w, h
+    return frames, width, height
+
+
+def _sample_gray_frames(
+    path: Path, start_sec: float, duration_sec: float
+) -> tuple[list[bytes], int, int]:
+    return _sample_gray_frames_fps(path, start_sec, duration_sec, fps=1, width=80, height=45)
 
 
 def _frame_mad(a: bytes, b: bytes) -> float:
     return sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
+
+
+def detect_exact_part_a_listen_start(
+    path: Path, listen_end: float, rec_dur: float
+) -> tuple[float, dict[str, Any]]:
+    """Anchor on the static Part A intro slide and align start inside the silence gap
+    immediately before the video clip so neither intro narration nor opening audio is clipped.
+    """
+    est_start = max(0.0, listen_end - rec_dur)
+    scan_start = max(0.0, est_start - 8.0)
+    scan_end = min(listen_end - 45.0, est_start + 5.0)
+    scan_dur = max(4.0, scan_end - scan_start)
+
+    fps = 5
+    frames, _w, _h = _sample_gray_frames_fps(
+        path, scan_start, scan_dur, fps=fps, width=64, height=36
+    )
+    v_start: float | None = None
+    if len(frames) >= 2:
+        ref = frames[0]
+        for i in range(1, len(frames)):
+            if _frame_mad(frames[i], ref) > 10.0:
+                nxt = frames[min(i + 1, len(frames) - 1)]
+                if _frame_mad(nxt, ref) > 10.0:
+                    v_start = round(scan_start + i * (1.0 / fps), 2)
+                    break
+
+    a_start = max(0.0, (v_start - 4.0) if v_start is not None else scan_start)
+    a_dur = max(1.0, min(listen_end - a_start, 8.0))
+    sils = detect_silences(
+        path, noise_db=-40, min_dur=0.30, start_sec=a_start, duration_sec=a_dur
+    )
+
+    chosen_sil: tuple[float, float, float] | None = None
+    if v_start is not None and sils:
+        containing = [s for s in sils if s[0] - 0.15 <= v_start <= s[1] + 0.40]
+        if containing:
+            chosen_sil = max(containing, key=lambda s: s[2])
+        else:
+            near = [
+                s for s in sils
+                if abs(s[1] - v_start) <= 2.5 or abs(s[0] - v_start) <= 2.5
+            ]
+            if near:
+                chosen_sil = max(near, key=lambda s: s[2])
+
+    meta: dict[str, Any] = {
+        "vStartSec": v_start,
+        "silStartSec": None,
+        "silEndSec": None,
+        "leadSilenceSec": None,
+        "introMarginSec": None,
+    }
+    if chosen_sil is not None:
+        sil_s, sil_e, _sil_d = chosen_sil
+        safe_lo = sil_s + PART_A_MIN_INTRO_MARGIN_SEC
+        safe_hi = max(safe_lo, sil_e - PART_A_MIN_LEAD_SILENCE_SEC)
+        if v_start is not None:
+            listen_start = min(max(v_start, safe_lo), safe_hi)
+        else:
+            listen_start = safe_hi
+        meta["silStartSec"] = round(sil_s, 3)
+        meta["silEndSec"] = round(sil_e, 3)
+        meta["leadSilenceSec"] = round(sil_e - listen_start, 3)
+        meta["introMarginSec"] = round(listen_start - sil_s, 3)
+    else:
+        listen_start = v_start if v_start is not None else est_start
+
+    return round(listen_start, 2), meta
+
+
+def verify_part_a_leading_audio(
+    mp4_path: Path,
+    *,
+    min_lead_silence_sec: float = 0.25,
+    max_open_db: float = -35.0,
+) -> list[str]:
+    """Verify transcoded Part A mp4 starts with clean silence and speaks promptly thereafter."""
+    errs: list[str] = []
+    if not mp4_path.is_file():
+        return [f"{mp4_path}: file missing"]
+
+    vol_proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(mp4_path),
+            "-t",
+            "0.25",
+            "-vn",
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    m_max = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s*dB", vol_proc.stderr)
+    if not m_max:
+        errs.append(f"{mp4_path.name}: volumedetect missing max_volume")
+    else:
+        raw_val = m_max.group(1)
+        max_db = float("-inf") if raw_val == "-inf" else float(raw_val)
+        if max_db > max_open_db:
+            errs.append(
+                f"{mp4_path.name}: opening 0.25s max_volume={max_db:.1f}dB > {max_open_db:.1f}dB"
+            )
+
+    sil_proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(mp4_path),
+            "-t",
+            "8.0",
+            "-vn",
+            "-af",
+            "silencedetect=noise=-35dB:d=0.05",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    s_starts = [float(x) for x in re.findall(r"silence_start:\s*([-\d.]+)", sil_proc.stderr)]
+    s_ends = [
+        (float(x), float(y))
+        for x, y in re.findall(
+            r"silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)",
+            sil_proc.stderr,
+        )
+    ]
+    if not s_starts or s_starts[0] > 0.05:
+        errs.append(
+            f"{mp4_path.name}: no silence starting at <=0.05s (starts={s_starts[:3]})"
+        )
+    elif not s_ends:
+        errs.append(f"{mp4_path.name}: opening 8.0s is entirely silent (no speech onset)")
+    else:
+        lead_sil = s_ends[0][0]
+        if lead_sil < min_lead_silence_sec:
+            errs.append(
+                f"{mp4_path.name}: leading silence {lead_sil:.3f}s < {min_lead_silence_sec:.3f}s"
+            )
+        elif lead_sil > 6.5:
+            errs.append(
+                f"{mp4_path.name}: leading silence {lead_sil:.3f}s > 6.5s (speech starts too late)"
+            )
+    return errs
 
 
 def detect_part_a_window(path: Path, pid: str) -> dict[str, Any]:
@@ -276,56 +452,12 @@ def detect_part_a_window(path: Path, pid: str) -> dict[str, Any]:
     listen_end = s_prep[0]
     rec_start = s_rec[0]
     rec_end = s_rec[1]
-
-    # Refine listen_start using 1fps frame MAD between static intro slide and video clip
-    scan_start = max(0.0, listen_end - 90.0)
-    scan_dur = max(10.0, listen_end - scan_start)
-    frames, _w, _h = _sample_gray_frames(path, scan_start, scan_dur)
-    listen_start = max(0.0, listen_end - (rec_end - rec_start))
-    if len(frames) >= 15:
-        # Walk backwards or find first sustained jump from static intro slide
-        # First check MAD relative to the final few video frames vs intro frame at t=0
-        mads = [_frame_mad(frames[i], frames[i - 1]) for i in range(1, len(frames))]
-        # Find the last large transition (intro slide -> video) before listen_end - 45s
-        # Usually the video runs for ~55-70s immediately before listen_end.
-        # Compute window [listen_end - 75, listen_end - 48] relative index.
-        idx_hi = max(1, min(len(mads) - 1, int(round(scan_dur - 45))))
-        idx_lo = max(0, int(round(scan_dur - 80)))
-        # Find the transition where MAD jumps sharply from static slide (<1.5) to moving video (>5)
-        best_idx = None
-        for i in range(idx_lo, idx_hi + 1):
-            if mads[i] > 8.0 and (i == 0 or mads[i - 1] < 3.0):
-                # verify next frame looks like moving video (not just a slide swap)
-                # compare frame i+1 with intro frame 0
-                if _frame_mad(frames[min(i + 2, len(frames) - 1)], frames[0]) > 20.0:
-                    best_idx = i + 1  # transition into frame i+1
-        if best_idx is None:
-            # Fallback: max MAD inside [idx_lo, idx_hi]
-            candidate_range = range(idx_lo, idx_hi + 1)
-            if candidate_range:
-                peak = max(candidate_range, key=lambda i: mads[i])
-                if mads[peak] > 5.0:
-                    best_idx = peak + 1
-        if best_idx is not None:
-            # Use the second where the video starts (frame index = best_idx)
-            detected_start = scan_start + best_idx
-            # Sanity check: prefer detected_start if duration is close to rec_dur
-            det_dur = listen_end - detected_start
-            if 48.0 <= det_dur <= 78.0:
-                listen_start = round(detected_start, 2)
-
-    listen_dur = round(listen_end - listen_start, 2)
     rec_dur = round(rec_end - rec_start, 2)
 
-    # Check if rec_dur matches listen_dur closely; if frame-diff missed or was slightly off, clamp safely
-    if abs(listen_dur - rec_dur) > 8.0 and 48.0 <= rec_dur <= 78.0:
-        # Check if there is a sharp frame diff near listen_end - rec_dur
-        est = listen_end - rec_dur
-        if 48.0 <= listen_end - est <= 78.0:
-            listen_start = round(est, 2)
-            listen_dur = round(listen_end - listen_start, 2)
+    listen_start, start_meta = detect_exact_part_a_listen_start(path, listen_end, rec_dur)
+    listen_dur = round(listen_end - listen_start, 2)
 
-    return {
+    out: dict[str, Any] = {
         "pid": pid,
         "totalDur": round(total_dur, 2),
         "listenStartSec": round(listen_start, 2),
@@ -336,6 +468,11 @@ def detect_part_a_window(path: Path, pid: str) -> dict[str, Any]:
         "recDur": rec_dur,
         "silences": silences,
     }
+    if start_meta.get("leadSilenceSec") is not None:
+        out["leadSilenceSec"] = start_meta["leadSilenceSec"]
+    if start_meta.get("introMarginSec") is not None:
+        out["introMarginSec"] = start_meta["introMarginSec"]
+    return out
 
 
 def _find_contiguous_pairs(
@@ -706,9 +843,11 @@ def _process_one_extracted(
     media_out_dir: Path,
     detect_only: bool = False,
     cached_entry: dict[str, Any] | None = None,
+    force_retranscode: bool = False,
 ) -> dict[str, Any]:
     if (
         not detect_only
+        and not force_retranscode
         and cached_entry
         and not cached_entry.get("errors")
         and isinstance(cached_entry.get("partA_window"), dict)
@@ -739,27 +878,39 @@ def _process_one_extracted(
 
     paper_media_dir = media_out_dir / "papers" / pid
     part_a_mp4 = paper_media_dir / "partA.mp4"
-    need_transcode = True
-    if part_a_mp4.is_file() and part_a_mp4.stat().st_size > 100_000:
+    expected_ld = round(w["listenEndSec"] - w["listenStartSec"], 2)
+    expected_rd = round(w["recEndSec"] - w["recStartSec"], 2)
+    expected_total = expected_ld + expected_rd
+    need_transcode = force_retranscode
+    if not need_transcode and part_a_mp4.is_file() and part_a_mp4.stat().st_size > 100_000:
         try:
             probe = ffprobe_json(part_a_mp4)
             v = next(s for s in probe["streams"] if s["codec_type"] == "video")
-            if int(v["height"]) == 720 and float(probe["format"]["duration"]) > 90.0:
-                ld = round(w["listenEndSec"] - w["listenStartSec"], 2)
-                td = round(float(probe["format"]["duration"]), 2)
+            probed_dur = float(probe["format"]["duration"])
+            audio_errs = verify_part_a_leading_audio(part_a_mp4)
+            if (
+                int(v["height"]) == 720
+                and probed_dur > 90.0
+                and abs(probed_dur - expected_total) <= 0.8
+                and not audio_errs
+            ):
+                td = round(probed_dur, 2)
                 result["partA_media"] = {
                     "listenStartSec": 0.0,
-                    "listenEndSec": ld,
-                    "recStartSec": ld,
+                    "listenEndSec": expected_ld,
+                    "recStartSec": expected_ld,
                     "recEndSec": td,
                     "durationSec": td,
                     "sizeBytes": int(probe["format"]["size"]),
                     "width": int(v["width"]),
                     "height": int(v["height"]),
                 }
-                need_transcode = False
+            else:
+                need_transcode = True
         except Exception:
             need_transcode = True
+    else:
+        need_transcode = True
 
     if need_transcode:
         result["partA_media"] = transcode_part_a_mp4(
@@ -770,6 +921,9 @@ def _process_one_extracted(
             w["recStartSec"],
             w["recEndSec"],
         )
+        audio_errs = verify_part_a_leading_audio(part_a_mp4)
+        if audio_errs:
+            result["errors"].extend(audio_errs)
 
     if bc is not None:
         pb_out = paper_media_dir / "partB.m4a"
@@ -788,14 +942,33 @@ def _process_one_extracted(
     return result
 
 
+def _load_raw_2018_e_timeline() -> dict[str, float]:
+    """Read raw source timestamps for 2018-E from legacy celst papers.json (never migrated assets)."""
+    if CELST_LEGACY_JSON.is_file():
+        try:
+            legacy_raw = json.loads(CELST_LEGACY_JSON.read_text(encoding="utf-8"))
+            for p in legacy_raw.get("papers", []):
+                if p.get("id") == "2018-E":
+                    tl = (p.get("partA") or {}).get("timeline") or {}
+                    le = float(tl.get("prepStartSec") or RAW_2018E_TIMELINE["listenEndSec"])
+                    rs = float(tl.get("recStartSec") or RAW_2018E_TIMELINE["recStartSec"])
+                    re_ = float(tl.get("recEndSec") or RAW_2018E_TIMELINE["recEndSec"])
+                    if re_ > rs > le > 45.0:
+                        return {
+                            "listenEndSec": le,
+                            "recStartSec": rs,
+                            "recEndSec": re_,
+                        }
+        except Exception:
+            pass
+    return dict(RAW_2018E_TIMELINE)
+
+
 def _process_2018_e(media_out_dir: Path) -> dict[str, Any]:
-    existing_path = ASSETS_PAPERS_DIR / "2018-E.json"
-    existing = json.loads(existing_path.read_text(encoding="utf-8"))
-    pa = existing["partA"]
-    listen_start = float(pa["listenStartSec"])
-    listen_end = float(pa["listenEndSec"])
-    rec_start = float(pa["recStartSec"])
-    rec_end = float(pa["recEndSec"])
+    raw_tl = _load_raw_2018_e_timeline()
+    listen_end = raw_tl["listenEndSec"]
+    rec_start = raw_tl["recStartSec"]
+    rec_end = raw_tl["recEndSec"]
 
     if not (TMP_2018E_RAW.is_file() and TMP_2018E_RAW.stat().st_size > 1_000_000):
         print(f"Downloading 2018-E raw video from {URL_2018E_RAW} ...", flush=True)
@@ -803,22 +976,31 @@ def _process_2018_e(media_out_dir: Path) -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=120) as resp:
             TMP_2018E_RAW.write_bytes(resp.read())
 
+    listen_start, start_meta = detect_exact_part_a_listen_start(
+        TMP_2018E_RAW, listen_end, rec_end - rec_start
+    )
     out_mp4 = media_out_dir / "papers" / "2018-E" / "partA.mp4"
     media_info = transcode_part_a_mp4(
         TMP_2018E_RAW, out_mp4, listen_start, listen_end, rec_start, rec_end
     )
+    errs = verify_part_a_leading_audio(out_mp4)
+    pw: dict[str, Any] = {
+        "listenStartSec": listen_start,
+        "listenEndSec": listen_end,
+        "listenDur": round(listen_end - listen_start, 2),
+        "recStartSec": rec_start,
+        "recEndSec": rec_end,
+        "recDur": round(rec_end - rec_start, 2),
+    }
+    if start_meta.get("leadSilenceSec") is not None:
+        pw["leadSilenceSec"] = start_meta["leadSilenceSec"]
+    if start_meta.get("introMarginSec") is not None:
+        pw["introMarginSec"] = start_meta["introMarginSec"]
     return {
         "pid": "2018-E",
-        "partA_window": {
-            "listenStartSec": listen_start,
-            "listenEndSec": listen_end,
-            "listenDur": round(listen_end - listen_start, 2),
-            "recStartSec": rec_start,
-            "recEndSec": rec_end,
-            "recDur": round(rec_end - rec_start, 2),
-        },
+        "partA_window": pw,
         "partA_media": media_info,
-        "errors": [],
+        "errors": errs,
     }
 
 
@@ -871,6 +1053,7 @@ def cmd_detect_or_transcode(args: argparse.Namespace) -> int:
                 media_out_dir,
                 args.detect,
                 results.get(pid),
+                args.force_retranscode,
             ): pid
             for pid, path in videos
         }
@@ -911,8 +1094,18 @@ def cmd_detect_or_transcode(args: argparse.Namespace) -> int:
         print("Processing 2018-E from existing release mirror ...", flush=True)
         res_18e = _process_2018_e(media_out_dir)
         results["2018-E"] = res_18e
-        mb = res_18e["partA_media"]["sizeBytes"] / (1024 * 1024)
-        print(f"OK 2018-E -> {mb:.2f} MB ({res_18e['partA_media']['width']}x{res_18e['partA_media']['height']})", flush=True)
+        if res_18e["errors"]:
+            for e in res_18e["errors"]:
+                all_errors.append(e)
+            print(f"WARN 2018-E: {res_18e['errors']}", flush=True)
+        else:
+            pw18 = res_18e["partA_window"]
+            mb = res_18e["partA_media"]["sizeBytes"] / (1024 * 1024)
+            print(
+                f"OK 2018-E: L={pw18['listenStartSec']:.2f}-{pw18['listenEndSec']:.2f}({pw18['listenDur']:.2f}s) "
+                f"-> {mb:.2f} MB ({res_18e['partA_media']['width']}x{res_18e['partA_media']['height']})",
+                flush=True,
+            )
 
     # Save manifest
     total_bytes = _save_manifest()
@@ -968,7 +1161,7 @@ def _build_vps_part_a_fields(pid: str, pa_text: str, media_info: dict[str, Any],
             "hasAudioTrack": True,
             "url": primary_url,
             "backupUrls": [backup_url],
-            "cacheKey": f"vps_720p_{pid}_partA",
+            "cacheKey": f"vps_720p_v2_{pid}_partA",
             "durationMs": total_ms,
             "window": {
                 "listenStartMs": 0,
@@ -1364,6 +1557,7 @@ def main() -> int:
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--detect", action="store_true")
     ap.add_argument("--transcode", action="store_true")
+    ap.add_argument("--force-retranscode", action="store_true")
     ap.add_argument("--build-json", action="store_true")
     ap.add_argument("--verify", action="store_true")
     args = ap.parse_args()
