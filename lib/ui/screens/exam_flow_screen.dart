@@ -1023,7 +1023,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             : ((retryDur != null && retryDur.inMilliseconds >= 500)
                 ? retryDur.inMilliseconds
                 : expectedMs);
-        _startVirtualCountdown(exactMs, graceMs: 1500);
+        _startVirtualCountdown(exactMs, graceMs: 2500);
         return;
       }
       if (_isPaused) {
@@ -1032,7 +1032,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       final exactMs = (endSec != null && startSec != null && endSec > startSec)
           ? expectedMs
           : ((dur.inMilliseconds >= 500) ? dur.inMilliseconds : expectedMs);
-      _startVirtualCountdown(exactMs, graceMs: 1500);
+      _startVirtualCountdown(exactMs, graceMs: 2500);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(expectedMs);

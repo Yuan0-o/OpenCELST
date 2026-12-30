@@ -339,6 +339,57 @@ def _score_five_answer_candidates(
     return best
 
 
+def refine_speech_tail_end(
+    env: np.ndarray,
+    seg_start_frame: int,
+    speech_end_frame: int,
+    file_dur: float,
+    *,
+    tail_thresh_db: float = -48.0,
+    silence_hold_sec: float = 0.50,
+    pad_sec: float = 0.60,
+    max_extend_sec: float = 2.0,
+    next_sound_guard_sec: float = 0.25,
+) -> float:
+    """Extend a speech segment end to preserve soft trailing consonants/intonation tails."""
+    n = len(env)
+    s_idx = max(0, min(n, seg_start_frame))
+    e_idx = max(s_idx, min(n, speech_end_frame))
+    pk_end = min(n, e_idx + int(1.0 * FRAME_HZ))
+    pk = float(np.max(env[s_idx:pk_end])) if pk_end > s_idx else 0.0
+    if pk < 1e-9:
+        return round(min(file_dur, (e_idx / FRAME_HZ) + pad_sec), 2)
+
+    scan_start = max(s_idx, e_idx - 15)
+    scan_end = min(n, e_idx + int(round(max_extend_sec * FRAME_HZ)))
+    hold_frames = max(1, int(round(silence_hold_sec * FRAME_HZ)))
+
+    last_active = e_idx
+    quiet_run = 0
+    if scan_end > scan_start:
+        db_arr = 20.0 * np.log10(np.maximum(env[scan_start:scan_end], 1e-9) / pk)
+        for off, db in enumerate(db_arr):
+            if db > tail_thresh_db:
+                last_active = scan_start + off + 1
+                quiet_run = 0
+            else:
+                quiet_run += 1
+                if quiet_run >= hold_frames:
+                    break
+
+    tail_end = min(n, last_active + int(10.0 * FRAME_HZ))
+    next_sound_sec = file_dur
+    if tail_end > last_active:
+        after_db = 20.0 * np.log10(np.maximum(env[last_active:tail_end], 1e-9) / pk)
+        hits = np.where(after_db > -40.0)[0]
+        if len(hits) > 0:
+            next_sound_sec = (last_active + int(hits[0])) / FRAME_HZ
+
+    cap_next = (next_sound_sec - next_sound_guard_sec) if next_sound_sec < file_dur else file_dur
+    end_sec = min(file_dur, cap_next, (last_active / FRAME_HZ) + pad_sec)
+    return round(end_sec, 2)
+
+
 def split_five_answer_question(
     env: np.ndarray,
     orig_start: float,
@@ -351,16 +402,33 @@ def split_five_answer_question(
     """Find clean single-play (Play 2) bounds for a Part B 5A question ending near orig_end."""
     n = len(env)
     win_start_sec = max(0.0, max(prev_bound, orig_end - 24.0))
-    win_end_sec = min(file_dur, orig_end + 0.6)
+    win_end_sec = min(file_dur, orig_end + 2.5)
     s0 = max(0, int(round(win_start_sec * FRAME_HZ)))
     e0 = min(n, int(round(win_end_sec * FRAME_HZ)))
     if e0 - s0 < 3 * FRAME_HZ:
         raise ValueError(f"5A search window too short: {win_start_sec:.2f}..{win_end_sec:.2f}")
 
-    # Trim trailing silence from min(file_dur, orig_end + 0.4) backwards using peak of window
-    trim_end_abs = min(n, int(round(min(file_dur, orig_end + 0.4) * FRAME_HZ)))
     seg_db = env_db_relative(env[s0:e0])
-    sp_end_rel = trim_trailing_silence(seg_db, 0, max(1, trim_end_abs - s0), thresh_db=thresh_db)
+    # Scan forward across continuous speech past orig_end (stops after 0.50s quiet) so
+    # clipped legacy orig_end timestamps do not truncate Play 2 during matching.
+    fwd_start_rel = max(0, min(len(seg_db) - 1, int(round((orig_end - 0.3) * FRAME_HZ)) - s0))
+    fwd_cap_rel = min(len(seg_db), int(round((orig_end + 1.5) * FRAME_HZ)) - s0)
+    trim_end_rel = max(1, min(len(seg_db), int(round(min(file_dur, orig_end + 0.4) * FRAME_HZ)) - s0))
+    if fwd_cap_rel > fwd_start_rel:
+        hold_frames = int(0.50 * FRAME_HZ)
+        quiet_run = 0
+        last_sp_rel = fwd_start_rel
+        for rel_i in range(fwd_start_rel, fwd_cap_rel):
+            if seg_db[rel_i] >= thresh_db:
+                last_sp_rel = rel_i + 1
+                quiet_run = 0
+            else:
+                quiet_run += 1
+                if quiet_run >= hold_frames:
+                    break
+        trim_end_rel = max(trim_end_rel, last_sp_rel)
+
+    sp_end_rel = trim_trailing_silence(seg_db, 0, max(1, trim_end_rel), thresh_db=thresh_db)
     sp_end_abs = s0 + sp_end_rel
 
     best = _score_five_answer_candidates(
@@ -400,7 +468,8 @@ def split_five_answer_question(
         )
 
     new_start = round(max((p1_end / FRAME_HZ) + 0.08, (p2_start / FRAME_HZ) - 0.12), 2)
-    new_end = round(min(file_dur, (p2_end / FRAME_HZ) + 0.20), 2)
+    min_end = round(min(file_dur, (p2_end / FRAME_HZ) + 0.20), 2)
+    new_end = max(min_end, refine_speech_tail_end(env, p2_start, p2_end, file_dur))
     if new_end <= new_start + 0.7:
         raise ValueError(f"5A invalid padded window {new_start:.2f}..{new_end:.2f}")
 
@@ -510,6 +579,7 @@ def process_paper(
     verify_only: bool = False,
     dry_run: bool = False,
     canonicalize_flow: bool = False,
+    refine_5a_only: bool = False,
 ) -> tuple[str, list[str], dict[str, Any]]:
     asset_path = ASSETS_PAPERS_DIR / f"{pid}.json"
     real_path = PUBLIC_REAL_DIR / f"{pid}.json"
@@ -590,10 +660,50 @@ def process_paper(
             rep, r, lag = has_internal_repeat(env, s, e)
             if rep:
                 errors.append(f"{pid} 5A[{i}]: still contains internal repeat (r={r}, lag={lag}s, [{s:.2f}..{e:.2f}])")
+            fs = max(0, int(round(s * FRAME_HZ)))
+            fe = min(len(env), int(round(e * FRAME_HZ)))
+            fe_after = min(len(env), int(round(min(file_dur, e + 0.20) * FRAME_HZ)))
+            if fe > fs and fe_after > fe:
+                seg_pk = float(np.max(env[fs:fe]))
+                if seg_pk > 1e-9:
+                    after_db = float(20.0 * np.log10(max(float(np.max(env[fe:fe_after])), 1e-9) / seg_pk))
+                    if after_db > -38.0:
+                        # Only flag if followed by silence (meaning speech tail was clipped)
+                        fe_sil = min(len(env), int(round(min(file_dur, e + 0.70) * FRAME_HZ)))
+                        sil_slice = env[fe_after:fe_sil]
+                        if len(sil_slice) > 0:
+                            sil_db = float(20.0 * np.log10(max(float(np.min(sil_slice)), 1e-9) / seg_pk))
+                            if sil_db < -42.0:
+                                errors.append(f"{pid} 5A[{i}]: tail clipped (after_db={after_db:.1f}dB at [{s:.2f}..{e:.2f}])")
             report["5a"].append({"start": s, "end": e, "dur": round(dur, 2), "selfR": r, "rms": round(rms, 1)})
             prev_end = e
         if asset_path.read_bytes() != real_path.read_bytes():
             errors.append(f"{pid}: assets/papers and papers/real differ")
+        return pid, errors, report
+
+    if refine_5a_only:
+        prev_end = float(pb["threeQuestions"][-1]["replyEndSec"]) if pb.get("threeQuestions") else float(pb["dialogueEndSec"])
+        for i, a in enumerate(pb["fiveAnswers"]):
+            orig_s = float(a["questionStartSec"])
+            orig_e = float(a["questionEndSec"])
+            s_frame = max(0, int(round(orig_s * FRAME_HZ)))
+            e_frame = min(len(env), int(round(orig_e * FRAME_HZ)))
+            new_e = max(orig_e, refine_speech_tail_end(env, s_frame, e_frame, file_dur))
+            a["questionEndSec"] = new_e
+            dur = new_e - orig_s
+            if not (0.8 <= dur <= 10.5):
+                errors.append(f"{pid} 5A[{i}]: dur={dur:.2f}s out of [0.8, 10.5] ({orig_s:.2f}..{new_e:.2f})")
+            if not (prev_end < orig_s < new_e <= file_dur + 0.05):
+                errors.append(f"{pid} 5A[{i}]: non-monotonic {prev_end:.2f} < {orig_s:.2f} < {new_e:.2f} <= {file_dur:.2f}")
+            rep, r, lag = has_internal_repeat(env, orig_s, new_e)
+            if rep:
+                errors.append(f"{pid} 5A[{i}]: repeat after tail refine (r={r}, lag={lag}s)")
+            report["5a"].append({"start": orig_s, "end": new_e, "oldEnd": orig_e, "dur": round(dur, 2)})
+            prev_end = new_e
+        if not errors and not dry_run:
+            payload = json.dumps(paper, ensure_ascii=False, indent=2)
+            asset_path.write_text(payload, encoding="utf-8")
+            real_path.write_text(payload, encoding="utf-8")
         return pid, errors, report
 
     paper["flow"] = dict(CANONICAL_FLOW)
@@ -658,6 +768,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--canonicalize-flow", action="store_true")
+    parser.add_argument("--refine-5a-only", action="store_true", help="Extend Five Answers questionEndSec tails without re-splitting 3Q")
     parser.add_argument("--ids", type=str, default="", help="Comma-separated paper IDs to process")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
@@ -678,6 +789,7 @@ def main() -> int:
                 verify_only=args.verify,
                 dry_run=args.dry_run,
                 canonicalize_flow=args.canonicalize_flow,
+                refine_5a_only=args.refine_5a_only,
             ): pid
             for pid in pids
         }

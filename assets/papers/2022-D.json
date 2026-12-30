@@ -129,7 +129,7 @@
           "Last Saturday."
         ],
         "questionStartSec": 340.42,
-        "questionEndSec": 343.02,
+        "questionEndSec": 343.46,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -147,7 +147,7 @@
           "Her uncle is an engineer."
         ],
         "questionStartSec": 371.18,
-        "questionEndSec": 373.28,
+        "questionEndSec": 373.74,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -170,7 +170,7 @@
           "The elderly who live alone and the injured who have to stay indoors."
         ],
         "questionStartSec": 401.8,
-        "questionEndSec": 404.16,
+        "questionEndSec": 404.64,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -189,7 +189,7 @@
           "Less than three days."
         ],
         "questionStartSec": 435.26,
-        "questionEndSec": 440.12,
+        "questionEndSec": 440.64,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -211,7 +211,7 @@
           "By telling jokes, singing songs and playing chess."
         ],
         "questionStartSec": 469.2,
-        "questionEndSec": 472.02,
+        "questionEndSec": 472.64,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false

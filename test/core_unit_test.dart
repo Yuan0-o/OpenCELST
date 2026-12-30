@@ -3460,6 +3460,18 @@ Welcome to CELST.
       expect(realPaper.effectiveQuestionGapMs(realQ), 5000);
       expect(realQ.questionEndSec! - realQ.questionStartSec!, inInclusiveRange(1.2, 7.5));
 
+      // Regression: previously clipped Five Answers tails preserve trailing speech + pad
+      final p2021C = CelstPaper.fromJson(
+        jsonDecode(File('papers/real/2021-C.json').readAsStringSync()) as Map<String, dynamic>,
+      );
+      final q2021C = p2021C.partB.fiveAnswers.first;
+      expect(q2021C.questionEndSec! - q2021C.questionStartSec!, greaterThanOrEqualTo(3.5));
+      final p2024A = CelstPaper.fromJson(
+        jsonDecode(File('papers/real/2024-A.json').readAsStringSync()) as Map<String, dynamic>,
+      );
+      final q2024A = p2024A.partB.fiveAnswers.first;
+      expect(q2024A.questionEndSec! - q2024A.questionStartSec!, greaterThanOrEqualTo(1.8));
+
       // Legacy unsplit remote composite 5A segment still skips duplicate lead-in and plays 1x
       const legacyCompositeQ = RolePlayAnswerItem(
         questionAudio: 'audio/partB_q1.mp3',

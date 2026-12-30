@@ -63,6 +63,8 @@ class BoostedAudioPlayer {
   Future<void> Function()? _deferredStart;
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
+  int? _segmentEndMs;
+  int _segmentExtendedMs = 0;
 
   BoostedAudioPlayer();
 
@@ -77,6 +79,8 @@ class BoostedAudioPlayer {
       _segmentTimer = null;
       _segmentRemainingMs = null;
       _segmentStartAt = null;
+      _segmentEndMs = null;
+      _segmentExtendedMs = 0;
       if (!_completeCtrl.isClosed) {
         _completeCtrl.add(null);
       }
@@ -107,23 +111,56 @@ class BoostedAudioPlayer {
     }
   }
 
-  void _scheduleSegmentTimer(int gen, int remainingMediaMs) {
+  void _scheduleSegmentTimer(
+    int gen,
+    int remainingMediaMs, {
+    int? endMediaMs,
+  }) {
     _segmentTimer?.cancel();
     _segmentRemainingMs = remainingMediaMs < 0 ? 0 : remainingMediaMs;
     _segmentStartAt = DateTime.now();
+    if (endMediaMs != null) {
+      _segmentEndMs = endMediaMs;
+    }
     final wallMs = ((_segmentRemainingMs! / _playbackRate).round()).clamp(10, 600000);
     _segmentTimer = Timer(Duration(milliseconds: wallMs), () {
-      if (gen != _playGen || _isPaused) return;
-      _segmentRemainingMs = null;
-      _segmentStartAt = null;
-      final p = _player;
-      if (p != null) {
-        unawaited(p.stop().timeout(const Duration(milliseconds: 200)).catchError((_) {}));
-      }
-      if (!_completeCtrl.isClosed) {
-        _completeCtrl.add(null);
-      }
+      unawaited(_completeSegmentIfReached(gen));
     });
+  }
+
+  Future<void> _completeSegmentIfReached(int gen) async {
+    if (_disposed || gen != _playGen || _isPaused) return;
+    final targetEndMs = _segmentEndMs;
+    final p = _player;
+    if (targetEndMs != null && _segmentExtendedMs < 1800 && p != null) {
+      Duration? pos;
+      try {
+        pos = await p
+            .getCurrentPosition()
+            .timeout(const Duration(milliseconds: 150));
+      } catch (_) {}
+      if (_disposed || gen != _playGen || _isPaused) return;
+      if (pos != null && pos.inMilliseconds < targetEndMs - 30) {
+        final remainingBudget = 1800 - _segmentExtendedMs;
+        if (remainingBudget >= 50) {
+          final shortfall =
+              (targetEndMs - pos.inMilliseconds).clamp(50, remainingBudget);
+          _segmentExtendedMs += shortfall;
+          _scheduleSegmentTimer(gen, shortfall, endMediaMs: targetEndMs);
+          return;
+        }
+      }
+    }
+    _segmentRemainingMs = null;
+    _segmentStartAt = null;
+    _segmentEndMs = null;
+    _segmentExtendedMs = 0;
+    if (p != null) {
+      unawaited(p.stop().timeout(const Duration(milliseconds: 200)).catchError((_) {}));
+    }
+    if (!_completeCtrl.isClosed) {
+      _completeCtrl.add(null);
+    }
   }
 
   void _snapshotSegmentRemaining() {
@@ -366,7 +403,7 @@ class BoostedAudioPlayer {
               .getCurrentPosition()
               .timeout(const Duration(milliseconds: 400));
           if (pos != null &&
-              (pos - startPos).abs() <= const Duration(milliseconds: 1500)) {
+              (pos - startPos).abs() <= const Duration(milliseconds: 250)) {
             needsSeek = false;
           }
         } catch (_) {}
@@ -402,12 +439,40 @@ class BoostedAudioPlayer {
       if (_isPaused) {
         _segmentRemainingMs = knownDur.inMilliseconds;
         _segmentStartAt = null;
+        _segmentEndMs =
+            (endSec != null && endSec > safeStart) ? (endSec * 1000).round() : null;
+        _segmentExtendedMs = 0;
         try {
           await player.pause().timeout(const Duration(milliseconds: 800));
         } catch (_) {}
         return knownDur;
       }
-      _scheduleSegmentTimer(gen, knownDur.inMilliseconds);
+      var initialRemMs = knownDur.inMilliseconds;
+      int? targetEndMs;
+      if (endSec != null && endSec > safeStart) {
+        targetEndMs = (endSec * 1000).round();
+        final startMs = (safeStart * 1000).round();
+        Duration? curPos;
+        try {
+          curPos = await player
+              .getCurrentPosition()
+              .timeout(const Duration(milliseconds: 150));
+        } catch (_) {}
+        if (_disposed || gen != _playGen) {
+          try {
+            await player.stop().timeout(const Duration(milliseconds: 200));
+          } catch (_) {}
+          return null;
+        }
+        if (curPos != null &&
+            curPos.inMilliseconds >= startMs - 2000 &&
+            curPos.inMilliseconds < targetEndMs) {
+          initialRemMs = (targetEndMs - curPos.inMilliseconds)
+              .clamp(100, knownDur.inMilliseconds + 2000);
+        }
+      }
+      _segmentExtendedMs = 0;
+      _scheduleSegmentTimer(gen, initialRemMs, endMediaMs: targetEndMs);
       return knownDur;
     }
     if (_isPaused) {
@@ -745,6 +810,8 @@ class BoostedAudioPlayer {
     _deferredStart = null;
     _segmentRemainingMs = null;
     _segmentStartAt = null;
+    _segmentEndMs = null;
+    _segmentExtendedMs = 0;
     _segmentTimer?.cancel();
     _segmentTimer = null;
     _cancelContextTimer();

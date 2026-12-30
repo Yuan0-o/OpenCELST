@@ -110,7 +110,37 @@ class SplitRealPaperPartBTests(unittest.TestCase):
         # Should pick Play 2 cleanly isolated after gap
         self.assertGreater(res["startSec"], 14.5)
         self.assertLess(res["startSec"], 17.1)
-        self.assertAlmostEqual(res["endSec"], orig_end + 0.2, delta=0.25)
+        self.assertAlmostEqual(res["endSec"], orig_end + 0.6, delta=0.25)
+
+    def test_split_5a_preserves_soft_tail_and_clipped_orig_end(self) -> None:
+        lead = _make_speech_pattern(2.8, seed=30)
+        q = _make_speech_pattern(2.6, seed=31)
+        # Append a 0.30s soft trailing consonant decaying around -44 dB relative to peak
+        soft_len = int(round(0.30 * sp.FRAME_HZ))
+        peak = float(np.max(q))
+        soft_amp = peak * (10.0 ** (-44.0 / 20.0))
+        soft_tail = np.full(soft_len, soft_amp, dtype=np.float32)
+        q_with_tail = np.concatenate([q, soft_tail])
+        later_burst = _make_speech_pattern(2.0, seed=32)
+
+        env = _concat_with_silence(
+            ("sil", 4.0, None),
+            ("sp", 2.8, lead),
+            ("sil", 2.0, None),
+            ("sp", 2.9, q_with_tail),
+            ("sil", 1.8, None),
+            ("sp", 2.9, q_with_tail),
+            ("sil", 2.5, None),
+            ("sp", 2.0, later_burst),
+            ("sil", 2.0, None),
+        )
+        p2_start = 4.0 + 2.8 + 2.0 + 2.9 + 1.8
+        true_speech_end = p2_start + 2.9
+        clipped_orig_end = true_speech_end - 0.50
+        res = sp.split_five_answer_question(env, p2_start, clipped_orig_end, 0.0, len(env) / sp.FRAME_HZ)
+        self.assertGreaterEqual(res["corr"], 0.85)
+        self.assertGreaterEqual(res["endSec"], true_speech_end + 0.55)
+        self.assertLess(res["endSec"], true_speech_end + 2.25)
 
     def test_split_5a_play2_only_original_window(self) -> None:
         lead = _make_speech_pattern(2.8, seed=20)

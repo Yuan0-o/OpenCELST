@@ -92,6 +92,8 @@ class BoostedAudioPlayer {
   Future<void> Function()? _deferredStart;
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
+  int? _segmentEndMs;
+  int _segmentExtendedMs = 0;
   web.AudioBuffer? _beepBuffer;
   int _beepBufferLen = -1;
   double? _activeVolumeOverride;
@@ -105,6 +107,8 @@ class BoostedAudioPlayer {
       _segmentTimer = null;
       _segmentRemainingMs = null;
       _segmentStartAt = null;
+      _segmentEndMs = null;
+      _segmentExtendedMs = 0;
       if (!_completeCtrl.isClosed) {
         _completeCtrl.add(null);
       }
@@ -118,18 +122,55 @@ class BoostedAudioPlayer {
 
   double _mappedGain(double vol) => perceptualPlaybackGain(vol);
 
-  void _scheduleFallbackTimer(int gen, int remainingMediaMs) {
+  void _scheduleFallbackTimer(
+    int gen,
+    int remainingMediaMs, {
+    int? endMediaMs,
+  }) {
     _segmentTimer?.cancel();
     _segmentRemainingMs = remainingMediaMs < 0 ? 0 : remainingMediaMs;
     _segmentStartAt = DateTime.now();
+    if (endMediaMs != null) {
+      _segmentEndMs = endMediaMs;
+    }
     final wallMs = ((_segmentRemainingMs! / _playbackRate).round()).clamp(10, 600000);
     _segmentTimer = Timer(Duration(milliseconds: wallMs), () {
-      if (gen != _playGen || _isPaused) return;
-      _segmentRemainingMs = null;
-      _segmentStartAt = null;
-      _fallbackPlayer.stop();
-      if (!_completeCtrl.isClosed) _completeCtrl.add(null);
+      unawaited(_completeFallbackSegmentIfReached(gen));
     });
+  }
+
+  Future<void> _completeFallbackSegmentIfReached(int gen) async {
+    if (_disposed || gen != _playGen || _isPaused) return;
+    final targetEndMs = _segmentEndMs;
+    if (targetEndMs != null && _segmentExtendedMs < 1800) {
+      Duration? pos;
+      try {
+        pos = await _fallbackPlayer
+            .getCurrentPosition()
+            .timeout(const Duration(milliseconds: 150));
+      } catch (_) {}
+      if (_disposed || gen != _playGen || _isPaused) return;
+      if (pos != null && pos.inMilliseconds < targetEndMs - 30) {
+        final remainingBudget = 1800 - _segmentExtendedMs;
+        if (remainingBudget >= 50) {
+          final shortfall =
+              (targetEndMs - pos.inMilliseconds).clamp(50, remainingBudget);
+          _segmentExtendedMs += shortfall;
+          _scheduleFallbackTimer(gen, shortfall, endMediaMs: targetEndMs);
+          return;
+        }
+      }
+    }
+    _segmentRemainingMs = null;
+    _segmentStartAt = null;
+    _segmentEndMs = null;
+    _segmentExtendedMs = 0;
+    try {
+      await _fallbackPlayer
+          .stop()
+          .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+    } catch (_) {}
+    if (!_completeCtrl.isClosed) _completeCtrl.add(null);
   }
 
   void _snapshotFallbackRemaining() {
@@ -465,7 +506,7 @@ class BoostedAudioPlayer {
                 .getCurrentPosition()
                 .timeout(const Duration(milliseconds: 400));
             if (pos != null &&
-                (pos - startPos).abs() <= const Duration(milliseconds: 1500)) {
+                (pos - startPos).abs() <= const Duration(milliseconds: 250)) {
               needsSeek = false;
             }
           } catch (_) {}
@@ -487,10 +528,13 @@ class BoostedAudioPlayer {
         }
         if (endSec != null && endSec > safeStart) {
           final dur = Duration(milliseconds: ((endSec - safeStart) * 1000).round());
+          final targetEndMs = (endSec * 1000).round();
           _lastDuration = dur;
           if (_isPaused) {
             _segmentRemainingMs = dur.inMilliseconds;
             _segmentStartAt = null;
+            _segmentEndMs = targetEndMs;
+            _segmentExtendedMs = 0;
             try {
               await _fallbackPlayer
                   .pause()
@@ -498,7 +542,30 @@ class BoostedAudioPlayer {
             } catch (_) {}
             return dur;
           }
-          _scheduleFallbackTimer(gen, dur.inMilliseconds);
+          var initialRemMs = dur.inMilliseconds;
+          final startMs = (safeStart * 1000).round();
+          Duration? curPos;
+          try {
+            curPos = await _fallbackPlayer
+                .getCurrentPosition()
+                .timeout(const Duration(milliseconds: 150));
+          } catch (_) {}
+          if (_disposed || gen != _playGen) {
+            try {
+              await _fallbackPlayer
+                  .stop()
+                  .timeout(const Duration(milliseconds: 350), onTimeout: () {});
+            } catch (_) {}
+            return null;
+          }
+          if (curPos != null &&
+              curPos.inMilliseconds >= startMs - 2000 &&
+              curPos.inMilliseconds < targetEndMs) {
+            initialRemMs = (targetEndMs - curPos.inMilliseconds)
+                .clamp(100, dur.inMilliseconds + 2000);
+          }
+          _segmentExtendedMs = 0;
+          _scheduleFallbackTimer(gen, initialRemMs, endMediaMs: targetEndMs);
           return dur;
         }
         _lastDuration = await _fallbackPlayer.getDuration();
@@ -867,6 +934,8 @@ class BoostedAudioPlayer {
     _segDurationSec = 0.0;
     _segmentRemainingMs = null;
     _segmentStartAt = null;
+    _segmentEndMs = null;
+    _segmentExtendedMs = 0;
     _segmentTimer?.cancel();
     _segmentTimer = null;
     _disconnectNodes();

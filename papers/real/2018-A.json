@@ -133,7 +133,7 @@
           "He started it in 2010."
         ],
         "questionStartSec": 323.84,
-        "questionEndSec": 328.46,
+        "questionEndSec": 328.9,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -151,7 +151,7 @@
           "Sleep and Health."
         ],
         "questionStartSec": 357.66,
-        "questionEndSec": 361.02,
+        "questionEndSec": 361.44,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -169,7 +169,7 @@
           "Do not sacrifice sleep."
         ],
         "questionStartSec": 392.96,
-        "questionEndSec": 399.1,
+        "questionEndSec": 399.54,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -194,7 +194,7 @@
           "People tend to feel more hungry and eat more when they get less sleep."
         ],
         "questionStartSec": 430.64,
-        "questionEndSec": 436.12,
+        "questionEndSec": 436.68,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
@@ -214,7 +214,7 @@
           "Too much or too little sleep."
         ],
         "questionStartSec": 465.4,
-        "questionEndSec": 468.62,
+        "questionEndSec": 469.04,
         "questionPlayCount": 2,
         "questionGapMs": 5000,
         "includesLeadIn": false
