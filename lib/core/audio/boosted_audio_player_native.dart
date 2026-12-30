@@ -437,7 +437,11 @@ class BoostedAudioPlayer {
   }) async {
     if (_disposed) return null;
     final gen = ++_playGen;
-    if (!_globalConfigured || _needsContextReassert) {
+    if (!_globalConfigured) {
+      await configureGlobalAudioContext();
+      _needsContextReassert = false;
+      if (_disposed || gen != _playGen) return null;
+    } else if (_needsContextReassert) {
       await _configureGlobalContextBounded();
       _needsContextReassert = false;
       if (_disposed || gen != _playGen) return null;
@@ -699,7 +703,11 @@ class BoostedAudioPlayer {
   Future<Duration?> playBytes(Uint8List bytes, {required String mimeType}) async {
     if (_disposed) return null;
     final gen = ++_playGen;
-    if (!_globalConfigured || _needsContextReassert) {
+    if (!_globalConfigured) {
+      await configureGlobalAudioContext();
+      _needsContextReassert = false;
+      if (_disposed || gen != _playGen) return null;
+    } else if (_needsContextReassert) {
       await _configureGlobalContextBounded();
       _needsContextReassert = false;
       if (_disposed || gen != _playGen) return null;
