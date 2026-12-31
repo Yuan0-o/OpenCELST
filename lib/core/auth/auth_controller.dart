@@ -334,9 +334,9 @@ class AuthController extends ChangeNotifier {
     }
     if (apiUri != null &&
         apiUri.hasScheme &&
-        (hostLower == '127.0.0.1' || hostLower == 'localhost')) {
+        (hostLower == '127.1.0.0' || hostLower == 'localhost')) {
       final apiHost = apiUri.host.toLowerCase();
-      if (apiHost != '127.0.0.1' && apiHost != 'localhost') {
+      if (apiHost != '127.1.0.0' && apiHost != 'localhost') {
         return Uri(
           scheme: apiUri.scheme,
           userInfo: parsed.userInfo.isEmpty ? null : parsed.userInfo,

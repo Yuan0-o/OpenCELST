@@ -308,7 +308,7 @@ void main() {
     });
 
     test('ExamDifficulty and OpenAI-compatible AI config work correctly', () async {
-      expect(kAppVersion, '0.0.1');
+      expect(kAppVersion, '1.0.0');
       expect(ExamDifficulty.values.length, 4);
       expect(ExamDifficulty.basic.code, 'basic');
       expect(ExamDifficulty.basic.label, '基础入门');
@@ -1988,7 +1988,7 @@ Woman：Got it, thanks.
         );
 
         WebSocketChannel loopbackFactory(Uri uri) => WebSocketChannel.connect(
-              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+              uri.replace(scheme: 'ws', host: '127.1.0.0', port: server.port),
             );
 
         final evaluator = CelstEvaluator(
@@ -2270,7 +2270,7 @@ Woman：Got it, thanks.
 
       try {
         WebSocketChannel loopbackFactory(Uri uri) => WebSocketChannel.connect(
-              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+              uri.replace(scheme: 'ws', host: '127.1.0.0', port: server.port),
             );
         final ise = XfIseClient(channelFactory: loopbackFactory);
         final iat = XfIatClient(channelFactory: loopbackFactory);
@@ -2412,7 +2412,7 @@ Woman：Got it, thanks.
           pool,
           iseClient: XfIseClient(
             channelFactory: (uri) => WebSocketChannel.connect(
-              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
+              uri.replace(scheme: 'ws', host: '127.1.0.0', port: server.port),
             ),
           ),
         );
@@ -4925,8 +4925,8 @@ Welcome to CELST.
       current = 'ftp://api.opencelst.cv';
       expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
 
-      current = 'http://127.0.0.1:8000/';
-      expect(auth.apiBaseUrl, 'http://127.0.0.1:8000');
+      current = 'http://127.1.0.0:8000/';
+      expect(auth.apiBaseUrl, 'http://127.1.0.0:8000');
     });
 
     test('resolveAvatarUrl upgrades http and relative paths safely', () {
@@ -4943,7 +4943,7 @@ Welcome to CELST.
         'https://api.opencelst.cv/api/account/avatar/12345678?v=2',
       );
       expect(
-        auth.resolveAvatarUrl('http://127.0.0.1:8000/api/account/avatar/12345678?v=3'),
+        auth.resolveAvatarUrl('http://127.1.0.0:8000/api/account/avatar/12345678?v=3'),
         'https://api.opencelst.cv/api/account/avatar/12345678?v=3',
       );
       expect(auth.resolveAvatarUrl(''), isNull);
@@ -5018,10 +5018,10 @@ Welcome to CELST.
 
   group('App version helpers and release check API', () {
     test('formatAppVersionLabel and compareAppVersions handle semver, prerelease, and builds', () {
-      expect(formatAppVersionLabel(version: '0.0.1', buildNumber: 1), 'v0.0.1');
+      expect(formatAppVersionLabel(version: '1.0.0', buildNumber: 1), 'v1.0.0');
       expect(
-        formatAppVersionLabel(version: '0.0.1', buildNumber: 42),
-        'v0.0.1',
+        formatAppVersionLabel(version: '1.0.0', buildNumber: 42),
+        'v1.0.0',
       );
       expect(
         formatAppVersionLabel(version: 'v1.2.0', buildNumber: 10),
@@ -5030,25 +5030,25 @@ Welcome to CELST.
 
       expect(
         compareAppVersions(
-          currentVersion: '0.0.1',
+          currentVersion: '1.0.0',
           currentBuild: 5,
-          latestVersion: '0.0.1',
+          latestVersion: '1.0.0',
           latestBuild: 5,
         ),
         0,
       );
       expect(
         hasNewerVersion(
-          currentVersion: '0.0.1',
+          currentVersion: '1.0.0',
           currentBuild: 5,
-          latestVersion: '0.0.1',
+          latestVersion: '1.0.0',
           latestBuild: 6,
         ),
         isTrue,
       );
       expect(
         hasNewerVersion(
-          currentVersion: '0.0.1',
+          currentVersion: '1.0.0',
           currentBuild: 10,
           latestVersion: '0.0.2',
           latestBuild: 1,
@@ -5153,9 +5153,9 @@ Welcome to CELST.
       // Alpha -> newer Alpha same version
       expect(
         hasNewerVersion(
-          currentVersion: '0.0.1-alpha',
+          currentVersion: '1.0.0-alpha',
           currentBuild: 210,
-          latestVersion: '0.0.1-alpha',
+          latestVersion: '1.0.0-alpha',
           latestBuild: 211,
           currentBuildId: 'P20261229100000',
           latestBuildId: 'P20261229110000',
@@ -5165,9 +5165,9 @@ Welcome to CELST.
       // Same Build-ID
       expect(
         hasNewerVersion(
-          currentVersion: '0.0.1-alpha',
+          currentVersion: '1.0.0-alpha',
           currentBuild: 210,
-          latestVersion: '0.0.1-alpha',
+          latestVersion: '1.0.0-alpha',
           latestBuild: 211,
           currentBuildId: 'P20261229100000',
           latestBuildId: 'P20261229100000',

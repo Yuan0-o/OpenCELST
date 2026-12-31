@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""纯标准库测试：验证 4 档无「高考」字样难度体系与全局 0.0.1 版本号一致性。"""
+"""纯标准库测试：验证 4 档无「高考」字样难度体系与全局 1.0.0 版本号一致性。"""
 from __future__ import annotations
 
 import ast
@@ -50,7 +50,7 @@ def _load_backend_difficulty_symbols() -> tuple[dict, dict, object, str]:
 class DifficultyAndVersionTests(unittest.TestCase):
     def test_backend_four_difficulties_and_aliases(self) -> None:
         guidance, aliases, normalize, version = _load_backend_difficulty_symbols()
-        self.assertEqual(version, "0.0.1")
+        self.assertEqual(version, "1.0.0")
 
         expected_keys = ["basic", "standard", "advanced", "challenge"]
         expected_labels = ["基础入门", "标准实战", "进阶突破", "极限挑战"]
@@ -78,7 +78,7 @@ class DifficultyAndVersionTests(unittest.TestCase):
         self.assertIn('#define AppVersion "1.0.0"', iss.replace('  #define', '#define'))
 
         part_a_video = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
-        self.assertIn("OpenCELST/0.0.1", part_a_video)
+        self.assertIn("OpenCELST/1.0.0", part_a_video)
 
         app_version = (ROOT_DIR / "lib" / "core" / "app_version.dart").read_text(encoding="utf-8")
         self.assertIn("'1.0.0'", app_version)
