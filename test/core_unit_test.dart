@@ -308,7 +308,7 @@ void main() {
     });
 
     test('ExamDifficulty and OpenAI-compatible AI config work correctly', () async {
-      expect(kAppVersion, '1.0.0');
+      expect(kAppVersion, '0.0.1');
       expect(ExamDifficulty.values.length, 4);
       expect(ExamDifficulty.basic.code, 'basic');
       expect(ExamDifficulty.basic.label, '基础入门');

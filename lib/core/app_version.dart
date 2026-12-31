@@ -1,8 +1,8 @@
 /// Semantic application version and build metadata injected by CI for native
-/// clients via `--dart-define`, defaulting to the local baseline (`1.0.0`).
+/// clients via `--dart-define`, defaulting to the local baseline (`0.0.1`).
 const String kAppVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.0.0',
+  defaultValue: '0.0.1',
 );
 
 const int kAppBuildNumber = int.fromEnvironment(
