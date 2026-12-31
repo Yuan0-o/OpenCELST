@@ -5018,10 +5018,10 @@ Welcome to CELST.
 
   group('App version helpers and release check API', () {
     test('formatAppVersionLabel and compareAppVersions handle semver, prerelease, and builds', () {
-      expect(formatAppVersionLabel(version: '1.0.0', buildNumber: 1), 'v1.0.0');
+      expect(formatAppVersionLabel(version: '0.0.1', buildNumber: 1), 'v0.0.1');
       expect(
-        formatAppVersionLabel(version: '1.0.0', buildNumber: 42),
-        'v1.0.0',
+        formatAppVersionLabel(version: '0.0.1', buildNumber: 42),
+        'v0.0.1',
       );
       expect(
         formatAppVersionLabel(version: 'v1.2.0', buildNumber: 10),
@@ -5030,25 +5030,25 @@ Welcome to CELST.
 
       expect(
         compareAppVersions(
-          currentVersion: '1.0.0',
+          currentVersion: '0.0.1',
           currentBuild: 5,
-          latestVersion: '1.0.0',
+          latestVersion: '0.0.1',
           latestBuild: 5,
         ),
         0,
       );
       expect(
         hasNewerVersion(
-          currentVersion: '1.0.0',
+          currentVersion: '0.0.1',
           currentBuild: 5,
-          latestVersion: '1.0.0',
+          latestVersion: '0.0.1',
           latestBuild: 6,
         ),
         isTrue,
       );
       expect(
         hasNewerVersion(
-          currentVersion: '1.0.0',
+          currentVersion: '0.0.1',
           currentBuild: 10,
           latestVersion: '0.0.2',
           latestBuild: 1,
@@ -5153,9 +5153,9 @@ Welcome to CELST.
       // Alpha -> newer Alpha same version
       expect(
         hasNewerVersion(
-          currentVersion: '1.0.0-alpha',
+          currentVersion: '0.0.1-alpha',
           currentBuild: 210,
-          latestVersion: '1.0.0-alpha',
+          latestVersion: '0.0.1-alpha',
           latestBuild: 211,
           currentBuildId: 'P20261229100000',
           latestBuildId: 'P20261229110000',
@@ -5165,9 +5165,9 @@ Welcome to CELST.
       // Same Build-ID
       expect(
         hasNewerVersion(
-          currentVersion: '1.0.0-alpha',
+          currentVersion: '0.0.1-alpha',
           currentBuild: 210,
-          latestVersion: '1.0.0-alpha',
+          latestVersion: '0.0.1-alpha',
           latestBuild: 211,
           currentBuildId: 'P20261229100000',
           latestBuildId: 'P20261229100000',

@@ -437,7 +437,7 @@ void main() {
   group('in_app_browser_download helpers', () {
     test('isLikelyDownloadUrl detects binaries/releases and excludes pages', () {
       const positives = [
-        'https://github.com/Yuan0-o/OpenCELST/releases/download/v1.0.0/OpenCELST-arm64.apk',
+        'https://github.com/Yuan0-o/OpenCELST/releases/download/v0.0.1/OpenCELST-arm64.apk',
         'https://github.com/Yuan0-o/OpenCELST/releases/latest/download/OpenCELST-Setup-x64.exe',
         'https://objects.githubusercontent.com/abc/file',
         'https://example.com/archive/paper.zip',
