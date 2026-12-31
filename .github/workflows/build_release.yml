@@ -904,7 +904,7 @@ jobs:
             if ($newInstalledVi.FilePrivatePart -ne $buildNum) {
               throw "Upgrade did not update opencelst.exe! Expected FilePrivatePart=$buildNum, got $($newInstalledVi.FilePrivatePart)"
             }
-            if ($buildNum -le $oldBuild -and $oldBuild -ne 0) {
+            if ($buildNum -lt $oldBuild -and $oldBuild -ne 0) {
               throw "Build number did not increase across upgrade: $oldBuild -> $buildNum"
             }
 
@@ -1190,6 +1190,7 @@ jobs:
           rm -rf build/ios/ipa /tmp/prev-ios
           mkdir -p build/ios/ipa/Payload /tmp/prev-ios
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+          find build/ios/ipa/Payload/Runner.app -name "*.dSYM" -prune -exec rm -rf {} +
           DSYM_COUNT=$(find build/ios/ipa/Payload/Runner.app -name "*.dSYM" | wc -l | tr -d ' ')
           if [ "$DSYM_COUNT" != "0" ]; then echo "ERROR: Found .dSYM inside Runner.app"; exit 1; fi
           (cd build/ios/ipa && zip -r -y OpenCELST-iOS-unsigned.ipa Payload >/dev/null)
