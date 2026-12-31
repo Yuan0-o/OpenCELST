@@ -393,16 +393,17 @@ class ProPlansConfig {
     return plans.first;
   }
 
-  String effectiveRedeemBannerText({ProPlanOption? selectedPlan}) {
+  String effectiveRedeemBannerText() {
     final lines = <String>[];
-    if (plans.length > 1 && selectedPlan != null) {
-      lines.add(
-        '当前选择：${selectedPlan.name} ${selectedPlan.currency}${selectedPlan.price} / ${selectedPlan.validityLabel}（除特殊说明外，会员天数可叠加）',
-      );
-    } else if (redeemNotice.trim().isNotEmpty) {
+    if (redeemNotice.trim().isNotEmpty) {
       lines.add(redeemNotice.trim());
+    } else if (plans.length > 1) {
+      final summary = plans
+          .map((p) => '${p.name} ${p.currency}${p.price} / ${p.validityLabel}')
+          .join(' · ');
+      lines.add('非公益项目，需承担服务器与 API 运行成本：$summary（除特殊说明外，会员天数可叠加）');
     } else {
-      final p = selectedPlan ?? defaultSelectedPlan;
+      final p = defaultSelectedPlan;
       lines.add(
         '非公益项目，需承担服务器与 API 运行成本：${p.currency}${p.price} / ${p.validityLabel}（除特殊说明外，会员天数可叠加）',
       );

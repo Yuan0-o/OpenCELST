@@ -774,7 +774,6 @@ class _ProMembershipPageState extends State<ProMembershipPage>
     with WidgetsBindingObserver {
   bool _restoring = false;
   bool _exiting = false;
-  String? _selectedPlanId;
 
   @override
   void initState() {
@@ -794,15 +793,6 @@ class _ProMembershipPageState extends State<ProMembershipPage>
     if (state == AppLifecycleState.resumed && mounted) {
       unawaited(widget.authController.fetchProPlans());
     }
-  }
-
-  ProPlanOption _resolveSelectedPlan(ProPlansConfig config) {
-    if (_selectedPlanId != null) {
-      for (final plan in config.plans) {
-        if (plan.id == _selectedPlanId) return plan;
-      }
-    }
-    return config.defaultSelectedPlan;
   }
 
   IconData _benefitIconFor(String key) => switch (key.toLowerCase()) {
@@ -1161,8 +1151,7 @@ class _ProMembershipPageState extends State<ProMembershipPage>
   Widget _buildBottomClosing(
     BuildContext context,
     CelstPalette p,
-    ProPlansConfig config,
-    ProPlanOption selectedPlan, {
+    ProPlansConfig config, {
     required bool isPermanent,
   }) {
     final isDark = p.isDark;
@@ -1187,7 +1176,6 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                 context,
                 widget.authController,
                 proPlansConfig: config,
-                selectedPlan: selectedPlan,
               ),
               style: OutlinedButton.styleFrom(
                 alignment: Alignment.center,
@@ -1516,8 +1504,7 @@ class _ProMembershipPageState extends State<ProMembershipPage>
 
   Widget _buildMultiPlanSection(
     CelstPalette p,
-    ProPlansConfig config,
-    ProPlanOption selectedPlan, {
+    ProPlansConfig config, {
     required bool isExpired,
   }) {
     final isDark = p.isDark;
@@ -1530,10 +1517,10 @@ class _ProMembershipPageState extends State<ProMembershipPage>
         : IosColors.premiumTertiaryTextLight;
     final goldTint =
         isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
-    final surfaceUnselected = isDark
+    final surfaceStandard = isDark
         ? IosColors.premiumCardSurfaceDark
         : IosColors.premiumCardSurfaceLightTop;
-    final borderUnselected = isDark
+    final borderStandard = isDark
         ? Colors.white.withValues(alpha: 0.08)
         : p.borderSubtle;
     final hasLetter = config.letterTitle.isNotEmpty ||
@@ -1590,7 +1577,7 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    isExpired ? config.expiredSubtitle : '选择适合你的会员方案',
+                    isExpired ? config.expiredSubtitle : '会员权益方案',
                     style: IosText.caption1(color: secondaryText),
                   ),
                 ],
@@ -1604,173 +1591,123 @@ class _ProMembershipPageState extends State<ProMembershipPage>
           Builder(
             builder: (context) {
               final plan = config.plans[i];
-              final isSelected = plan.id == selectedPlan.id;
+              final isHighlighted = plan.recommended;
               final shape = CelstShape.squircle(IosRadius.lg);
-              return PressableScale(
-                child: GestureDetector(
-                  key: ValueKey('pro-plan-card-${plan.id}'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    if (_selectedPlanId != plan.id) {
-                      setState(() => _selectedPlanId = plan.id);
-                    }
-                  },
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      shape: shape,
-                      color: isSelected ? null : surfaceUnselected,
-                      gradient: isSelected
-                          ? LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: isDark
-                                  ? [
-                                      IosColors.premiumCardSurfaceDarkTop,
-                                      IosColors.premiumGold
-                                          .withValues(alpha: 0.14),
-                                    ]
-                                  : [
-                                      IosColors.premiumCardSurfaceLightTop,
-                                      IosColors.premiumGold
-                                          .withValues(alpha: 0.12),
-                                    ],
-                            )
-                          : null,
-                      shadows: isSelected
-                          ? [
-                              BoxShadow(
-                                color: IosColors.premiumGold.withValues(
-                                  alpha: isDark ? 0.18 : 0.16,
-                                ),
-                                blurRadius: 20,
-                                spreadRadius: -4,
-                                offset: const Offset(0, 8),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Container(
-                      decoration: CelstShape.squircleDecoration(
-                        radius: IosRadius.lg,
-                        side: BorderSide(
-                          color: isSelected
-                              ? IosColors.premiumGold.withValues(
-                                  alpha: isDark ? 0.65 : 0.72,
-                                )
-                              : borderUnselected,
-                          width: isSelected ? 1.2 : 0.7,
-                        ),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 16,
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 22,
-                            height: 22,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isSelected
-                                  ? IosColors.premiumGold
-                                  : Colors.transparent,
-                              border: Border.all(
-                                color: isSelected
-                                    ? IosColors.premiumGold
-                                    : (isDark
-                                        ? Colors.white.withValues(alpha: 0.28)
-                                        : p.tertiaryLabel),
-                                width: 1.4,
-                              ),
-                            ),
-                            child: isSelected
-                                ? const Icon(
-                                    Icons.check_rounded,
-                                    size: 14,
-                                    color: IosColors.premiumGoldOnText,
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  children: [
-                                    Text(
-                                      plan.name,
-                                      style: IosText.headline(
-                                        color: primaryText,
-                                      ).copyWith(fontWeight: FontWeight.w700),
-                                    ),
-                                    if (plan.badge.isNotEmpty)
-                                      _buildBadgePill(
-                                        p,
-                                        plan.badge,
-                                        strong: isSelected,
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  plan.validityLabel,
-                                  style: IosText.caption1(color: secondaryText)
-                                      .copyWith(fontFeatures: IosText.tabular),
-                                ),
-                                if (plan.description.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    plan.description,
-                                    style:
-                                        IosText.caption2(color: tertiaryText),
-                                  ),
+              return DecoratedBox(
+                key: ValueKey('pro-plan-card-${plan.id}'),
+                decoration: ShapeDecoration(
+                  shape: shape,
+                  color: isHighlighted ? null : surfaceStandard,
+                  gradient: isHighlighted
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: isDark
+                              ? [
+                                  IosColors.premiumCardSurfaceDarkTop,
+                                  IosColors.premiumGold
+                                      .withValues(alpha: 0.12),
+                                ]
+                              : [
+                                  IosColors.premiumCardSurfaceLightTop,
+                                  IosColors.premiumGold
+                                      .withValues(alpha: 0.10),
                                 ],
+                        )
+                      : null,
+                ),
+                child: Container(
+                  decoration: CelstShape.squircleDecoration(
+                    radius: IosRadius.lg,
+                    side: BorderSide(
+                      color: isHighlighted
+                          ? IosColors.premiumGold.withValues(
+                              alpha: isDark ? 0.38 : 0.45,
+                            )
+                          : borderStandard,
+                      width: 0.8,
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 16,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                Text(
+                                  plan.name,
+                                  style: IosText.headline(
+                                    color: primaryText,
+                                  ).copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                if (plan.badge.isNotEmpty)
+                                  _buildBadgePill(
+                                    p,
+                                    plan.badge,
+                                    strong: isHighlighted,
+                                  ),
                               ],
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    plan.currency,
-                                    style: IosText.subheadline(color: goldTint)
-                                        .copyWith(fontWeight: FontWeight.w600),
-                                  ),
-                                  Text(
-                                    plan.price,
-                                    style: IosText.title1(color: primaryText)
-                                        .copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: IosText.tabular,
-                                    ),
-                                  ),
-                                ],
+                            const SizedBox(height: 3),
+                            Text(
+                              plan.validityLabel,
+                              style: IosText.caption1(color: secondaryText)
+                                  .copyWith(fontFeatures: IosText.tabular),
+                            ),
+                            if (plan.description.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                plan.description,
+                                style: IosText.caption2(color: tertiaryText),
                               ),
-                              if (plan.originalPrice.isNotEmpty)
-                                Text(
-                                  '${plan.currency}${plan.originalPrice}',
-                                  style: IosText.caption2(color: tertiaryText)
-                                      .copyWith(
-                                    decoration: TextDecoration.lineThrough,
-                                    fontFeatures: IosText.tabular,
-                                  ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                plan.currency,
+                                style: IosText.subheadline(color: goldTint)
+                                    .copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              Text(
+                                plan.price,
+                                style: IosText.title1(color: primaryText)
+                                    .copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: IosText.tabular,
                                 ),
+                              ),
                             ],
                           ),
+                          if (plan.originalPrice.isNotEmpty)
+                            Text(
+                              '${plan.currency}${plan.originalPrice}',
+                              style:
+                                  IosText.caption2(color: tertiaryText).copyWith(
+                                decoration: TextDecoration.lineThrough,
+                                fontFeatures: IosText.tabular,
+                              ),
+                            ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
                 ),
               );
@@ -1782,8 +1719,8 @@ class _ProMembershipPageState extends State<ProMembershipPage>
           DecoratedBox(
             decoration: CelstShape.squircleDecoration(
               radius: IosRadius.lg,
-              color: surfaceUnselected,
-              side: BorderSide(color: borderUnselected, width: 0.7),
+              color: surfaceStandard,
+              side: BorderSide(color: borderStandard, width: 0.7),
             ),
             child: Padding(
               padding: const EdgeInsets.all(20),
@@ -1896,7 +1833,6 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                     builder: (context, _) {
                       final user = widget.authController.user;
                       final plansConfig = widget.authController.proPlansConfig;
-                      final selectedPlan = _resolveSelectedPlan(plansConfig);
                       final isPro = user?.isProActive == true;
                       final isPermanent = user?.proPermanent == true;
                       final expiresAt = user?.proExpiresAt;
@@ -1934,7 +1870,6 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                   context,
                                   p,
                                   plansConfig,
-                                  selectedPlan,
                                   isPermanent: isPermanent,
                                 ),
                               ] else ...[
@@ -1953,14 +1888,13 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                   _buildMultiPlanSection(
                                     p,
                                     plansConfig,
-                                    selectedPlan,
                                     isExpired: isExpired,
                                   )
                                 else
                                   _buildNonProPitchCard(
                                     p,
                                     plansConfig,
-                                    selectedPlan,
+                                    plansConfig.plans.first,
                                     isExpired: isExpired,
                                   ),
                                 const SizedBox(height: 18),
@@ -1982,7 +1916,6 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                     context,
                                     widget.authController,
                                     proPlansConfig: plansConfig,
-                                    selectedPlan: selectedPlan,
                                   ),
                                 ),
                                 if (isExpired) ...[

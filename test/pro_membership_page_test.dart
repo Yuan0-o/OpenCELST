@@ -1141,7 +1141,7 @@ void main() {
     (label: 'light desktop', isDark: false, size: Size(1280, 800)),
   ]) {
     testWidgets(
-        'ProMembershipPage renders selectable monthly/yearly plans from /api/pro/plans (${spec.label})',
+        'ProMembershipPage renders multiple monthly/yearly plans without selection UI (${spec.label})',
         (tester) async {
       tester.view.physicalSize = spec.size;
       tester.view.devicePixelRatio = 1.0;
@@ -1238,19 +1238,15 @@ void main() {
 
       expect(find.byKey(const ValueKey('pro-plan-card-monthly')), findsOneWidget);
       expect(find.byKey(const ValueKey('pro-plan-card-yearly')), findsOneWidget);
+      expect(find.text('会员权益方案'), findsOneWidget);
       expect(find.text('月度会员'), findsOneWidget);
       expect(find.text('年度会员'), findsOneWidget);
       expect(find.text('15'), findsOneWidget);
       expect(find.text('98'), findsOneWidget);
       expect(find.text('¥180'), findsOneWidget);
       expect(find.text('最划算'), findsOneWidget);
-
-      // Default selection is recommended yearly plan; switch to monthly by tap
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('pro-plan-card-monthly')),
-      );
-      await tester.tap(find.byKey(const ValueKey('pro-plan-card-monthly')));
-      await tester.pumpAndSettle();
+      expect(find.textContaining('选择'), findsNothing);
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
 
       await tester.scrollUntilVisible(
         find.text('输入兑换码开通 Premium'),
@@ -1263,9 +1259,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('当前选择：月度会员 ¥15 / 30 天有效期'),
+        find.descendant(
+          of: find.byType(CelstAlertDialog),
+          matching: find.textContaining('月度会员 ¥15 / 30 天有效期 · 年度会员 ¥98 / 365 天有效期'),
+        ),
         findsOneWidget,
       );
+      expect(find.textContaining('当前选择'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
