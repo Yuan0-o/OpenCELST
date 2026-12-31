@@ -304,7 +304,8 @@ void main() {
       AppLifecycleState.paused,
     ]);
     await tester.pump();
-    expect(find.text('已暂停'), findsWidgets);
+    // Frames are disabled while hidden/paused, so the tree is stale
+    // there; paused UI is asserted after returning to resumed below.
     _transitionLifecycle(tester, [
       AppLifecycleState.hidden,
       AppLifecycleState.inactive,
@@ -313,6 +314,7 @@ void main() {
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
+    expect(find.text('已暂停'), findsWidgets);
 
     await tester.tap(find.text('退出考试'));
     await _pumpFrames(tester);
@@ -363,10 +365,8 @@ void main() {
       AppLifecycleState.hidden,
     ]);
     await tester.pump();
-    expect(find.text('已暂停'), findsWidgets);
-    expect(find.byIcon(Icons.pause_rounded), findsNothing);
-    expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
-
+    // Frames are disabled while hidden/paused, so the tree is stale
+    // there; paused UI is asserted after returning to resumed below.
     _transitionLifecycle(tester, [
       AppLifecycleState.inactive,
       AppLifecycleState.resumed,
@@ -374,6 +374,9 @@ void main() {
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
+    expect(find.text('已暂停'), findsWidgets);
+    expect(find.byIcon(Icons.pause_rounded), findsNothing);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
 
     await tester.tap(find.text('继续考试'));
     await _pumpFrames(tester);
@@ -386,13 +389,15 @@ void main() {
       AppLifecycleState.hidden,
     ]);
     await tester.pump();
-    expect(find.text('已暂停'), findsWidgets);
+    // Frames are disabled while hidden/paused, so the tree is stale
+    // there; paused UI is asserted after returning to resumed below.
     _transitionLifecycle(tester, [
       AppLifecycleState.inactive,
       AppLifecycleState.resumed,
     ]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('已暂停'), findsWidgets);
     await tester.tap(find.text('退出考试'));
     await _pumpFrames(tester);
     expect(exitCalls, 1);
@@ -621,7 +626,8 @@ void main() {
       AppLifecycleState.paused,
     ]);
     await tester.pump();
-    expect(find.text('已暂停'), findsWidgets);
+    // Frames are disabled while hidden/paused, so the tree is stale
+    // there; paused UI is asserted after returning to resumed below.
     expect(fakePlayer.pauseCalls, 1);
     expect(fakePlayer.resumeCalls, 0);
 
@@ -634,6 +640,7 @@ void main() {
     ]);
     await _pumpFrames(tester);
     expect(find.text('考试已暂停'), findsOneWidget);
+    expect(find.text('已暂停'), findsWidgets);
     await tester.tap(find.text('继续考试'));
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsNothing);
