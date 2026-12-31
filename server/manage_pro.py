@@ -512,6 +512,65 @@ def _cmd_list_bans(store: core.AccountStore, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_whitelist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.whitelist_ip(args.ip, note=args.note)
+    print(f"已加入 IP 白名单（免检并自动解除对应黑名单）：{res['ip_masked'] or res['ip_hash']} (hash={res['ip_hash']}) 备注：{res['note']}")
+    return 0
+
+
+def _cmd_unwhitelist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
+    ok = store.unwhitelist_ip(args.ip)
+    if ok:
+        print("已从 IP 白名单移除")
+        return 0
+    print("未找到该 IP 白名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_whitelist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.whitelist_email(args.email, note=args.note)
+    print(f"已加入邮箱白名单（免检并自动解除对应黑名单）：{res['email_lower']} 备注：{res['note']}")
+    return 0
+
+
+def _cmd_unwhitelist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
+    ok = store.unwhitelist_email(args.email)
+    if ok:
+        print("已从邮箱白名单移除")
+        return 0
+    print("未找到该邮箱白名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_whitelist_user(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.whitelist_user(args.user, note=args.note)
+    print(f"已加入用户白名单（免检多 IP / 多设备限制）：{res['username']} (ID: {res['user_id']}) 备注：{res['note']}")
+    return 0
+
+
+def _cmd_unwhitelist_user(store: core.AccountStore, args: argparse.Namespace) -> int:
+    ok = store.unwhitelist_user(args.user)
+    if ok:
+        print("已从用户白名单移除")
+        return 0
+    print("未找到该用户白名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_list_whitelist(store: core.AccountStore, args: argparse.Namespace) -> int:
+    data = store.list_whitelists(limit=args.limit)
+    print(f"=== 用户白名单 ({len(data['whitelisted_users'])}) ===")
+    for u in data["whitelisted_users"]:
+        print(f"  {u['username'] or '-'} (ID: {u['user_id']})  邮箱={u['email'] or '未绑'}  备注={u['note']}")
+    print(f"=== IP 白名单 ({len(data['ip_whitelist'])}) ===")
+    for i in data["ip_whitelist"]:
+        print(f"  {i['ip_masked'] or i['ip_hash']} (hash={i['ip_hash']})  备注={i['note']}")
+    print(f"=== 邮箱白名单 ({len(data['email_whitelist'])}) ===")
+    for e in data["email_whitelist"]:
+        print(f"  {e['email_lower']}  备注={e['note']}")
+    return 0
+
+
 def _apply_theme_runtime_env() -> None:
     """Sync FEATURED_THEME_FILE from runtime env files when not explicitly set."""
     if os.environ.get("FEATURED_THEME_FILE"):
@@ -912,6 +971,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_lb = sub.add_parser("list-bans", help="列出封禁用户、IP 黑名单与邮箱黑名单")
     p_lb.add_argument("--limit", type=int, default=100)
 
+    p_wl_ip = sub.add_parser("whitelist-ip", help="将 IP 加入全站白名单（优先于黑名单并免检自动封禁）")
+    p_wl_ip.add_argument("--ip", required=True, help="IP 地址")
+    p_wl_ip.add_argument("--note", default="manual_whitelist", help="备注")
+
+    p_uwl_ip = sub.add_parser("unwhitelist-ip", help="将 IP 移出全站白名单")
+    p_uwl_ip.add_argument("--ip", required=True, help="IP 地址或 ip_hash")
+
+    p_wl_em = sub.add_parser("whitelist-email", help="将邮箱加入白名单（优先于黑名单并免检自动拉黑）")
+    p_wl_em.add_argument("--email", required=True, help="邮箱地址")
+    p_wl_em.add_argument("--note", default="manual_whitelist", help="备注")
+
+    p_uwl_em = sub.add_parser("unwhitelist-email", help="将邮箱移出白名单")
+    p_uwl_em.add_argument("--email", required=True, help="邮箱地址")
+
+    p_wl_u = sub.add_parser("whitelist-user", help="将用户加入白名单（免检多 IP/多设备自动封禁）")
+    p_wl_u.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+    p_wl_u.add_argument("--note", default="manual_whitelist", help="备注")
+
+    p_uwl_u = sub.add_parser("unwhitelist-user", help="将用户移出白名单")
+    p_uwl_u.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+
+    p_lwl = sub.add_parser("list-whitelist", help="列出用户、IP 与邮箱白名单")
+    p_lwl.add_argument("--limit", type=int, default=100)
+
     p_set_theme = sub.add_parser("set-theme", help="更新服务端下发的限定主题 JSON")
     p_set_theme.add_argument("--preset", default=None, help="切换到内置主题预设（见 list-themes），无需跑 CI")
     p_set_theme.add_argument("--file", default=None, help="主题 JSON 文件路径（可选，可单独传 --name 等字段做增量修改）")
@@ -1084,6 +1167,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_unblacklist_email(store, args)
         if args.command == "list-bans":
             return _cmd_list_bans(store, args)
+        if args.command == "whitelist-ip":
+            return _cmd_whitelist_ip(store, args)
+        if args.command == "unwhitelist-ip":
+            return _cmd_unwhitelist_ip(store, args)
+        if args.command == "whitelist-email":
+            return _cmd_whitelist_email(store, args)
+        if args.command == "unwhitelist-email":
+            return _cmd_unwhitelist_email(store, args)
+        if args.command == "whitelist-user":
+            return _cmd_whitelist_user(store, args)
+        if args.command == "unwhitelist-user":
+            return _cmd_unwhitelist_user(store, args)
+        if args.command == "list-whitelist":
+            return _cmd_list_whitelist(store, args)
         return 2
     except core.AuthError as exc:
         print(f"错误：{exc}", file=sys.stderr)

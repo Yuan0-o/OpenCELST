@@ -291,6 +291,26 @@ class PreviewEmailsTests(unittest.TestCase):
             self.assertEqual(mp.main(["--db", str(db_path), "unblacklist-ip", "--ip", "203.0.113.99"]), 0)
             self.assertEqual(mp.main(["--db", str(db_path), "unblacklist-email", "--email", "bad@example.com"]), 0)
 
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "whitelist-ip", "--ip", "203.0.113.55", "--note", "school"])
+            self.assertEqual(rc, 0)
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "whitelist-email", "--email", "good@example.com", "--note", "verified"])
+            self.assertEqual(rc, 0)
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "whitelist-user", "--user", "CliBanUser", "--note", "travel"])
+            self.assertEqual(rc, 0)
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = mp.main(["--db", str(db_path), "list-whitelist"])
+            self.assertEqual(rc, 0)
+            wl_out = buf.getvalue()
+            self.assertIn("CliBanUser", wl_out)
+            self.assertIn("good@example.com", wl_out)
+            self.assertIn("school", wl_out)
+            self.assertEqual(mp.main(["--db", str(db_path), "unwhitelist-user", "--user", "CliBanUser"]), 0)
+            self.assertEqual(mp.main(["--db", str(db_path), "unwhitelist-ip", "--ip", "203.0.113.55"]), 0)
+            self.assertEqual(mp.main(["--db", str(db_path), "unwhitelist-email", "--email", "good@example.com"]), 0)
+
     def test_load_runtime_env_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             vault = Path(td) / "secrets.env"

@@ -3258,12 +3258,15 @@ class AuthCoreTests(unittest.TestCase):
                 self.store.record_user_ip_and_check_jump(user_id=uid, ip=same_v6, current_ts=t0 + 100 + idx * 10)
             )
 
-        # Distinct 3rd subnet (already have 10.1.2.0/24 + 2001:db8:abcd::/48) -> still allowed (3 total)
+        # Distinct 3rd & 4th subnets (10.1.2.0/24, 2001:db8:abcd::/48, 203.0.113.0/24, 198.51.100.0/24) -> still allowed (4 total)
         self.assertIsNone(
             self.store.record_user_ip_and_check_jump(user_id=uid, ip="203.0.113.5", current_ts=t0 + 200)
         )
-        # 4th distinct subnet within 30 minutes -> auto ban!
-        ban_ev = self.store.record_user_ip_and_check_jump(user_id=uid, ip="198.51.100.7", current_ts=t0 + 250)
+        self.assertIsNone(
+            self.store.record_user_ip_and_check_jump(user_id=uid, ip="198.51.100.7", current_ts=t0 + 220)
+        )
+        # 5th distinct subnet within 30 minutes -> auto ban!
+        ban_ev = self.store.record_user_ip_and_check_jump(user_id=uid, ip="192.0.2.9", current_ts=t0 + 250)
         self.assertIsNotNone(ban_ev)
         self.assertEqual(ban_ev["user_id"], uid)
         # All sessions across all devices immediately invalidated
@@ -5022,6 +5025,154 @@ class AccountChurnBlacklistTests(unittest.TestCase):
         app_src = (SERVER_DIR / "app.py").read_text(encoding="utf-8")
         self.assertIn("def _require_paper_job_owner(", app_src)
         self.assertGreaterEqual(app_src.count("_require_paper_job_owner("), 5)
+
+    def test_whitelist_crud_precedence_cache_and_exemptions(self) -> None:
+        t0 = 1_760_070_000
+        ip_wl = "203.0.113.88"
+        em_wl = "vip.user@gmail.com"
+        em_alias = "vipuser@googlemail.com"
+
+        # 1. Blacklist then whitelist IP & email -> whitelist clears blacklist and wins precedence
+        self.store.blacklist_ip(ip_wl, reason="test", current_ts=t0)
+        self.store.blacklist_email(em_wl, reason="test", current_ts=t0)
+        self.assertTrue(self.store.is_ip_blacklisted(ip_wl))
+        self.assertTrue(self.store.is_email_blacklisted(em_alias))
+
+        self.store.whitelist_ip(ip_wl, note="campus_nat", current_ts=t0 + 1)
+        self.store.whitelist_email(em_wl, note="verified_owner", current_ts=t0 + 1)
+        self.assertTrue(self.store.is_ip_whitelisted(ip_wl))
+        self.assertFalse(self.store.is_ip_blacklisted(ip_wl))
+        self.assertTrue(self.store.is_email_whitelisted(em_alias))
+        self.assertFalse(self.store.is_email_blacklisted(em_alias))
+
+        # 2. Cross-connection cache invalidation via PRAGMA data_version
+        other_store = ac.AccountStore(self.db_path, secret="test-churn-secret")
+        try:
+            other_ip = "198.51.100.12"
+            self.assertFalse(self.store.is_ip_whitelisted(other_ip))
+            other_store.whitelist_ip(other_ip, note="other_conn", current_ts=t0 + 2)
+            self.assertTrue(self.store.is_ip_whitelisted(other_ip))
+            other_store.unwhitelist_ip(other_ip, current_ts=t0 + 3)
+            self.assertFalse(self.store.is_ip_whitelisted(other_ip))
+        finally:
+            other_store.close()
+
+        # 3. Whitelisted IP and email are exempt from register->delete->register churn auto-blacklist
+        otp1 = self.store.create_email_code(email=em_wl, purpose="bind_signup", ip=ip_wl, current_ts=t0 + 10)
+        u1 = self.store.register_user(
+            username="WlChurnA", password="password1", email=em_wl, email_code=otp1, ip=ip_wl, current_ts=t0 + 11
+        )
+        del_otp = self.store.create_email_code(email=em_wl, purpose="delete_account", user_id=u1["user_id"], current_ts=t0 + 12)
+        self.store.delete_account(user_id=u1["user_id"], password="password1", email_code=del_otp, ip=ip_wl, current_ts=t0 + 13)
+        otp2 = self.store.create_email_code(email=em_alias, purpose="bind_signup", ip=ip_wl, current_ts=t0 + 14)
+        u2 = self.store.register_user(
+            username="WlChurnB", password="password1", email=em_alias, email_code=otp2, ip=ip_wl, current_ts=t0 + 15
+        )
+        self.assertFalse(self.store.is_ip_blacklisted(ip_wl))
+        self.assertFalse(self.store.is_email_blacklisted(em_wl))
+
+        # 4. Whitelisted IP never accumulates ip_ban_strikes
+        for idx in range(6):
+            tmp_u = self.store.register_user(username=f"WlStrike{idx}", password="password1", current_ts=t0 + 20 + idx)
+            res = self.store.ban_user(user_id=tmp_u["user_id"], reason="spam", trigger_ip=ip_wl, current_ts=t0 + 30 + idx)
+            self.assertFalse(res["ip_blacklisted"])
+            self.assertEqual(res["ip_strike_count"], 0)
+        self.assertFalse(self.store.is_ip_blacklisted(ip_wl))
+
+        # 5. User whitelist exempts account from multi-IP & multi-device auto-ban
+        self.store.whitelist_user(u2["user_id"], note="heavy_traveler", current_ts=t0 + 40)
+        self.assertTrue(self.store.is_user_whitelisted(u2["user_id"]))
+        for idx in range(10):
+            self.assertIsNone(
+                self.store.record_user_ip_and_check_jump(
+                    user_id=u2["user_id"],
+                    ip=f"10.{idx + 10}.1.5",
+                    device_id=f"dev-{idx}",
+                    current_ts=t0 + 50 + idx,
+                )
+            )
+        listed = self.store.list_whitelists(limit=20)
+        self.assertEqual(len(listed["whitelisted_users"]), 1)
+        self.assertEqual(len(listed["ip_whitelist"]), 1)
+        self.assertEqual(len(listed["email_whitelist"]), 1)
+
+        self.assertTrue(self.store.unwhitelist_user(u2["user_id"], current_ts=t0 + 70))
+        self.assertTrue(self.store.unwhitelist_ip(ip_wl, current_ts=t0 + 70))
+        self.assertTrue(self.store.unwhitelist_email(em_wl, current_ts=t0 + 70))
+        self.assertFalse(self.store.is_user_whitelisted(u2["user_id"]))
+        self.assertFalse(self.store.is_ip_whitelisted(ip_wl))
+        self.assertFalse(self.store.is_email_whitelisted(em_wl))
+
+    def test_lenient_24h_ip_and_device_share_defense_and_whitelist_routes(self) -> None:
+        t0 = 1_760_080_000
+        # A. 24h multi-IP: 7 distinct subnets spread >30m apart stay normal, 8th triggers ban
+        u_ip = self.store.register_user(username="DailyIpUser", password="password1", current_ts=t0)
+        for idx in range(7):
+            self.assertIsNone(
+                self.store.record_user_ip_and_check_jump(
+                    user_id=u_ip["user_id"],
+                    ip=f"203.{idx + 1}.5.10",
+                    current_ts=t0 + idx * 3600,
+                )
+            )
+        ban_daily = self.store.record_user_ip_and_check_jump(
+            user_id=u_ip["user_id"],
+            ip="203.99.5.10",
+            current_ts=t0 + 7 * 3600,
+        )
+        self.assertIsNotNone(ban_daily)
+        self.assertEqual(ban_daily["actor"], "system:ip_daily")
+
+        # B. 24h multi-device: UA version updates collapse to the same device; 4 distinct devices normal; 5th bans
+        u_dev = self.store.register_user(username="DeviceUser", password="password1", current_ts=t0)
+        uas_four_devices = [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",  # same device
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Edg/130.0",
+        ]
+        for idx, ua in enumerate(uas_four_devices):
+            self.assertIsNone(
+                self.store.record_user_ip_and_check_jump(
+                    user_id=u_dev["user_id"],
+                    ip="10.0.1.5",
+                    ua=ua,
+                    current_ts=t0 + idx * 120,
+                )
+            )
+        # 5th distinct device (iPad Safari) triggers ban
+        ban_dev = self.store.record_user_ip_and_check_jump(
+            user_id=u_dev["user_id"],
+            ip="10.0.1.5",
+            ua="Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1",
+            current_ts=t0 + 900,
+        )
+        self.assertIsNotNone(ban_dev)
+        self.assertEqual(ban_dev["actor"], "system:device_share")
+
+        # Unbanning clears user_device_activity
+        self.store.unban_user(user_id=u_dev["user_id"], current_ts=t0 + 1000)
+        with self.store._lock:
+            cnt = self.store._conn.execute(
+                "SELECT COUNT(*) FROM user_device_activity WHERE user_id = ?",
+                (u_dev["user_id"],),
+            ).fetchone()[0]
+        self.assertEqual(cnt, 0)
+
+        # C. Route wiring check in auth.py
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        for needle in (
+            "/api/admin/whitelist",
+            "/api/admin/whitelist/ip",
+            "/api/admin/whitelist/ip/remove",
+            "/api/admin/whitelist/email",
+            "/api/admin/whitelist/email/remove",
+            "/api/admin/whitelist/user",
+            "/api/admin/whitelist/user/remove",
+            'device_id=request.headers.get("x-device-id", "")',
+        ):
+            self.assertIn(needle, auth_src)
 
 
 if __name__ == "__main__":

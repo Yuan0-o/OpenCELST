@@ -53,7 +53,11 @@ SESSION_REVOKED_PASSWORD_RESET_MSG = "账号密码已重置，当前设备的旧
 SESSION_REVOKED_PASSWORD_CHANGE_MSG = "账号密码已在其他设备修改，当前设备的旧登录态已自动失效，请使用新密码重新登录"
 SUPPORT_APPEAL_EMAIL = "support@opencelst.cv"
 IP_JUMP_WINDOW_SEC = 1800  # 30 分钟
-IP_JUMP_BAN_DISTINCT_BUCKETS = 4  # 30 分钟内 4 个不同 /24 或 /48 网络段触发封禁
+IP_JUMP_BAN_DISTINCT_BUCKETS = 5  # 30 分钟内 4 个不同 /24 或 /48 网络段内算正常，第 5 个触发封禁
+IP_DAILY_WINDOW_SEC = 24 * 3600  # 24 小时宽松多 IP 窗口
+IP_DAILY_BAN_DISTINCT_BUCKETS = 8  # 24 小时内 7 个不同 /24 或 /48 网络段内算正常，第 8 个触发封禁
+DEVICE_SHARE_WINDOW_SEC = 24 * 3600  # 24 小时多设备窗口
+DEVICE_SHARE_BAN_DISTINCT = 5  # 24 小时内 4 台设备内算正常，第 5 台触发封禁
 IP_BLACKLIST_BAN_THRESHOLD = 5  # 同一 IP 封禁满 5 个账号自动全站拉黑
 ACCOUNT_CHURN_WINDOW_SEC = 24 * 3600  # 注册→注销→再注册 恶意循环检测时间窗（默认 24 小时）
 ACCOUNT_CHURN_RETENTION_SEC = 7 * 86400  # 账号生命周期事件保留时长
@@ -61,6 +65,73 @@ ACCOUNT_CHURN_REASON = "短时间内恶意注册注销后再次注册"
 EMAIL_BLACKLISTED_MSG = "该邮箱已加入黑名单，无法用于注册或绑定"
 IP_BLACKLISTED_MSG = f"当前 IP 已被全站禁止访问，如有异议请发送邮件至 {SUPPORT_APPEAL_EMAIL} 申请人工审核"
 ACCOUNT_CHURN_BLACKLISTED_MSG = f"检测到同一 IP 或邮箱在短时间内频繁注册并注销账号，当前已禁止注册、登录及访问官网。如有异议请发送邮件至 {SUPPORT_APPEAL_EMAIL} 申请人工审核"
+
+
+def _parse_threshold_env(key: str, default: int, *, min_val: int) -> int:
+    raw = str(os.environ.get(key, "") or "").strip()
+    if raw:
+        try:
+            return max(min_val, int(raw))
+        except ValueError:
+            pass
+    return default
+
+
+def _ip_jump_ban_threshold() -> int:
+    return _parse_threshold_env("IP_JUMP_BAN_DISTINCT_BUCKETS", IP_JUMP_BAN_DISTINCT_BUCKETS, min_val=2)
+
+
+def _ip_daily_ban_threshold() -> int:
+    return _parse_threshold_env("IP_DAILY_BAN_DISTINCT_BUCKETS", IP_DAILY_BAN_DISTINCT_BUCKETS, min_val=3)
+
+
+def _device_share_ban_threshold() -> int:
+    return _parse_threshold_env("DEVICE_SHARE_BAN_DISTINCT", DEVICE_SHARE_BAN_DISTINCT, min_val=2)
+
+
+def normalize_device_fingerprint(ua: str = "", device_id: str = "", secret: str = "") -> tuple[str, str]:
+    """生成宽松且耐升级的设备指纹（忽略 App/浏览器版本号，避免升级软件误判为新设备）。"""
+    clean_id = str(device_id or "").strip()[:128]
+    if clean_id:
+        label = f"id:{clean_id[:16]}"
+        dev_hash = hashlib.sha256(f"{secret}:devid:{clean_id}".encode("utf-8")).hexdigest()[:24]
+        return dev_hash, label
+    raw_ua = str(ua or "").strip().lower()
+    if not raw_ua:
+        return "", ""
+    if "ipad" in raw_ua:
+        os_name = "ipados"
+    elif "iphone" in raw_ua or "ipod" in raw_ua:
+        os_name = "ios"
+    elif "android" in raw_ua:
+        os_name = "android"
+    elif "windows" in raw_ua:
+        os_name = "windows"
+    elif "mac os" in raw_ua or "macintosh" in raw_ua or "darwin" in raw_ua:
+        os_name = "macos"
+    elif "linux" in raw_ua:
+        os_name = "linux"
+    else:
+        os_name = "other"
+
+    if "dart/" in raw_ua or "opencelst" in raw_ua:
+        client_name = "opencelst-app"
+    elif "edg/" in raw_ua or "edga/" in raw_ua or "edgios/" in raw_ua:
+        client_name = "edge"
+    elif "firefox/" in raw_ua or "fxios/" in raw_ua:
+        client_name = "firefox"
+    elif "chrome/" in raw_ua or "crios/" in raw_ua:
+        client_name = "chrome"
+    elif "safari/" in raw_ua:
+        client_name = "safari"
+    elif "webview" in raw_ua or "; wv)" in raw_ua:
+        client_name = "webview"
+    else:
+        client_name = "other"
+
+    label = f"{os_name}:{client_name}"
+    dev_hash = hashlib.sha256(f"{secret}:devua:{label}".encode("utf-8")).hexdigest()[:24]
+    return dev_hash, label
 
 
 def _account_churn_window_sec() -> int:
@@ -3553,6 +3624,9 @@ class AccountStore:
         self._ip_blacklist_cache: set[str] = set()
         self._ip_blacklist_loaded_at: float = 0.0
         self._ip_blacklist_data_version: Optional[int] = None
+        self._ip_whitelist_cache: set[str] = set()
+        self._ip_whitelist_loaded_at: float = 0.0
+        self._ip_whitelist_data_version: Optional[int] = None
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
         self._conn.row_factory = sqlite3.Row
         try:
@@ -3561,6 +3635,7 @@ class AccountStore:
             pass
         self._init_schema()
         self._refresh_ip_blacklist_cache_locked(force=True)
+        self._refresh_ip_whitelist_cache_locked(force=True)
 
     def close(self) -> None:
         with self._lock:
@@ -3806,6 +3881,37 @@ class AccountStore:
                     seen_at INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_user_ip_act_user_time ON user_ip_activity(user_id, seen_at DESC);
+
+                CREATE TABLE IF NOT EXISTS user_device_activity (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    device_hash TEXT NOT NULL,
+                    device_label TEXT NOT NULL DEFAULT '',
+                    ip_bucket TEXT NOT NULL DEFAULT '',
+                    seen_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_dev_act_user_time ON user_device_activity(user_id, seen_at DESC);
+
+                CREATE TABLE IF NOT EXISTS ip_whitelist (
+                    ip_hash TEXT PRIMARY KEY,
+                    ip_masked TEXT NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS email_whitelist (
+                    email_lower TEXT PRIMARY KEY,
+                    email_canonical TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_email_whitelist_canon ON email_whitelist(email_canonical);
+
+                CREATE TABLE IF NOT EXISTS user_whitelist (
+                    user_id TEXT PRIMARY KEY,
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS ip_ban_strikes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5826,6 +5932,8 @@ class AccountStore:
                 (uid, uid),
             )
             self._conn.execute("DELETE FROM user_ip_activity WHERE user_id = ?", (uid,))
+            self._conn.execute("DELETE FROM user_device_activity WHERE user_id = ?", (uid,))
+            self._conn.execute("DELETE FROM user_whitelist WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM pro_redeem_code_uses WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM email_codes WHERE user_id = ?", (uid,))
             last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
@@ -7061,12 +7169,14 @@ class AccountStore:
         masked = mask_ip_for_log(ip) if ip_valid else ""
         em_lower = str(clean_email or "").strip().lower()
         em_canon = canonicalize_email(em_lower) if em_lower else ""
+        ip_whitelisted = ip_valid and self._is_ip_whitelisted_locked(ip)
+        email_whitelisted = bool(em_lower) and self._is_email_whitelisted_locked(em_lower)
 
         ip_churn = False
         email_churn = False
         related_emails: list[str] = []
 
-        if ip_valid:
+        if ip_valid and not ip_whitelisted:
             ip_rows = self._conn.execute(
                 """
                 SELECT event_type, email_lower FROM account_lifecycle_events
@@ -7079,10 +7189,10 @@ class AccountStore:
                 ip_churn = True
                 for r in ip_rows:
                     rel = str(r["email_lower"] or "").strip().lower()
-                    if rel and rel not in related_emails:
+                    if rel and rel not in related_emails and not self._is_email_whitelisted_locked(rel):
                         related_emails.append(rel)
 
-        if em_canon:
+        if em_canon and not email_whitelisted:
             em_rows = self._conn.execute(
                 """
                 SELECT event_type FROM account_lifecycle_events
@@ -7098,7 +7208,7 @@ class AccountStore:
             return
 
         ip_blacklisted_applied = False
-        if ip_valid:
+        if ip_valid and not ip_whitelisted:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO ip_blacklist (ip_hash, ip_masked, reason, banned_count, created_at, expires_at)
@@ -7107,7 +7217,8 @@ class AccountStore:
                 (iph, masked, ACCOUNT_CHURN_REASON, int(current_ts)),
             )
             ip_blacklisted_applied = True
-        if em_lower:
+        email_blacklisted_applied = False
+        if em_lower and not email_whitelisted:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO email_blacklist (email_lower, email_canonical, reason, source_user_id, created_at)
@@ -7115,7 +7226,10 @@ class AccountStore:
                 """,
                 (em_lower, em_canon, ACCOUNT_CHURN_REASON, int(current_ts)),
             )
+            email_blacklisted_applied = True
         for rel_em in related_emails:
+            if self._is_email_whitelisted_locked(rel_em):
+                continue
             rel_canon = canonicalize_email(rel_em)
             self._conn.execute(
                 """
@@ -7127,7 +7241,7 @@ class AccountStore:
         self._audit_locked(
             "account_churn_blacklisted",
             ip_hash=iph or None,
-            detail=f"ip_churn={ip_churn} email_churn={email_churn} ip_bl={ip_blacklisted_applied} email_bl={bool(em_lower)}",
+            detail=f"ip_churn={ip_churn} email_churn={email_churn} ip_bl={ip_blacklisted_applied} email_bl={email_blacklisted_applied}",
             current_ts=int(current_ts),
         )
         self._conn.commit()
@@ -7136,7 +7250,7 @@ class AccountStore:
 
         notify_emails: list[str] = []
         seen_canon: set[str] = set()
-        for cand in ([em_lower] if em_lower else []) + related_emails:
+        for cand in ([em_lower] if email_blacklisted_applied else []) + related_emails:
             c_low = str(cand or "").strip().lower()
             if not c_low or "@" not in c_low:
                 continue
@@ -7149,7 +7263,7 @@ class AccountStore:
         extra: dict[str, Any] = {
             "churn_blacklisted": True,
             "ip_blacklisted": ip_blacklisted_applied,
-            "email_blacklisted": bool(em_lower),
+            "email_blacklisted": email_blacklisted_applied,
             "ip_masked": masked,
             "notify_emails": notify_emails,
             "blacklisted_at": int(current_ts),
@@ -7193,12 +7307,272 @@ class AccountStore:
         self._ip_blacklist_loaded_at = now_m
         self._ip_blacklist_data_version = data_ver
 
+    def _refresh_ip_whitelist_cache_locked(self, *, force: bool = False) -> None:
+        now_m = time.monotonic()
+        dv_row = self._conn.execute("PRAGMA data_version").fetchone()
+        data_ver = int(dv_row[0]) if dv_row is not None else 0
+        if (
+            not force
+            and data_ver == self._ip_whitelist_data_version
+            and (now_m - self._ip_whitelist_loaded_at) < 30.0
+        ):
+            return
+        rows = self._conn.execute("SELECT ip_hash FROM ip_whitelist").fetchall()
+        self._ip_whitelist_cache = {str(r["ip_hash"]) for r in rows if r["ip_hash"]}
+        self._ip_whitelist_loaded_at = now_m
+        self._ip_whitelist_data_version = data_ver
+
+    def _is_ip_whitelisted_locked(self, ip_or_hash: str) -> bool:
+        raw = str(ip_or_hash or "").strip()
+        if not raw or raw.lower() in ("unknown", "testclient"):
+            return False
+        self._refresh_ip_whitelist_cache_locked()
+        iph = hash_ip(raw, self.secret)
+        return iph in self._ip_whitelist_cache or raw in self._ip_whitelist_cache
+
+    def is_ip_whitelisted(self, ip: str) -> bool:
+        raw = str(ip or "").strip()
+        if not raw or raw.lower() in ("unknown", "testclient"):
+            return False
+        with self._lock:
+            return self._is_ip_whitelisted_locked(raw)
+
+    def whitelist_ip(
+        self,
+        ip: str,
+        *,
+        note: str = "manual_whitelist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        raw = str(ip or "").strip()
+        if not raw:
+            raise AuthError("请提供有效 IP 地址")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        iph = hash_ip(raw, self.secret)
+        masked = mask_ip_for_log(raw)
+        clean_note = str(note or "manual_whitelist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO ip_whitelist (ip_hash, ip_masked, note, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (iph, masked, clean_note, ts),
+            )
+            self._conn.execute("DELETE FROM ip_blacklist WHERE ip_hash = ? OR ip_hash = ?", (iph, raw))
+            self._conn.execute("DELETE FROM account_lifecycle_events WHERE ip_hash = ? OR ip_hash = ?", (iph, raw))
+            self._audit_locked("ip_whitelisted", ip_hash=iph, detail=f"{masked} {clean_note}", current_ts=ts)
+            self._conn.commit()
+            self._refresh_ip_whitelist_cache_locked(force=True)
+            self._refresh_ip_blacklist_cache_locked(force=True)
+        return {"ip_hash": iph, "ip_masked": masked, "note": clean_note, "created_at": ts}
+
+    def unwhitelist_ip(self, ip_or_hash: str, *, current_ts: Optional[int] = None) -> bool:
+        raw = str(ip_or_hash or "").strip()
+        if not raw:
+            raise AuthError("请提供 IP 地址或 ip_hash")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        iph = hash_ip(raw, self.secret)
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM ip_whitelist WHERE ip_hash = ? OR ip_hash = ?",
+                (iph, raw),
+            )
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("ip_unwhitelisted", ip_hash=iph, detail=raw[:64], current_ts=ts)
+            self._conn.commit()
+            self._refresh_ip_whitelist_cache_locked(force=True)
+        return removed
+
+    def _is_email_whitelisted_locked(self, email_lower: str) -> bool:
+        clean = str(email_lower or "").strip().lower()
+        if not clean:
+            return False
+        canon = canonicalize_email(clean)
+        row = self._conn.execute(
+            "SELECT 1 FROM email_whitelist WHERE email_canonical = ? OR email_lower = ?",
+            (canon, clean),
+        ).fetchone()
+        return row is not None
+
+    def is_email_whitelisted(self, email: str) -> bool:
+        clean = str(email or "").strip().lower()
+        if not clean:
+            return False
+        with self._lock:
+            return self._is_email_whitelisted_locked(clean)
+
+    def whitelist_email(
+        self,
+        email: str,
+        *,
+        note: str = "manual_whitelist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        clean = str(email or "").strip().lower()
+        if not clean or "@" not in clean:
+            raise AuthError("请提供有效邮箱地址")
+        canon = canonicalize_email(clean)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_note = str(note or "manual_whitelist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO email_whitelist (email_lower, email_canonical, note, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (clean, canon, clean_note, ts),
+            )
+            self._conn.execute(
+                "DELETE FROM email_blacklist WHERE email_canonical = ? OR email_lower = ?",
+                (canon, clean),
+            )
+            self._conn.execute(
+                "DELETE FROM account_lifecycle_events WHERE email_canonical = ? OR email_lower = ?",
+                (canon, clean),
+            )
+            self._audit_locked("email_whitelisted", detail=clean_note, current_ts=ts)
+            self._conn.commit()
+        return {"email_lower": clean, "email_canonical": canon, "note": clean_note, "created_at": ts}
+
+    def unwhitelist_email(self, email: str, *, current_ts: Optional[int] = None) -> bool:
+        clean = str(email or "").strip().lower()
+        if not clean:
+            raise AuthError("请提供邮箱地址")
+        canon = canonicalize_email(clean)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM email_whitelist WHERE email_canonical = ? OR email_lower = ?",
+                (canon, clean),
+            )
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("email_unwhitelisted", detail="manual", current_ts=ts)
+            self._conn.commit()
+        return removed
+
+    def _is_user_whitelisted_locked(self, user_id: str) -> bool:
+        uid = str(user_id or "").strip()
+        if not uid:
+            return False
+        row = self._conn.execute(
+            "SELECT 1 FROM user_whitelist WHERE user_id = ?",
+            (uid,),
+        ).fetchone()
+        return row is not None
+
+    def is_user_whitelisted(self, user_id: str) -> bool:
+        with self._lock:
+            return self._is_user_whitelisted_locked(user_id)
+
+    def whitelist_user(
+        self,
+        identifier: str,
+        *,
+        note: str = "manual_whitelist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_note = str(note or "manual_whitelist").strip()[:200]
+        with self._lock:
+            user = self.find_user_by_identifier(identifier)
+            if not user:
+                raise AuthError("未找到指定用户", status_code=404)
+            uid = str(user["user_id"])
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO user_whitelist (user_id, note, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (uid, clean_note, ts),
+            )
+            self._audit_locked("user_whitelisted", user_id=uid, detail=clean_note, current_ts=ts)
+            self._conn.commit()
+            return {
+                "user_id": uid,
+                "username": str(user["username"]),
+                "email": user["email"] or None,
+                "note": clean_note,
+                "created_at": ts,
+            }
+
+    def unwhitelist_user(self, identifier: str, *, current_ts: Optional[int] = None) -> bool:
+        raw = str(identifier or "").strip()
+        if not raw:
+            raise AuthError("请提供用户名、ID 或邮箱")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            user = self.find_user_by_identifier(raw)
+            uid = str(user["user_id"]) if user else raw
+            cur = self._conn.execute("DELETE FROM user_whitelist WHERE user_id = ?", (uid,))
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("user_unwhitelisted", user_id=uid, detail="manual", current_ts=ts)
+            self._conn.commit()
+        return removed
+
+    def list_whitelists(self, *, limit: int = 100) -> dict[str, list[dict[str, Any]]]:
+        lim = max(1, min(int(limit), 500))
+        with self._lock:
+            whitelisted_users = [
+                {
+                    "user_id": str(r["user_id"]),
+                    "username": str(r["username"] or ""),
+                    "email": r["email"],
+                    "note": str(r["note"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    """
+                    SELECT w.user_id, u.username, u.email, w.note, w.created_at
+                    FROM user_whitelist w
+                    LEFT JOIN users u ON u.user_id = w.user_id
+                    ORDER BY w.created_at DESC
+                    LIMIT ?
+                    """,
+                    (lim,),
+                ).fetchall()
+            ]
+            ip_wl = [
+                {
+                    "ip_hash": str(r["ip_hash"]),
+                    "ip_masked": str(r["ip_masked"] or ""),
+                    "note": str(r["note"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT ip_hash, ip_masked, note, created_at FROM ip_whitelist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+            email_wl = [
+                {
+                    "email_lower": str(r["email_lower"]),
+                    "note": str(r["note"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT email_lower, note, created_at FROM email_whitelist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+        return {
+            "whitelisted_users": whitelisted_users,
+            "ip_whitelist": ip_wl,
+            "email_whitelist": email_wl,
+        }
+
     def is_ip_blacklisted(self, ip: str) -> bool:
         raw = str(ip or "").strip()
         if not raw or raw.lower() in ("unknown", "testclient"):
             return False
         iph = hash_ip(raw, self.secret)
         with self._lock:
+            self._refresh_ip_whitelist_cache_locked()
+            if iph in self._ip_whitelist_cache:
+                return False
             self._refresh_ip_blacklist_cache_locked()
             return iph in self._ip_blacklist_cache
 
@@ -7255,6 +7629,8 @@ class AccountStore:
     def _is_email_blacklisted_locked(self, email_lower: str) -> bool:
         clean = str(email_lower or "").strip().lower()
         if not clean:
+            return False
+        if self._is_email_whitelisted_locked(clean):
             return False
         canon = canonicalize_email(clean)
         row = self._conn.execute(
@@ -7367,7 +7743,7 @@ class AccountStore:
                 "UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL",
                 (ts, SESSION_REVOKED_REASON_BANNED, uid),
             )
-            if trigger_ip_hash:
+            if trigger_ip_hash and not self._is_ip_whitelisted_locked(trigger_ip_hash):
                 self._conn.execute(
                     """
                     INSERT OR IGNORE INTO ip_ban_strikes (ip_hash, ip_masked, user_id, reason, created_at)
@@ -7446,6 +7822,7 @@ class AccountStore:
                 (ts, uid),
             )
             self._conn.execute("DELETE FROM user_ip_activity WHERE user_id = ?", (uid,))
+            self._conn.execute("DELETE FROM user_device_activity WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM ip_ban_strikes WHERE user_id = ?", (uid,))
             lifted_ips: list[str] = []
             for iph in affected_ips:
@@ -7479,17 +7856,33 @@ class AccountStore:
         *,
         user_id: str,
         ip: str,
+        ua: str = "",
+        device_id: str = "",
         current_ts: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:
-        """记录用户网络段并检测 30 分钟内是否跨 >= 4 个不同 /24(IPv4) 或 /48(IPv6) 网络段。"""
-        if os.environ.get("IP_JUMP_BAN_ENABLED", "1").strip().lower() in ("0", "false", "no", "off"):
-            return None
+        """记录用户网络段与设备活动，执行宽松的一人一号检测（白名单与测试账号免检）。"""
+        ip_jump_enabled = os.environ.get("IP_JUMP_BAN_ENABLED", "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
+        device_share_enabled = os.environ.get("DEVICE_SHARE_BAN_ENABLED", "1").strip().lower() not in (
+            "0",
+            "false",
+            "no",
+            "off",
+        )
         bucket = normalize_ip_bucket(ip)
-        if not bucket:
+        dev_hash, dev_label = normalize_device_fingerprint(ua=ua, device_id=device_id, secret=self.secret)
+        if not bucket and not dev_hash:
             return None
         ts = now_ts() if current_ts is None else int(current_ts)
         uid = str(user_id)
-        iph = hash_ip(ip, self.secret)
+        iph = hash_ip(ip, self.secret) if bucket else ""
+        distinct_30m = 0
+        distinct_24h = 0
+        distinct_devices_24h = 0
         with self._lock:
             user = self._conn.execute(
                 "SELECT user_id, username, banned_at FROM users WHERE user_id = ?",
@@ -7499,42 +7892,101 @@ class AccountStore:
                 return None
             if str(user["username"] or "") in PERMANENT_PRO_USERNAMES:
                 return None
-            recent_same = self._conn.execute(
-                """
-                SELECT 1 FROM user_ip_activity
-                WHERE user_id = ? AND ip_bucket = ? AND seen_at >= ?
-                LIMIT 1
-                """,
-                (uid, bucket, ts - 60),
-            ).fetchone()
-            if not recent_same:
-                self._conn.execute(
+            if self._is_user_whitelisted_locked(uid):
+                return None
+            if ip and self._is_ip_whitelisted_locked(ip):
+                return None
+            if ip_jump_enabled and bucket:
+                recent_same = self._conn.execute(
                     """
-                    INSERT INTO user_ip_activity (user_id, ip_bucket, ip_hash, seen_at)
-                    VALUES (?, ?, ?, ?)
+                    SELECT 1 FROM user_ip_activity
+                    WHERE user_id = ? AND ip_bucket = ? AND seen_at >= ?
+                    LIMIT 1
                     """,
-                    (uid, bucket, iph, ts),
-                )
-                # 清理 24 小时前旧记录
-                self._conn.execute(
-                    "DELETE FROM user_ip_activity WHERE seen_at < ?",
-                    (ts - 86400,),
-                )
-            cnt_row = self._conn.execute(
-                """
-                SELECT COUNT(DISTINCT ip_bucket) AS c
-                FROM user_ip_activity
-                WHERE user_id = ? AND seen_at >= ?
-                """,
-                (uid, ts - IP_JUMP_WINDOW_SEC),
-            ).fetchone()
-            distinct_cnt = int(cnt_row["c"] if cnt_row else 0)
+                    (uid, bucket, ts - 60),
+                ).fetchone()
+                if not recent_same:
+                    self._conn.execute(
+                        """
+                        INSERT INTO user_ip_activity (user_id, ip_bucket, ip_hash, seen_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (uid, bucket, iph, ts),
+                    )
+                    self._conn.execute(
+                        "DELETE FROM user_ip_activity WHERE seen_at < ?",
+                        (ts - IP_DAILY_WINDOW_SEC,),
+                    )
+                cnt_30m = self._conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT ip_bucket) AS c
+                    FROM user_ip_activity
+                    WHERE user_id = ? AND seen_at >= ?
+                    """,
+                    (uid, ts - IP_JUMP_WINDOW_SEC),
+                ).fetchone()
+                distinct_30m = int(cnt_30m["c"] if cnt_30m else 0)
+                cnt_24h = self._conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT ip_bucket) AS c
+                    FROM user_ip_activity
+                    WHERE user_id = ? AND seen_at >= ?
+                    """,
+                    (uid, ts - IP_DAILY_WINDOW_SEC),
+                ).fetchone()
+                distinct_24h = int(cnt_24h["c"] if cnt_24h else 0)
+            if device_share_enabled and dev_hash:
+                recent_dev = self._conn.execute(
+                    """
+                    SELECT 1 FROM user_device_activity
+                    WHERE user_id = ? AND device_hash = ? AND seen_at >= ?
+                    LIMIT 1
+                    """,
+                    (uid, dev_hash, ts - 60),
+                ).fetchone()
+                if not recent_dev:
+                    self._conn.execute(
+                        """
+                        INSERT INTO user_device_activity (user_id, device_hash, device_label, ip_bucket, seen_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (uid, dev_hash, dev_label, bucket, ts),
+                    )
+                    self._conn.execute(
+                        "DELETE FROM user_device_activity WHERE seen_at < ?",
+                        (ts - DEVICE_SHARE_WINDOW_SEC,),
+                    )
+                dev_cnt = self._conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT device_hash) AS c
+                    FROM user_device_activity
+                    WHERE user_id = ? AND seen_at >= ?
+                    """,
+                    (uid, ts - DEVICE_SHARE_WINDOW_SEC),
+                ).fetchone()
+                distinct_devices_24h = int(dev_cnt["c"] if dev_cnt else 0)
             self._conn.commit()
-        if distinct_cnt >= IP_JUMP_BAN_DISTINCT_BUCKETS:
+        if ip_jump_enabled and distinct_30m >= _ip_jump_ban_threshold():
             return self.ban_user(
                 user_id=uid,
-                reason=f"30 分钟内检测到 {distinct_cnt} 个不同网络环境频繁切换，疑似多人共享账号",
+                reason="检测到短时间内在多个不同网络环境频繁切换，疑似多人共享账号",
                 actor="system:ip_jump",
+                trigger_ip=ip,
+                current_ts=ts,
+            )
+        if ip_jump_enabled and distinct_24h >= _ip_daily_ban_threshold():
+            return self.ban_user(
+                user_id=uid,
+                reason="检测到单日内在过多不同网络环境登录使用，疑似多人共享账号",
+                actor="system:ip_daily",
+                trigger_ip=ip,
+                current_ts=ts,
+            )
+        if device_share_enabled and distinct_devices_24h >= _device_share_ban_threshold():
+            return self.ban_user(
+                user_id=uid,
+                reason="检测到短期内在过多不同设备上登录使用，疑似多人共享账号",
+                actor="system:device_share",
                 trigger_ip=ip,
                 current_ts=ts,
             )
@@ -7610,6 +8062,8 @@ class AccountStore:
             "exam_attempts": 0,
             "exam_records": 0,
             "user_ip_activity": 0,
+            "user_device_activity": 0,
+            "user_whitelist": 0,
             "invite_codes": 0,
             "pro_redeem_code_uses": 0,
             "email_codes_orphan": 0,
@@ -7636,6 +8090,8 @@ class AccountStore:
                 ("exam_attempts", "DELETE FROM exam_attempts WHERE user_id NOT IN (SELECT user_id FROM users)"),
                 ("exam_records", "DELETE FROM exam_records WHERE user_id NOT IN (SELECT user_id FROM users)"),
                 ("user_ip_activity", "DELETE FROM user_ip_activity WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("user_device_activity", "DELETE FROM user_device_activity WHERE user_id NOT IN (SELECT user_id FROM users)"),
+                ("user_whitelist", "DELETE FROM user_whitelist WHERE user_id NOT IN (SELECT user_id FROM users)"),
                 ("invite_codes", "DELETE FROM invite_codes WHERE owner_user_id NOT IN (SELECT user_id FROM users)"),
                 ("pro_redeem_code_uses", "DELETE FROM pro_redeem_code_uses WHERE user_id NOT IN (SELECT user_id FROM users)"),
                 ("email_codes_orphan", "DELETE FROM email_codes WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT user_id FROM users)"),

@@ -7,9 +7,9 @@ import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 
-/// Five-page horizontal swipeable onboarding shown once after registration:
-/// 1. 品牌初衷  2. 开源条款 (Full MIT License)  3. 隐私政策  4. 账号邮箱与风险提示  5. 好友邀请
-/// Swiping right past the fifth page enters the Home screen.
+/// Six-page horizontal swipeable onboarding shown once after registration:
+/// 1. 品牌初衷  2. 开源条款 (Full MIT License)  3. 隐私政策  4. 账号邮箱与风险提示  5. 好友邀请  6. 用户协议
+/// Swiping right past the sixth page enters the Home screen.
 class WelcomeOnboardingScreen extends StatefulWidget {
   final String username;
   final VoidCallback onContinue;
@@ -27,7 +27,7 @@ class WelcomeOnboardingScreen extends StatefulWidget {
 
 class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
     with SingleTickerProviderStateMixin {
-  static const int _kContentPages = 5;
+  static const int _kContentPages = 6;
 
   final PageController _pageController = PageController();
   late final AnimationController _animCtrl = AnimationController(
@@ -185,7 +185,8 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
                         1 => _buildLicensePage(p, disableAnim),
                         2 => _buildPrivacyPage(p, disableAnim),
                         3 => _buildRiskPage(p, disableAnim),
-                        _ => _buildInvitePage(p, disableAnim),
+                        4 => _buildInvitePage(p, disableAnim),
+                        _ => _buildAgreementPage(p, disableAnim),
                       };
                     },
                   ),
@@ -563,13 +564,51 @@ class _WelcomeOnboardingScreenState extends State<WelcomeOnboardingScreen>
           '兑换券通过邮箱自动创建并发送',
           '条件达成后，两张独立的一次性兑换券会分别自动发送至你们各自绑定的邮箱。查收邮件后，前往「账号 · OpenCELST Premium」输入兑换码即可立即激活；除特殊说明外，会员天数均可自动叠加。',
         ),
+      ],
+    );
+  }
+
+  Widget _buildAgreementPage(CelstPalette p, bool disableAnim) {
+    return _pageFrame(
+      p: p,
+      icon: Icons.gavel_rounded,
+      gradientColors: [p.purple, p.indigo],
+      badge: 'USER AGREEMENT',
+      title: '用户协议',
+      subtitle: '继续使用 OpenCELST 即代表你认同并遵守以下规范，共同维护稳定、公平的学习环境。',
+      sections: [
+        _paragraph(
+          p,
+          '一人一号 · 禁止共享与转借',
+          '每个账号仅限本人独立注册与日常学习使用。请勿将个人账号出借、出租、出售或共享给他人，也不要通过批量注册或反复注册注销等方式滥用平台资源与活动权益。',
+        ),
+        _paragraph(
+          p,
+          '禁止逆向与未授权破解',
+          '本项目虽以 MIT 协议开源代码，但严禁对 OpenCELST 在线服务、官方安装包、接口协议或安全校验逻辑进行恶意逆向分析、篡改绕过会员与配额校验，或窃取服务密钥。',
+        ),
+        _paragraph(
+          p,
+          '禁止攻击与破坏平台运行',
+          '严禁使用自动化脚本、爬虫、批量压测、伪造请求、恶意接口调用或其他破坏性手段干扰服务器、题库存储、邮件通道及官网的正常运转，不得影响其他同学的学习体验。',
+        ),
+        _paragraph(
+          p,
+          '合规内容与合理使用',
+          '在 AI 助手对话、自定义出题与社区反馈中，请遵守法律法规与公序良俗，不发布违法违规、侵权或垃圾内容，合理使用在线评测与出卷资源。',
+        ),
+        _paragraph(
+          p,
+          '违规处理与申诉说明',
+          '若存在违反本协议的行为，平台有权视情况采取限制服务、终止访问或封禁账号等处理措施。如有异议，请通过官方支持邮箱 support@opencelst.cv 联系人工核查。',
+        ),
         const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
           child: GlassButton(
             variant: GlassButtonVariant.filled,
             onPressed: _finish,
-            child: const Text('已知晓，进入首页'),
+            child: const Text('同意协议，进入首页'),
           ),
         ),
       ],
@@ -596,13 +635,15 @@ class _OnboardingMotionPainter extends CustomPainter {
       1 => palette.teal,
       2 => palette.green,
       3 => palette.orange,
-      _ => palette.pink,
+      4 => palette.pink,
+      _ => palette.purple,
     };
     final secondary = switch (pageIndex) {
       0 => palette.indigo,
       1 => palette.accent,
       2 => palette.teal,
       3 => palette.accent,
+      4 => palette.indigo,
       _ => palette.indigo,
     };
 
@@ -702,7 +743,7 @@ class _OnboardingMotionPainter extends CustomPainter {
           Offset(sweep + 120, size.height),
           paint,
         );
-      default:
+      case 4:
         // Twin orbiting circles connected by a gentle arc (friendship motif)
         final center = Offset(size.width * 0.5, size.height * 0.48);
         final spread = size.shortestSide * 0.19;
@@ -753,6 +794,21 @@ class _OnboardingMotionPainter extends CustomPainter {
           4.5,
           Paint()..color = secondary.withValues(alpha: 0.28),
         );
+      default:
+        // Balanced concentric geometric rings (agreement & fairness motif)
+        final center = Offset(size.width * 0.5, size.height * 0.48);
+        for (var i = 0; i < 4; i++) {
+          final r = size.shortestSide * (0.18 + i * 0.10);
+          final wobble = math.sin(t + i * 0.9) * 6;
+          canvas.drawCircle(
+            center + Offset(wobble, -wobble * 0.6),
+            r,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = i == 0 ? 1.6 : 1.1
+              ..color = (i.isEven ? primary : secondary).withValues(alpha: 0.22 - i * 0.03),
+          );
+        }
     }
   }
 

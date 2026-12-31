@@ -199,6 +199,30 @@ python3 server/manage_pro.py unblacklist-email --email bad@example.com
 - `POST /api/admin/blacklist/email`：JSON `{"email": "bad@example.com", "reason": "恶意注销重注", "send_email": false}`
 - `DELETE /api/admin/blacklist/email` 或 `POST /api/admin/blacklist/email/remove`：JSON `{"email": "bad@example.com"}`
 
+### 白名单与宽松「一人一号」防御（白名单优先级高于黑名单，随时可移入/移出）
+系统以宽松阈值保障正常用户免受误封（可通过环境变量调整）：
+- 30 分钟内 ≤ 4 个不同 `/24`(IPv4) 或 `/48`(IPv6) 网络段正常，第 5 个自动封禁（`IP_JUMP_BAN_DISTINCT_BUCKETS`）
+- 24 小时内 ≤ 7 个不同网络段正常，第 8 个自动封禁（`IP_DAILY_BAN_DISTINCT_BUCKETS`）
+- 24 小时内 ≤ 4 台不同设备（忽略软件/浏览器版本号）正常，第 5 台自动封禁（`DEVICE_SHARE_BAN_DISTINCT`）
+
+```bash
+# 查看白名单
+python3 server/manage_pro.py list-whitelist
+
+# 拉入 / 拉出 IP、邮箱、用户白名单（立即生效，无需重启）
+python3 server/manage_pro.py whitelist-ip --ip 203.0.113.10 --note "校园网出口"
+python3 server/manage_pro.py unwhitelist-ip --ip 203.0.113.10
+python3 server/manage_pro.py whitelist-email --email friend@example.com --note "核实本人"
+python3 server/manage_pro.py unwhitelist-email --email friend@example.com
+python3 server/manage_pro.py whitelist-user --user 12345678 --note "多设备学习"
+python3 server/manage_pro.py unwhitelist-user --user 12345678
+```
+
+- `GET /api/admin/whitelist?limit=100`
+- `POST /api/admin/whitelist/ip` / `DELETE /api/admin/whitelist/ip` / `POST /api/admin/whitelist/ip/remove`
+- `POST /api/admin/whitelist/email` / `DELETE /api/admin/whitelist/email` / `POST /api/admin/whitelist/email/remove`
+- `POST /api/admin/whitelist/user` / `DELETE /api/admin/whitelist/user` / `POST /api/admin/whitelist/user/remove`
+
 ---
 
 ## 附：Premium 会员套餐与选择模式热配置

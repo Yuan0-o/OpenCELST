@@ -880,6 +880,8 @@ def get_optional_user(request: Request) -> Optional[dict[str, Any]]:
     ban_event = store.record_user_ip_and_check_jump(
         user_id=str(row["user_id"]),
         ip=_client_ip(request),
+        ua=request.headers.get("user-agent", ""),
+        device_id=request.headers.get("x-device-id", ""),
     )
     if ban_event is not None:
         if ban_event.get("email"):
@@ -1444,7 +1446,12 @@ async def login(request: Request):
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
-    ban_event = store.record_user_ip_and_check_jump(user_id=str(row["user_id"]), ip=ip)
+    ban_event = store.record_user_ip_and_check_jump(
+        user_id=str(row["user_id"]),
+        ip=ip,
+        ua=request.headers.get("user-agent", ""),
+        device_id=request.headers.get("x-device-id", ""),
+    )
     if ban_event is not None:
         if ban_event.get("email"):
             _schedule_account_banned_email(
@@ -1542,7 +1549,12 @@ async def login_with_email_code(request: Request):
             RISK_ENGINE.record_login_failure(iph, acct_key)
         return _err(str(exc), exc.status_code, exc.extra)
 
-    ban_event = store.record_user_ip_and_check_jump(user_id=str(row["user_id"]), ip=ip)
+    ban_event = store.record_user_ip_and_check_jump(
+        user_id=str(row["user_id"]),
+        ip=ip,
+        ua=request.headers.get("user-agent", ""),
+        device_id=request.headers.get("x-device-id", ""),
+    )
     if ban_event is not None:
         if ban_event.get("email"):
             _schedule_account_banned_email(
@@ -2340,6 +2352,163 @@ async def admin_delete_blacklist_email(request: Request):
 @router.post("/api/admin/blacklist/email/remove")
 async def admin_remove_blacklist_email(request: Request):
     return await _admin_unblacklist_email_impl(request)
+
+
+@router.get("/api/admin/whitelist")
+async def admin_list_whitelist(request: Request, limit: int = Query(100)):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    parsed_limit, err = _parse_admin_int(limit, "limit")
+    if err is not None:
+        return err
+    assert parsed_limit is not None
+    data = get_store().list_whitelists(limit=parsed_limit)
+    return _json({"ok": True, **data}, cache="private, no-store")
+
+
+@router.post("/api/admin/whitelist/ip")
+async def admin_whitelist_ip(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    ip = str(payload.get("ip") or "").strip()
+    note = str(payload.get("note") or "manual_whitelist").strip()
+    try:
+        res = get_store().whitelist_ip(ip, note=note)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unwhitelist_ip_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    ip = str(payload.get("ip") or payload.get("ip_hash") or "").strip()
+    try:
+        removed = get_store().unwhitelist_ip(ip)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/whitelist/ip")
+async def admin_delete_whitelist_ip(request: Request):
+    return await _admin_unwhitelist_ip_impl(request)
+
+
+@router.post("/api/admin/whitelist/ip/remove")
+async def admin_remove_whitelist_ip(request: Request):
+    return await _admin_unwhitelist_ip_impl(request)
+
+
+@router.post("/api/admin/whitelist/email")
+async def admin_whitelist_email(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    email = str(payload.get("email") or "").strip()
+    note = str(payload.get("note") or "manual_whitelist").strip()
+    try:
+        res = get_store().whitelist_email(email, note=note)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unwhitelist_email_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    email = str(payload.get("email") or "").strip()
+    try:
+        removed = get_store().unwhitelist_email(email)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/whitelist/email")
+async def admin_delete_whitelist_email(request: Request):
+    return await _admin_unwhitelist_email_impl(request)
+
+
+@router.post("/api/admin/whitelist/email/remove")
+async def admin_remove_whitelist_email(request: Request):
+    return await _admin_unwhitelist_email_impl(request)
+
+
+@router.post("/api/admin/whitelist/user")
+async def admin_whitelist_user(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or payload.get("user_id") or "").strip()
+    note = str(payload.get("note") or "manual_whitelist").strip()
+    try:
+        res = get_store().whitelist_user(identifier, note=note)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unwhitelist_user_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or payload.get("user_id") or "").strip()
+    try:
+        removed = get_store().unwhitelist_user(identifier)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/whitelist/user")
+async def admin_delete_whitelist_user(request: Request):
+    return await _admin_unwhitelist_user_impl(request)
+
+
+@router.post("/api/admin/whitelist/user/remove")
+async def admin_remove_whitelist_user(request: Request):
+    return await _admin_unwhitelist_user_impl(request)
 
 
 @router.get("/api/admin/spark/policy")
