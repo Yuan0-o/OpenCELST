@@ -6,9 +6,55 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:opencelst/core/announcement/announcement_service.dart';
+import 'package:opencelst/core/auth/auth_controller.dart';
 import 'package:opencelst/main.dart' show OpenCelstApp;
 import 'package:opencelst/ui/theme/celst_theme.dart';
 import 'package:opencelst/ui/widgets/server_announcement_dialog.dart';
+
+Future<AuthController> _authedController() async {
+  final client = MockClient((req) async {
+    if (req.url.path == '/api/auth/me') {
+      return http.Response(
+        jsonEncode({
+          'ok': true,
+          'user': {
+            'user_id': '10000001',
+            'username': 'AnnUser',
+            'avatar_initial': 'A',
+            'is_pro': true,
+            'pro_permanent': false,
+            'pro_status': 'active',
+            'created_at': 1760000000,
+            'quota': {
+              'free_real_papers': ['2026-A', '2026-B'],
+              'ai_gen_used': 0,
+              'ai_gen_limit': null,
+              'ai_gen_remaining': null,
+              'daily_exam_used': 0,
+              'daily_exam_limit': null,
+              'daily_exam_remaining': null,
+              'daily_exam_day': '2026-12-30',
+              'allowed_ai_paper_ids': <String>[],
+            },
+          },
+        }),
+        200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
+      );
+    }
+    return http.Response(
+      jsonEncode({'ok': true}),
+      200,
+      headers: const {'content-type': 'application/json; charset=utf-8'},
+    );
+  });
+  final auth = AuthController(
+    apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+    client: client,
+  );
+  await auth.refreshMe();
+  return auth;
+}
 
 void main() {
   setUp(() {
@@ -410,6 +456,8 @@ void main() {
   testWidgets(
       'OpenCelstApp renders nothing when there is no active announcement or request fails',
       (tester) async {
+    final auth = await _authedController();
+    addTearDown(auth.dispose);
     final responses = [
       () async => http.Response(
             jsonEncode({'ok': true, 'announcement': null}),
@@ -437,6 +485,7 @@ void main() {
       await tester.pumpWidget(
         OpenCelstApp(
           key: ValueKey('no-ann-$idx'),
+          authController: auth,
           announcementService: AnnouncementService(
             httpClient: MockClient((_) => responses[idx]()),
           ),
@@ -457,6 +506,8 @@ void main() {
   testWidgets(
       'OpenCelstApp supports dismissOnce, hideToday, updated ack_key, and next-day reset',
       (tester) async {
+    final auth = await _authedController();
+    addTearDown(auth.dispose);
     DateTime currentNow = DateTime(2026, 12, 29, 10, 0);
     Map<String, dynamic> activePayload = {
       'ok': true,
@@ -484,6 +535,7 @@ void main() {
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-1'),
+        authController: auth,
         announcementService: makeService(),
       ),
     );
@@ -506,6 +558,7 @@ void main() {
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-2'),
+        authController: auth,
         announcementService: makeService(),
       ),
     );
@@ -524,6 +577,7 @@ void main() {
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-3'),
+        authController: auth,
         announcementService: makeService(),
       ),
     );
@@ -547,6 +601,7 @@ void main() {
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-4'),
+        authController: auth,
         announcementService: makeService(),
       ),
     );
@@ -572,6 +627,7 @@ void main() {
     await tester.pumpWidget(
       OpenCelstApp(
         key: const ValueKey('launch-5'),
+        authController: auth,
         announcementService: makeService(),
       ),
     );
@@ -580,5 +636,37 @@ void main() {
     }
     expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsOneWidget);
     expect(find.text('第一条公告'), findsOneWidget);
+  });
+
+  testWidgets('OpenCelstApp never shows announcements when signed out',
+      (tester) async {
+    await tester.pumpWidget(
+      OpenCelstApp(
+        key: const ValueKey('signed-out'),
+        announcementService: AnnouncementService(
+          httpClient: MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'ok': true,
+                'announcement': {
+                  'id': 'ann-out',
+                  'ack_key': 'ann-out:000',
+                  'title': '登录前公告',
+                  'content': '未登录不应显示',
+                  'enabled': true,
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byKey(ServerAnnouncementDialog.dialogKey), findsNothing);
+    expect(find.text('登录前公告'), findsNothing);
   });
 }

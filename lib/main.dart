@@ -486,9 +486,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   }
 
   bool _canShowAnnouncementNow() {
-    // Announcements are public: show them before login too (native auth
-    // gate, hosted web pre-login), not only after authentication.
+    // System announcements are only shown to signed-in users, on the home
+    // screen right after entering the app; never on the auth gate.
     return mounted &&
+        _authController.isAuthenticated &&
         _pendingAnnouncement != null &&
         !_announcementDialogShowing &&
         _route == _AppRoute.home &&
@@ -502,6 +503,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final ctx = _navigatorKey.currentContext;
       if (!mounted ||
+          !_authController.isAuthenticated ||
           _pendingAnnouncement == null ||
           _route != _AppRoute.home ||
           _showWelcome ||
@@ -823,6 +825,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         unawaited(_assistantController.bindUser(uid));
         _backgroundJobManager.startWatching();
         _startSessionWatchdog();
+        if (_authController.apiBaseUrl.isNotEmpty) {
+          unawaited(
+            _checkServerAnnouncement(_authController.apiBaseUrl, force: true),
+          );
+        }
         if (!_micPermissionTriggered) {
           _micPermissionTriggered = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -844,6 +851,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
           );
         }
       } else {
+        _pendingAnnouncement = null;
         _activeAssistantConversation = null;
         _assistantController.stopAllForLogout();
         _stopSessionWatchdog();
