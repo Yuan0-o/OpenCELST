@@ -8,6 +8,8 @@ class ScreenWakelock {
 
   static Future<void> release() async {}
 
+  static Future<void> reassert() async {}
+
   static Future<void> setEnabled(bool enabled) async {}
 
   static void resetForTest() {}

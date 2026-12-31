@@ -6,6 +6,8 @@ import 'package:web/web.dart' as web;
 extension type _JsWakeLockSentinel(JSObject _) implements JSObject {
   external bool get released;
   external JSPromise<JSAny?> release();
+  external void addEventListener(JSString type, JSFunction listener);
+  external void removeEventListener(JSString type, JSFunction listener);
 }
 
 extension type _JsWakeLock(JSObject _) implements JSObject {
@@ -17,12 +19,13 @@ extension _JsNavigatorWakeLock on web.Navigator {
   external _JsWakeLock? get ocWakeLock;
 }
 
-/// Web Screen Wake Lock API implementation with visibilitychange & gesture recovery.
+/// Web Screen Wake Lock API implementation with visibilitychange, release & gesture recovery.
 class ScreenWakelock {
   const ScreenWakelock._();
 
   static int _refCount = 0;
   static _JsWakeLockSentinel? _sentinel;
+  static JSFunction? _sentinelReleaseHandler;
   static bool _requestInFlight = false;
   static bool _listenersAttached = false;
   static JSFunction? _visibilityHandler;
@@ -32,10 +35,8 @@ class ScreenWakelock {
 
   static Future<void> acquire() async {
     _refCount += 1;
-    if (_refCount == 1) {
-      _attachListeners();
-      await setEnabled(true);
-    }
+    _attachListeners();
+    await setEnabled(true);
   }
 
   static Future<void> release() async {
@@ -50,12 +51,27 @@ class ScreenWakelock {
     }
   }
 
+  static Future<void> reassert() async {
+    if (_refCount > 0) {
+      await _requestSentinel();
+    }
+  }
+
   static Future<void> setEnabled(bool enabled) async {
     if (enabled) {
       await _requestSentinel();
     } else {
       await _releaseSentinel();
     }
+  }
+
+  static void _detachSentinelListener(_JsWakeLockSentinel? target) {
+    final handler = _sentinelReleaseHandler;
+    _sentinelReleaseHandler = null;
+    if (target == null || handler == null) return;
+    try {
+      target.removeEventListener('release'.toJS, handler);
+    } catch (_) {}
   }
 
   static Future<void> _requestSentinel() async {
@@ -66,6 +82,7 @@ class ScreenWakelock {
         return;
       }
     } catch (_) {
+      _detachSentinelListener(_sentinel);
       _sentinel = null;
     }
     _JsWakeLock? wakeLock;
@@ -84,7 +101,24 @@ class ScreenWakelock {
         } catch (_) {}
         return;
       }
+      _detachSentinelListener(_sentinel);
       _sentinel = acquired;
+      final onRelease = ((web.Event _) {
+        if (!identical(_sentinel, acquired)) return;
+        _detachSentinelListener(acquired);
+        _sentinel = null;
+        try {
+          if (_refCount > 0 && web.document.visibilityState == 'visible') {
+            unawaited(_requestSentinel());
+          }
+        } catch (_) {}
+      }).toJS;
+      _sentinelReleaseHandler = onRelease;
+      try {
+        acquired.addEventListener('release'.toJS, onRelease);
+      } catch (_) {
+        _sentinelReleaseHandler = null;
+      }
     } catch (_) {
       // Ignore permission/visibility/browser-support rejections cleanly.
     } finally {
@@ -94,6 +128,7 @@ class ScreenWakelock {
 
   static Future<void> _releaseSentinel() async {
     final current = _sentinel;
+    _detachSentinelListener(current);
     _sentinel = null;
     if (current == null) return;
     try {
@@ -123,6 +158,8 @@ class ScreenWakelock {
     try {
       web.document.addEventListener('visibilitychange', _visibilityHandler);
       web.document.addEventListener('pointerdown', _pointerHandler);
+      web.document.addEventListener('touchstart', _pointerHandler);
+      web.document.addEventListener('keydown', _pointerHandler);
     } catch (_) {}
   }
 
@@ -135,6 +172,8 @@ class ScreenWakelock {
       }
       if (_pointerHandler != null) {
         web.document.removeEventListener('pointerdown', _pointerHandler);
+        web.document.removeEventListener('touchstart', _pointerHandler);
+        web.document.removeEventListener('keydown', _pointerHandler);
       }
     } catch (_) {}
     _visibilityHandler = null;
@@ -144,6 +183,7 @@ class ScreenWakelock {
   static void resetForTest() {
     _refCount = 0;
     _detachListeners();
+    _detachSentinelListener(_sentinel);
     _sentinel = null;
     _requestInFlight = false;
   }

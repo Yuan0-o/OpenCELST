@@ -1780,6 +1780,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
                     fit: BoxFit.cover,
                     controls: NoVideoControls,
                     fill: Colors.transparent,
+                    wakelock: false,
                   ),
                 ),
               ),
@@ -1795,6 +1796,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
         fit: BoxFit.contain,
         controls: NoVideoControls,
         fill: Colors.black,
+        wakelock: false,
       );
     }
 

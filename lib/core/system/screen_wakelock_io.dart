@@ -12,9 +12,7 @@ class ScreenWakelock {
 
   static Future<void> acquire() async {
     _refCount += 1;
-    if (_refCount == 1) {
-      await setEnabled(true);
-    }
+    await setEnabled(true);
   }
 
   static Future<void> release() async {
@@ -25,6 +23,12 @@ class ScreenWakelock {
     _refCount -= 1;
     if (_refCount == 0) {
       await setEnabled(false);
+    }
+  }
+
+  static Future<void> reassert() async {
+    if (_refCount > 0) {
+      await setEnabled(true);
     }
   }
 

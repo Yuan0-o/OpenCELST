@@ -50,6 +50,9 @@ LIMIT_REDEEM_IP_10M = core.SlidingWindowLimiter(12, 600)
 LIMIT_USERNAME_USER_10M = core.SlidingWindowLimiter(6, 600)
 LIMIT_DELETE_FAIL_USER = core.SlidingWindowLimiter(5, 900)
 LIMIT_DELETE_FAIL_IP = core.SlidingWindowLimiter(10, 900)
+LIMIT_PW_CHANGE_FAIL_USER = core.SlidingWindowLimiter(5, 900)
+LIMIT_PW_CHANGE_FAIL_IP = core.SlidingWindowLimiter(10, 900)
+LIMIT_RESET_FAIL_IP = core.SlidingWindowLimiter(10, 900)
 LIMIT_ABUSE_NOTIFY_EMAIL_1H = core.SlidingWindowLimiter(2, 3600)
 LIMIT_CAPTCHA_IP_1M = core.SlidingWindowLimiter(20, 60)
 LIMIT_CAPTCHA_VERIFY_IP_10M = core.SlidingWindowLimiter(25, 600)
@@ -106,6 +109,9 @@ def reset_security_state_for_tests() -> None:
     LIMIT_INVITE_APPLY_USER_10M.clear()
     LIMIT_LOGIN_FAIL_ACCT.clear()
     LIMIT_LOGIN_FAIL_IP.clear()
+    LIMIT_PW_CHANGE_FAIL_USER.clear()
+    LIMIT_PW_CHANGE_FAIL_IP.clear()
+    LIMIT_RESET_FAIL_IP.clear()
     LIMIT_OTP_EMAIL_60S.clear()
     LIMIT_OTP_EMAIL_1H.clear()
     LIMIT_OTP_IP_1H.clear()
@@ -1267,6 +1273,12 @@ async def register(request: Request):
         return bl_resp
 
     ip = _client_ip(request)
+    try:
+        get_store().check_register_churn(ip=ip, email=None)
+    except core.AuthError as exc:
+        if exc.extra and exc.extra.get("churn_blacklisted"):
+            return _handle_churn_blacklist_error(exc)
+        return _err(str(exc), exc.status_code, exc.extra)
     iph = core.hash_ip(ip, _auth_secret())
     if not LIMIT_REG_IP_1H.hit(iph):
         return _err("同一 IP 每小时最多注册 2 个账号，请稍后再试", 429, {"code": "register_ip_hourly_limit"})
@@ -1375,6 +1387,10 @@ async def login(request: Request):
     if not identifier or not password:
         return _err("请输入用户名/ID/邮箱与密码", 400)
 
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
+
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     acct_key = (core.canonicalize_email(identifier) if "@" in identifier else identifier)[:64]
@@ -1404,10 +1420,6 @@ async def login(request: Request):
         return captcha_err_resp
 
     RISK_ENGINE.record_auth_velocity(iph)
-
-    bl_resp = _reject_if_ip_blacklisted(request)
-    if bl_resp is not None:
-        return bl_resp
 
     store = get_store()
     try:
@@ -1490,6 +1502,10 @@ async def login_with_email_code(request: Request):
     if not email or not code:
         return _err("请输入邮箱与 6 位验证码", 400)
 
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
+
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
     acct_key = core.canonicalize_email(email)[:64]
@@ -1516,10 +1532,6 @@ async def login_with_email_code(request: Request):
     captcha_err_resp = _check_graphic_captcha(payload, iph)
     if captcha_err_resp is not None:
         return captcha_err_resp
-
-    bl_resp = _reject_if_ip_blacklisted(request)
-    if bl_resp is not None:
-        return bl_resp
 
     RISK_ENGINE.record_auth_velocity(iph)
     store = get_store()
@@ -1633,8 +1645,13 @@ async def password_reset(request: Request):
         return _err("请求格式错误", 400)
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
+    bl_resp = _reject_if_ip_blacklisted(request)
+    if bl_resp is not None:
+        return bl_resp
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
+    if LIMIT_RESET_FAIL_IP.retry_after(iph) > 0:
+        return _err("密码重置失败次数过多，请 15 分钟后再试", 429)
     email = str(payload.get("email") or "").strip().lower()
     acct_key = core.canonicalize_email(email)[:64]
     risk = await _evaluate_request_risk(
@@ -1669,6 +1686,7 @@ async def password_reset(request: Request):
             new_password=str(payload.get("new_password") or ""),
         )
     except core.AuthError as exc:
+        LIMIT_RESET_FAIL_IP.hit(iph)
         RISK_ENGINE.record_reset_failure(iph)
         return _err(str(exc), exc.status_code, exc.extra)
     _consume_graphic_captcha(payload)
@@ -1780,10 +1798,13 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
     if not isinstance(payload, dict):
         return _err("请求格式错误", 400)
     store = get_store()
+    uid = str(user["user_id"])
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
+    if LIMIT_PW_CHANGE_FAIL_USER.retry_after(uid) > 0 or LIMIT_PW_CHANGE_FAIL_IP.retry_after(iph) > 0:
+        return _err("密码验证失败次数过多，请 15 分钟后再试", 429)
     human_verified = False
-    if store.requires_password_change_human_verify(str(user["user_id"])):
+    if store.requires_password_change_human_verify(uid):
         if not await _verify_human_proof(payload, ip, iph, purpose="change_password"):
             return _err(
                 "连续修改密码次数较多，请先完成人机验证",
@@ -1801,12 +1822,14 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
     try:
         row = await asyncio.to_thread(
             store.change_password,
-            user_id=str(user["user_id"]),
+            user_id=uid,
             current_password=str(payload.get("current_password") or ""),
             new_password=str(payload.get("new_password") or ""),
             human_verified=human_verified,
         )
     except core.AuthError as exc:
+        LIMIT_PW_CHANGE_FAIL_USER.hit(uid)
+        LIMIT_PW_CHANGE_FAIL_IP.hit(iph)
         return _err(str(exc), exc.status_code, exc.extra)
 
     token = store.create_session(

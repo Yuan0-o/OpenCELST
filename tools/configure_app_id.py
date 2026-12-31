@@ -141,6 +141,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         or "requestInstallPackagesPermission" not in new_content
                         or "runShizukuInstallCmd" not in new_content
                         or "cv.opencelst.app/wakelock" not in new_content
+                        or "decorView.keepScreenOn" not in new_content
                     )
                 ):
                     new_content = (
@@ -194,7 +195,8 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "    private var nextNotifyId = 2001\n"
                         "    private var pendingNotifyPayload: String? = null\n"
                         "    private var notifyChannel: MethodChannel? = null\n"
-                        "    private var pendingShizukuResult: MethodChannel.Result? = null\n\n"
+                        "    private var pendingShizukuResult: MethodChannel.Result? = null\n"
+                        "    private var screenKeepAwakeEnabled = false\n\n"
                         "    private val shizukuPermissionListener =\n"
                         "        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->\n"
                         "            if (requestCode == shizukuRequestCode) {\n"
@@ -209,12 +211,35 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            }\n"
                         "        }\n\n"
                         "    override fun onDestroy() {\n"
+                        "        screenKeepAwakeEnabled = false\n"
                         "        try {\n"
                         "            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)\n"
                         "        } catch (_: Throwable) {}\n"
                         "        pendingShizukuResult = null\n"
                         "        ioExecutor.shutdown()\n"
                         "        super.onDestroy()\n"
+                        "    }\n\n"
+                        "    private fun applyScreenKeepAwake() {\n"
+                        "        runOnUiThread {\n"
+                        "            if (screenKeepAwakeEnabled) {\n"
+                        "                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)\n"
+                        "            } else {\n"
+                        "                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)\n"
+                        "            }\n"
+                        "            window.decorView.keepScreenOn = screenKeepAwakeEnabled\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    override fun onResume() {\n"
+                        "        super.onResume()\n"
+                        "        if (screenKeepAwakeEnabled) {\n"
+                        "            applyScreenKeepAwake()\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    override fun onWindowFocusChanged(hasFocus: Boolean) {\n"
+                        "        super.onWindowFocusChanged(hasFocus)\n"
+                        "        if (hasFocus && screenKeepAwakeEnabled) {\n"
+                        "            applyScreenKeepAwake()\n"
+                        "        }\n"
                         "    }\n\n"
                         "    override fun onCreate(savedInstanceState: Bundle?) {\n"
                         "        WindowCompat.setDecorFitsSystemWindows(window, false)\n"
@@ -439,13 +464,8 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                when (call.method) {\n"
                         '                    "setScreenKeepAwake" -> {\n'
                         '                        val enabled = call.argument<Boolean>("enabled") ?: false\n'
-                        "                        runOnUiThread {\n"
-                        "                            if (enabled) {\n"
-                        "                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)\n"
-                        "                            } else {\n"
-                        "                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)\n"
-                        "                            }\n"
-                        "                        }\n"
+                        "                        screenKeepAwakeEnabled = enabled\n"
+                        "                        applyScreenKeepAwake()\n"
                         "                        result.success(true)\n"
                         "                    }\n"
                         "                    else -> result.notImplemented()\n"
@@ -1584,6 +1604,7 @@ def _configure_ios(root: Path, app_id: str) -> None:
             "cv.opencelst.app/notifications" not in ad_txt
             or "showProgress" not in ad_txt
             or "cv.opencelst.app/wakelock" not in ad_txt
+            or "screenKeepAwakeEnabled" not in ad_txt
         ):
             swift_src = (
                 "import Flutter\n"
@@ -1593,7 +1614,8 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "@objc class AppDelegate: FlutterAppDelegate {\n"
                 "  private var notifyChannel: FlutterMethodChannel?\n"
                 "  private var wakelockChannel: FlutterMethodChannel?\n"
-                "  private var pendingNotifyPayload: String?\n\n"
+                "  private var pendingNotifyPayload: String?\n"
+                "  private var screenKeepAwakeEnabled = false\n\n"
                 "  override func application(\n"
                 "    _ application: UIApplication,\n"
                 "    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?\n"
@@ -1662,10 +1684,11 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "      }\n"
                 '      let wlChannel = FlutterMethodChannel(name: "cv.opencelst.app/wakelock", binaryMessenger: controller.binaryMessenger)\n'
                 "      self.wakelockChannel = wlChannel\n"
-                "      wlChannel.setMethodCallHandler { call, result in\n"
+                "      wlChannel.setMethodCallHandler { [weak self] call, result in\n"
                 "        switch call.method {\n"
                 '        case "setScreenKeepAwake":\n'
                 '          let enabled = ((call.arguments as? [String: Any])?["enabled"] as? Bool) ?? false\n'
+                "          self?.screenKeepAwakeEnabled = enabled\n"
                 "          DispatchQueue.main.async {\n"
                 "            UIApplication.shared.isIdleTimerDisabled = enabled\n"
                 "          }\n"
@@ -1676,6 +1699,12 @@ def _configure_ios(root: Path, app_id: str) -> None:
                 "      }\n"
                 "    }\n"
                 "    return super.application(application, didFinishLaunchingWithOptions: launchOptions)\n"
+                "  }\n\n"
+                "  override func applicationDidBecomeActive(_ application: UIApplication) {\n"
+                "    super.applicationDidBecomeActive(application)\n"
+                "    if screenKeepAwakeEnabled {\n"
+                "      UIApplication.shared.isIdleTimerDisabled = true\n"
+                "    }\n"
                 "  }\n\n"
                 "  override func userNotificationCenter(\n"
                 "    _ center: UNUserNotificationCenter,\n"
@@ -2544,7 +2573,10 @@ def _configure_linux(root: Path, app_id: str) -> None:
                 "      if (self->inhibit_cookie == 0) {\n"
                 "        GtkWindow* win = gtk_application_get_active_window(GTK_APPLICATION(self));\n"
                 "        self->inhibit_cookie = gtk_application_inhibit(\n"
-                '            GTK_APPLICATION(self), win, GTK_APPLICATION_INHIBIT_IDLE, "OpenCELST exam active");\n'
+                "            GTK_APPLICATION(self),\n"
+                "            win,\n"
+                "            static_cast<GtkApplicationInhibitFlags>(GTK_APPLICATION_INHIBIT_IDLE | GTK_APPLICATION_INHIBIT_SUSPEND),\n"
+                '            "OpenCELST exam active");\n'
                 "      }\n"
                 "    } else if (self->inhibit_cookie != 0) {\n"
                 "      gtk_application_uninhibit(GTK_APPLICATION(self), self->inhibit_cookie);\n"

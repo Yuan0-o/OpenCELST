@@ -1907,7 +1907,12 @@ class _HomeScreenState extends State<HomeScreen> {
         _switchTab(HomeTab.home);
         break;
       case 'training':
-        _openSectionTrainingDetail(_trainingSection, returnTab: HomeTab.assistant);
+        unawaited(() async {
+          final chosen = await showSectionTrainingPickerSheet(context);
+          if (chosen != null && mounted) {
+            _openSectionTrainingDetail(chosen, returnTab: HomeTab.assistant);
+          }
+        }());
         break;
       case 'history':
         _returnToAssistantOnRootBack = true;

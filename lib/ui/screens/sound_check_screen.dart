@@ -273,6 +273,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
         unawaited(_recorder.pause());
       }
     } else {
+      unawaited(ScreenWakelock.reassert());
       if (_phase == SoundCheckPhase.listening) {
         if (_pendingSamplePlayOnResume) {
           _pendingSamplePlayOnResume = false;
@@ -319,6 +320,7 @@ class _SoundCheckScreenState extends State<SoundCheckScreen> {
 
   void _handleExamFocusRegained() {
     if (!mounted || _exiting || _transitioningOut) return;
+    unawaited(ScreenWakelock.reassert());
     if (!_leftExamForeground) return;
     if (_resumeDialogOpen || _resumeDialogScheduled || _exitDialogOpen) return;
     _leftExamForeground = false;

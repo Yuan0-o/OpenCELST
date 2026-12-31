@@ -176,6 +176,19 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   StreamSubscription<void>? _completeSub;
   Timer? _clockTimer;
   DateTime? _lastClockTick;
+  DateTime? _lastWakelockReassertAt;
+
+  void _reassertWakelock({bool force = false}) {
+    final now = DateTime.now();
+    if (!force &&
+        _lastWakelockReassertAt != null &&
+        now.difference(_lastWakelockReassertAt!) <
+            const Duration(seconds: 15)) {
+      return;
+    }
+    _lastWakelockReassertAt = now;
+    unawaited(ScreenWakelock.reassert());
+  }
 
   final List<double> _waveLevels = List.filled(36, 0.12, growable: true);
   late final Uint8List _beepWav;
@@ -470,6 +483,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     _isPaused = nextPaused;
     _pausedNotifier.value = nextPaused;
     if (!nextPaused) {
+      _reassertWakelock(force: true);
       _lastClockTick = DateTime.now();
       _lastSubtitleTick = DateTime.now();
       final waiter = _resumeCompleter;
@@ -524,6 +538,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   void _handleExamFocusRegained() {
     if (!mounted || _exiting || _stage == _Stage.grading) return;
+    _reassertWakelock(force: true);
     if (!_leftExamForeground) return;
     if (_resumeDialogOpen || _resumeDialogScheduled || _exitDialogOpen) return;
     _leftExamForeground = false;
@@ -643,6 +658,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       final prev = _lastClockTick ?? now;
       _lastClockTick = now;
       if (_isPaused || _waitingForMedia) return;
+      _reassertWakelock();
 
       final rawDelta = now.difference(prev).inMilliseconds;
       if (rawDelta <= 0) return;
@@ -1165,6 +1181,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Future<void> _enterStage(_Stage next) async {
     final epoch = ++_stageEpoch;
+    _reassertWakelock(force: true);
     _stopClock();
     _stopSubtitleTicker();
     _waitingBeep = false;

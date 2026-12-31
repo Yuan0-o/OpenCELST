@@ -62,6 +62,73 @@ _SectionMeta _metaForSection(ExamSection sec, CelstPalette p) => switch (sec) {
         ),
     };
 
+/// Shows an iOS frosted-glass bottom sheet letting the user pick Part A / B / C
+/// before entering [SectionTrainingDetailPage].
+Future<ExamSection?> showSectionTrainingPickerSheet(BuildContext context) {
+  triggerIosHaptic(selection: true);
+  return showCelstSheet<ExamSection>(
+    context: context,
+    builder: (ctx) {
+      final p = CelstColors.of(ctx);
+      final items = <(ExamSection, IconData, Color, String)>[
+        (
+          ExamSection.partA,
+          Icons.record_voice_over_rounded,
+          p.green,
+          'Part A · 模仿朗读',
+        ),
+        (
+          ExamSection.partB,
+          Icons.forum_rounded,
+          p.indigo,
+          'Part B · 角色扮演',
+        ),
+        (
+          ExamSection.partC,
+          Icons.auto_stories_rounded,
+          p.orange,
+          'Part C · 故事复述',
+        ),
+      ];
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          IosSpacing.s16,
+          IosSpacing.s4,
+          IosSpacing.s16,
+          IosSpacing.s16,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '选择特训板块',
+              textAlign: TextAlign.center,
+              style: IosText.headline(color: p.label),
+            ),
+            const SizedBox(height: IosSpacing.s12),
+            CelstGroupedList(
+              children: [
+                for (final (section, icon, color, title) in items)
+                  CelstGroupedRow(
+                    icon: icon,
+                    iconBg: color,
+                    title: title,
+                    showChevron: true,
+                    onTap: () {
+                      triggerIosHaptic(selection: true);
+                      Navigator.of(ctx).pop(section);
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 /// Section Training (板块特训) first-level directory tab:
 /// - Clean iOS navigation cards for Part A / Part B / Part C
 /// - Tapping any part pushes [SectionTrainingDetailPage]

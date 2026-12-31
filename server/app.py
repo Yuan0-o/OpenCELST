@@ -250,9 +250,16 @@ async def _security_headers_middleware(request: Request, call_next):
     ip = auth._client_ip(request)
     is_local_health = path == "/health" and ip in ("127.0.0.1", "::1", "localhost")
     is_internal_ip_check = path == "/internal/ip-blacklist-check"
-    if not is_local_health and not is_internal_ip_check:
+    is_cors_preflight = request.method == "OPTIONS"
+    if not is_local_health and not is_internal_ip_check and not is_cors_preflight:
         try:
             if auth.get_store().is_ip_blacklisted(ip):
+                headers = dict(_NO_CACHE_HEADERS)
+                origin = (request.headers.get("origin") or "").strip()
+                if origin and _ALLOWED_ORIGIN_REGEX.match(origin):
+                    headers["Access-Control-Allow-Origin"] = origin
+                    headers["Access-Control-Allow-Credentials"] = "true"
+                    headers["Vary"] = "Origin"
                 return JSONResponse(
                     {
                         "ok": False,
@@ -262,7 +269,7 @@ async def _security_headers_middleware(request: Request, call_next):
                         "appeal_email": auth.core.SUPPORT_APPEAL_EMAIL,
                     },
                     status_code=403,
-                    headers=_NO_CACHE_HEADERS,
+                    headers=headers,
                 )
         except Exception:
             pass
@@ -3745,6 +3752,17 @@ async def create_generate_paper_job(
     return JSONResponse(snapshot, status_code=202, headers=_NO_CACHE_HEADERS)
 
 
+def _require_paper_job_owner(request: Request, snapshot: dict[str, Any], action_label: str) -> None:
+    owner = str(snapshot.get("user_id") or "").strip()
+    if not owner:
+        return
+    cur_user = auth.get_optional_user(request)
+    if not cur_user:
+        raise HTTPException(status_code=401, detail="请先登录")
+    if str(cur_user.get("user_id") or "") != owner:
+        raise HTTPException(status_code=403, detail=f"无权{action_label}其他账号的出卷任务")
+
+
 @app.post("/api/generate-paper/jobs/cancel")
 async def cancel_generate_paper_job_by_ref(
     request: Request,
@@ -3755,6 +3773,10 @@ async def cancel_generate_paper_job_by_ref(
     _check_token((x_access_token or req.access_token or token), request=request)
     raw_job_id = (req.job_id or "").strip()
     if raw_job_id:
+        existing = PAPER_JOBS.get_job(raw_job_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+        _require_paper_job_owner(request, existing, "取消")
         snapshot = _cancel_job_id(raw_job_id)
         if snapshot is None:
             raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
@@ -3762,11 +3784,14 @@ async def cancel_generate_paper_job_by_ref(
     raw_paper_id = (req.paper_id or "").strip()
     if raw_paper_id:
         pid = _sanitize_id(raw_paper_id)
-        PAPER_JOBS.record_cancelled_paper_id(pid)
         existing = PAPER_JOBS.find_job_by_paper_id(pid)
         if existing is not None:
+            _require_paper_job_owner(request, existing, "取消")
             snapshot = _cancel_job_id(existing["job_id"]) or existing
             return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
+        if not auth.get_optional_user(request):
+            raise HTTPException(status_code=401, detail="请先登录")
+        PAPER_JOBS.record_cancelled_paper_id(pid)
         return JSONResponse(
             {"status": "cancelled", "paper_id": pid, "message": "用户已取消出卷"},
             headers=_NO_CACHE_HEADERS,
@@ -3786,10 +3811,7 @@ async def get_generate_paper_job(
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
-    cur_user = auth.get_optional_user(request)
-    owner = str(snapshot.get("user_id") or "")
-    if owner and cur_user and str(cur_user.get("user_id") or "") != owner:
-        raise HTTPException(status_code=403, detail="无权访问其他账号的出卷任务")
+    _require_paper_job_owner(request, snapshot, "访问")
     return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
 
 
@@ -3805,10 +3827,7 @@ async def cancel_generate_paper_job(
     existing = PAPER_JOBS.get_job(job_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
-    cur_user = auth.get_optional_user(request)
-    owner = str(existing.get("user_id") or "")
-    if owner and cur_user and str(cur_user.get("user_id") or "") != owner:
-        raise HTTPException(status_code=403, detail="无权取消其他账号的出卷任务")
+    _require_paper_job_owner(request, existing, "取消")
     snapshot = _cancel_job_id(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
@@ -3839,10 +3858,7 @@ def download_generate_paper_job(
     snapshot = PAPER_JOBS.get_job(job_id)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
-    cur_user = auth.get_optional_user(request)
-    owner = str(snapshot.get("user_id") or "")
-    if owner and cur_user and str(cur_user.get("user_id") or "") != owner:
-        raise HTTPException(status_code=403, detail="无权下载其他账号的出卷任务")
+    _require_paper_job_owner(request, snapshot, "下载")
     if snapshot["status"] == "cancelled":
         raise HTTPException(status_code=409, detail=snapshot["error"] or "出卷任务已取消")
     if snapshot["status"] == "failed":

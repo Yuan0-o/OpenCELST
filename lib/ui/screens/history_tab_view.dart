@@ -11,6 +11,7 @@ import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/history_charts.dart';
 import '../widgets/tab_hero_card.dart';
+import 'section_training_tab_view.dart';
 
 /// Full History & Analytics tab (历史成绩):
 /// - Filterable KPI summary cards
@@ -674,6 +675,15 @@ class _HistoryTabViewState extends State<HistoryTabView> {
     );
   }
 
+  Future<void> _openSectionTrainingPicker() async {
+    final onTrain = widget.onTrainSection;
+    if (onTrain == null) return;
+    final chosen = await showSectionTrainingPickerSheet(context);
+    if (chosen != null && mounted) {
+      onTrain(chosen);
+    }
+  }
+
   Widget _buildEmptyState(CelstPalette p) {
     return GlassSurface(
       material: GlassMaterial.regular,
@@ -722,7 +732,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                   height: IosSpacing.s44,
                   child: PressableScale(
                     child: ElevatedButton.icon(
-                      onPressed: () => widget.onTrainSection!(ExamSection.partA),
+                      onPressed: _openSectionTrainingPicker,
                       icon: const Icon(Icons.layers_rounded, size: 18),
                       label: const CelstOpticalText('前往板块特训'),
                     ),

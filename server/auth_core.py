@@ -4427,6 +4427,7 @@ class AccountStore:
                     if purpose == "email_login":
                         raise AuthError("该邮箱未绑定任何账号", status_code=404)
                 else:
+                    self._ensure_not_banned_locked(found)
                     target_email = str(found["email_lower"] or clean_email).strip().lower()
                     target_canon = str(found["email_canonical"] or canonicalize_email(target_email))
             elif purpose == "delete_account":
@@ -4846,6 +4847,7 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(user)
             if not user["email_lower"]:
                 raise AuthError("请先绑定邮箱后再使用邀请码", status_code=400, extra={"code": "email_required"})
             already_used = str(user["invite_code_used"] or "").strip()
@@ -5392,6 +5394,21 @@ class AccountStore:
 
     # ---- 邮箱绑定 / 换绑（注册自带 1 次换绑/重绑机会；注册后绑定直接进入 15 天冷却期；后端可重置）----
 
+    def _ensure_not_banned_locked(self, user: sqlite3.Row) -> None:
+        if user["banned_at"] is not None:
+            uid = str(user["user_id"])
+            reason = str(user["ban_reason"] or "")
+            raise AuthError(
+                format_account_banned_message(uid, reason),
+                status_code=403,
+                extra={
+                    "code": "account_banned",
+                    "user_id": uid,
+                    "ban_reason": reason,
+                    "appeal_email": SUPPORT_APPEAL_EMAIL,
+                },
+            )
+
     def check_email_bind_allowed(self, user_id: str, new_email: str, *, current_ts: Optional[int] = None) -> str:
         clean_email = validate_email(new_email)
         canon_email = canonicalize_email(clean_email)
@@ -5455,6 +5472,7 @@ class AccountStore:
             ).fetchone()
             if not prev_row:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(prev_row)
             current_lower = str(prev_row["email_lower"] or "").strip().lower()
             had_email = bool(current_lower)
             expected_purpose = "change_email" if had_email else "bind_account"
@@ -5540,6 +5558,7 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(user)
             bound_email = str(user["email_lower"] or "").strip()
             if not bound_email:
                 raise AuthError("当前账号尚未绑定邮箱", status_code=400)
@@ -5617,8 +5636,15 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(user)
             if str(user["username"]) == clean_name:
                 raise AuthError("新昵称与当前昵称相同", status_code=400)
+            if clean_name in PERMANENT_PRO_USERNAMES:
+                raise AuthError(
+                    "该昵称为系统保留名称，不可使用",
+                    status_code=403,
+                    extra={"code": "username_reserved", "field": "username"},
+                )
             taken = self._conn.execute(
                 "SELECT 1 FROM users WHERE username = ? AND user_id != ?",
                 (clean_name, str(user_id)),
@@ -5675,6 +5701,7 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(user)
             if not verify_password(current_password, str(user["password_hash"])):
                 raise AuthError("原密码不正确", status_code=400)
             if verify_password(clean_new, str(user["password_hash"])):
@@ -5732,6 +5759,7 @@ class AccountStore:
             ).fetchone()
             if not user:
                 raise AuthError("该邮箱未绑定任何账号", status_code=404)
+            self._ensure_not_banned_locked(user)
             bound_email = str(user["email_lower"] or clean_email).strip().lower()
             self._consume_email_code_locked(
                 email_lower=bound_email,
@@ -5830,14 +5858,44 @@ class AccountStore:
             del_masked = mask_ip_for_log(ip) if del_iph else ""
             reg_row = self._conn.execute(
                 """
-                SELECT ip_hash, ip_masked FROM account_lifecycle_events
-                WHERE user_id = ? AND event_type = 'register' AND ip_hash != ''
+                SELECT id, ip_hash, ip_masked, email_canonical FROM account_lifecycle_events
+                WHERE user_id = ? AND event_type = 'register'
                 ORDER BY created_at DESC, id DESC LIMIT 1
                 """,
                 (uid,),
             ).fetchone()
             reg_iph = str(reg_row["ip_hash"]) if reg_row and reg_row["ip_hash"] else ""
             reg_masked = str(reg_row["ip_masked"]) if reg_row and reg_row["ip_masked"] else ""
+            if effective_email and effective_canon:
+                reg_ts = int(user["created_at"] or ts)
+                existing_em_reg = self._conn.execute(
+                    """
+                    SELECT 1 FROM account_lifecycle_events
+                    WHERE user_id = ? AND event_type = 'register' AND email_canonical = ?
+                    LIMIT 1
+                    """,
+                    (uid, effective_canon),
+                ).fetchone()
+                if not existing_em_reg:
+                    if reg_row and not str(reg_row["email_canonical"] or "").strip():
+                        self._conn.execute(
+                            """
+                            UPDATE account_lifecycle_events
+                            SET email_lower = ?, email_canonical = ?
+                            WHERE id = ?
+                            """,
+                            (effective_email, effective_canon, int(reg_row["id"])),
+                        )
+                    elif reg_ts >= ts - ACCOUNT_CHURN_RETENTION_SEC:
+                        self._record_lifecycle_event_locked(
+                            event_type="register",
+                            user_id=uid,
+                            ip_hash="",
+                            ip_masked="",
+                            email_lower=effective_email,
+                            email_canonical=effective_canon,
+                            current_ts=reg_ts,
+                        )
             recorded_delete = False
             if del_iph:
                 self._record_lifecycle_event_locked(
@@ -6513,6 +6571,19 @@ class AccountStore:
                 raise AuthError("兑换码无效，请核对后重试", status_code=400)
             if code_row["revoked_at"] is not None:
                 raise AuthError("该兑换码已失效", status_code=400)
+            note = str(code_row["note"] or "").strip()
+            if note.startswith("invite-reward:inviter:") or note.startswith("invite-reward:invitee:"):
+                parts = note.split(":", 3)
+                if len(parts) == 4 and "->" in parts[3]:
+                    role = parts[1].strip()
+                    inv_uid, ine_uid = parts[3].split("->", 1)
+                    expected_uid = inv_uid.strip() if role == "inviter" else ine_uid.strip()
+                    if expected_uid and uid != expected_uid:
+                        raise AuthError(
+                            "该邀请奖励兑换券仅限对应账号本人使用",
+                            status_code=403,
+                            extra={"code": "pro_code_owner_mismatch"},
+                        )
             is_stackable = (
                 bool(code_row["stackable"])
                 if "stackable" in code_row.keys() and code_row["stackable"] is not None
@@ -6814,6 +6885,7 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(user)
             is_pro, _, _ = self.is_row_pro(user, current_ts=ts)
             self._cleanup_stale_ai_generations_locked(ts)
             if not is_pro:
@@ -6876,6 +6948,7 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise UnauthorizedError()
+            self._ensure_not_banned_locked(user)
             is_pro, _, _ = self.is_row_pro(user, current_ts=ts)
             if not is_pro:
                 allowed = (

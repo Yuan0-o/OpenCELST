@@ -4794,6 +4794,235 @@ class AccountChurnBlacklistTests(unittest.TestCase):
         self.assertIn("/internal/ip-blacklist-check", app_src)
         self.assertIn("is_ip_blacklisted(target_ip)", app_src)
 
+    def test_unbound_signup_then_bind_email_delete_and_reregister_from_new_ip(self) -> None:
+        t0 = 1_760_040_000
+        ip1 = "203.0.113.61"
+        ip2 = "203.0.113.62"
+        em = "late.bind@example.com"
+
+        # Register without email on ip1, bind email, then delete account
+        u1 = self.store.register_user(
+            username="LateBindA",
+            password="password1",
+            ip=ip1,
+            current_ts=t0,
+        )
+        bind_otp = self.store.create_email_code(
+            email=em, purpose="bind_account", user_id=u1["user_id"], current_ts=t0 + 4
+        )
+        self.store.bind_email(user_id=u1["user_id"], email=em, code=bind_otp, current_ts=t0 + 5)
+        del_otp = self.store.create_email_code(
+            email=em, purpose="delete_account", user_id=u1["user_id"], current_ts=t0 + 9
+        )
+        self.store.delete_account(
+            user_id=u1["user_id"], password="password1", email_code=del_otp, ip=ip1, current_ts=t0 + 10
+        )
+
+        # Re-registering that email from a DIFFERENT IP triggers email_churn & blacklists ip2
+        with self.assertRaises(ac.AuthError) as ctx:
+            self.store.create_email_code(email=em, purpose="bind_signup", ip=ip2, current_ts=t0 + 20)
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertTrue(ctx.exception.extra.get("churn_blacklisted"))
+        self.assertEqual(ctx.exception.extra.get("code"), "email_blacklisted")
+        self.assertTrue(self.store.is_ip_blacklisted(ip2))
+        self.assertIn(em, ctx.exception.extra.get("notify_emails") or [])
+
+        # Old account (>24h old at deletion) binding an email and deleting must NOT trigger churn on a new IP
+        old_ip1 = "203.0.113.71"
+        old_ip2 = "203.0.113.72"
+        old_em = "old.account@example.com"
+        u_old = self.store.register_user(
+            username="OldAcctUser",
+            password="password1",
+            ip=old_ip1,
+            current_ts=t0,
+        )
+        t_del = t0 + 25 * 3600
+        old_bind_otp = self.store.create_email_code(
+            email=old_em, purpose="bind_account", user_id=u_old["user_id"], current_ts=t_del - 5
+        )
+        self.store.bind_email(user_id=u_old["user_id"], email=old_em, code=old_bind_otp, current_ts=t_del - 4)
+        old_del_otp = self.store.create_email_code(
+            email=old_em, purpose="delete_account", user_id=u_old["user_id"], current_ts=t_del - 2
+        )
+        self.store.delete_account(
+            user_id=u_old["user_id"], password="password1", email_code=old_del_otp, ip=old_ip1, current_ts=t_del
+        )
+        with self.assertRaises(ac.AuthError) as ctx_old:
+            self.store.create_email_code(
+                email=old_em, purpose="bind_signup", ip=old_ip2, current_ts=t_del + 10
+            )
+        self.assertEqual(ctx_old.exception.status_code, 403)
+        self.assertEqual(ctx_old.exception.extra.get("code"), "email_blacklisted")
+        self.assertFalse(bool(ctx_old.exception.extra.get("churn_blacklisted")))
+        self.assertFalse(self.store.is_ip_blacklisted(old_ip2))
+
+    def test_register_route_and_cors_middleware_wiring(self) -> None:
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        reg_start = auth_src.index("async def register(request: Request):")
+        reg_end = auth_src.index("async def login(request: Request):")
+        reg_body = auth_src[reg_start:reg_end]
+        precheck_idx = reg_body.index("check_register_churn(ip=ip, email=None)")
+        limiter_idx = reg_body.index("LIMIT_REG_IP_1H.hit(iph)")
+        self.assertLess(precheck_idx, limiter_idx)
+
+        app_src = (SERVER_DIR / "app.py").read_text(encoding="utf-8")
+        mw_start = app_src.index("async def _security_headers_middleware(")
+        mw_end = app_src.index("async def _internal_ip_blacklist_check(")
+        mw_body = app_src[mw_start:mw_end]
+        self.assertIn('request.method == "OPTIONS"', mw_body)
+        self.assertIn("not is_cors_preflight", mw_body)
+        self.assertIn("Access-Control-Allow-Origin", mw_body)
+        self.assertIn("Access-Control-Allow-Credentials", mw_body)
+
+    def test_change_username_blocks_reserved_permanent_pro_names(self) -> None:
+        u = self.store.register_user(username="RegularStudent", password="password1")
+        for reserved in ("ZZY", "LZD"):
+            with self.assertRaises(ac.AuthError) as ctx:
+                self.store.change_username(user_id=u["user_id"], new_username=reserved)
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(ctx.exception.extra.get("code"), "username_reserved")
+        row = self.store.get_user_row(u["user_id"])
+        self.assertEqual(row["username"], "RegularStudent")
+        self.assertEqual(row["pro_permanent"], 0)
+
+    def test_invite_reward_voucher_bound_to_owner(self) -> None:
+        t0 = 1_760_050_000
+        ec_inv = self.store.create_email_code(email="owner.inv@example.com", purpose="bind_signup", current_ts=t0)
+        inviter = self.store.register_user(
+            username="VoucherHost",
+            password="password1",
+            email="owner.inv@example.com",
+            email_code=ec_inv,
+            current_ts=t0,
+        )
+        inv_code = self.store.list_user_invite_codes(inviter["user_id"])["codes"][0]["code"]
+
+        ec_ine = self.store.create_email_code(email="owner.ine@example.com", purpose="bind_signup", current_ts=t0 + 1)
+        out_rewards: list[dict] = []
+        invitee = self.store.register_user(
+            username="VoucherGuest",
+            password="password2",
+            email="owner.ine@example.com",
+            email_code=ec_ine,
+            invite_code=inv_code,
+            current_ts=t0 + 1,
+            out_rewards=out_rewards,
+        )
+        ec_thief = self.store.create_email_code(email="thief@example.com", purpose="bind_signup", current_ts=t0 + 2)
+        thief = self.store.register_user(
+            username="VoucherThief",
+            password="password3",
+            email="thief@example.com",
+            email_code=ec_thief,
+            current_ts=t0 + 2,
+        )
+
+        v_inviter = out_rewards[0]["inviter"]["voucher_code"]
+        v_invitee = out_rewards[0]["invitee"]["voucher_code"]
+
+        # Thief cannot redeem either voucher
+        for v in (v_inviter, v_invitee):
+            with self.assertRaises(ac.AuthError) as ctx_thief:
+                self.store.redeem_pro_code(user_id=thief["user_id"], code=v, current_ts=t0 + 10)
+            self.assertEqual(ctx_thief.exception.status_code, 403)
+            self.assertEqual(ctx_thief.exception.extra.get("code"), "pro_code_owner_mismatch")
+
+        # Cross-owner redemption blocked too
+        with self.assertRaises(ac.AuthError) as ctx_cross:
+            self.store.redeem_pro_code(user_id=invitee["user_id"], code=v_inviter, current_ts=t0 + 11)
+        self.assertEqual(ctx_cross.exception.extra.get("code"), "pro_code_owner_mismatch")
+
+        # Rightful owners can still redeem unconsumed vouchers
+        _, info_inv = self.store.redeem_pro_code(user_id=inviter["user_id"], code=v_inviter, current_ts=t0 + 12)
+        _, info_ine = self.store.redeem_pro_code(user_id=invitee["user_id"], code=v_invitee, current_ts=t0 + 13)
+        self.assertEqual(info_inv["duration_days"], ac.INVITE_REWARD_DAYS)
+        self.assertEqual(info_ine["duration_days"], ac.INVITE_REWARD_DAYS)
+
+    def test_banned_user_blocked_across_all_sensitive_store_operations(self) -> None:
+        t0 = 1_760_060_000
+        ec = self.store.create_email_code(email="banned.user@example.com", purpose="bind_signup", current_ts=t0)
+        u = self.store.register_user(
+            username="BannedTarget",
+            password="password1",
+            email="banned.user@example.com",
+            email_code=ec,
+            current_ts=t0,
+        )
+        ec_host = self.store.create_email_code(email="host.ok@example.com", purpose="bind_signup", current_ts=t0 + 1)
+        host = self.store.register_user(
+            username="HostOk",
+            password="password1",
+            email="host.ok@example.com",
+            email_code=ec_host,
+            current_ts=t0 + 1,
+        )
+        host_code = self.store.list_user_invite_codes(host["user_id"])["codes"][0]["code"]
+        reset_otp = self.store.create_email_code(
+            email="banned.user@example.com", purpose="reset_password", current_ts=t0 + 2
+        )
+        unbind_otp = self.store.create_email_code(
+            email="banned.user@example.com", purpose="unbind_email", user_id=u["user_id"], current_ts=t0 + 3
+        )
+        self.store.ban_user(user_id=u["user_id"], reason="violation", current_ts=t0 + 5)
+
+        calls = [
+            lambda: self.store.create_email_code(email="banned.user@example.com", purpose="reset_password", current_ts=t0 + 6),
+            lambda: self.store.create_email_code(email="banned.user@example.com", purpose="email_login", current_ts=t0 + 6),
+            lambda: self.store.reset_password_with_email(
+                email="banned.user@example.com", code=reset_otp, new_password="password9", current_ts=t0 + 6
+            ),
+            lambda: self.store.apply_invite_code(user_id=u["user_id"], code=host_code, current_ts=t0 + 6),
+            lambda: self.store.change_username(user_id=u["user_id"], new_username="BannedRename", current_ts=t0 + 6),
+            lambda: self.store.bind_email(user_id=u["user_id"], email="other.new@example.com", code="123456", current_ts=t0 + 6),
+            lambda: self.store.unbind_email(user_id=u["user_id"], code=unbind_otp, current_ts=t0 + 6),
+            lambda: self.store.change_password(
+                user_id=u["user_id"], current_password="password1", new_password="password9", current_ts=t0 + 6
+            ),
+            lambda: self.store.reserve_ai_paper_generation(user_id=u["user_id"], paper_id="ai-ban-test", current_ts=t0 + 6),
+            lambda: self.store.check_and_record_exam_start(user_id=u["user_id"], paper_id="2026-A", current_ts=t0 + 6),
+        ]
+        for idx, fn in enumerate(calls):
+            with self.assertRaises(ac.AuthError, msg=f"call #{idx} should reject banned user") as ctx:
+                fn()
+            self.assertEqual(ctx.exception.status_code, 403, msg=f"call #{idx}")
+            self.assertEqual(ctx.exception.extra.get("code"), "account_banned", msg=f"call #{idx}")
+
+    def test_auth_password_limiters_and_paper_job_owner_wiring(self) -> None:
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        for needle in (
+            "LIMIT_PW_CHANGE_FAIL_USER",
+            "LIMIT_PW_CHANGE_FAIL_IP",
+            "LIMIT_RESET_FAIL_IP",
+        ):
+            self.assertIn(needle, auth_src)
+
+        pw_start = auth_src.index("async def account_change_password(")
+        pw_end = auth_src.index("async def account_delete(")
+        pw_body = auth_src[pw_start:pw_end]
+        self.assertIn("LIMIT_PW_CHANGE_FAIL_USER.retry_after", pw_body)
+        self.assertIn("LIMIT_PW_CHANGE_FAIL_IP.hit", pw_body)
+
+        reset_start = auth_src.index("async def password_reset(")
+        reset_end = auth_src.index("async def account_bind_email(")
+        reset_body = auth_src[reset_start:reset_end]
+        self.assertIn("_reject_if_ip_blacklisted(request)", reset_body)
+        self.assertIn("LIMIT_RESET_FAIL_IP.retry_after", reset_body)
+        self.assertIn("LIMIT_RESET_FAIL_IP.hit", reset_body)
+
+        for fn_sig, next_sig in (
+            ("async def login(request: Request):", "async def login_with_email_code("),
+            ("async def login_with_email_code(request: Request):", "async def logout("),
+        ):
+            s = auth_src.index(fn_sig)
+            e = auth_src.index(next_sig)
+            seg = auth_src[s:e]
+            self.assertLess(seg.index("_reject_if_ip_blacklisted"), seg.index("_evaluate_request_risk"))
+
+        app_src = (SERVER_DIR / "app.py").read_text(encoding="utf-8")
+        self.assertIn("def _require_paper_job_owner(", app_src)
+        self.assertGreaterEqual(app_src.count("_require_paper_job_owner("), 5)
+
 
 if __name__ == "__main__":
     unittest.main()
