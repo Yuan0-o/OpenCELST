@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 DEFAULT_APP_ID = "cv.opencelst.app"
-DEFAULT_VERSION = "0.0.1"
+DEFAULT_VERSION = "1.0.0"
 
 _BADGING_RE = re.compile(r"package:\s+name='([^']+)'\s+versionCode='(\d+)'\s+versionName='([^']+)'")
 _SIGNER_SHA256_RE = re.compile(

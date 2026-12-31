@@ -5,7 +5,7 @@
   #define OutputDir "..\build\windows\installer"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.0.1"
+  #define AppVersion "1.0.0"
 #endif
 #ifndef AppNumericVersion
   #define AppNumericVersion AppVersion

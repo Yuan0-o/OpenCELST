@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Resolve a strictly monotonic internal build number for OpenCELST releases.
 
-The user-facing semantic version stays at `0.0.1`, while every CI build gets a
+The user-facing semantic version stays at `1.0.0`, while every CI build gets a
 strictly increasing integer build number across Android `versionCode`, Apple
 `CFBundleVersion`, Windows PE `FilePrivatePart`, Linux AppImage metadata, and
 Web `version.json`.

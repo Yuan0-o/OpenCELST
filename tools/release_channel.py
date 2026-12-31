@@ -33,7 +33,7 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT_VERSION = "0.0.1"
+DEFAULT_VERSION = "1.0.0"
 DEFAULT_CHANNEL = "stable"
 SEMVER_RE = re.compile(r"^v?(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$")
 BUILD_ID_RE = re.compile(r"^([RP])(\d{12}|\d{14})$")
@@ -147,7 +147,7 @@ def write_github_output(path: Path, target: dict[str, object]) -> None:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Resolve OpenCELST release channel and version")
-    ap.add_argument("--version", default="", help="Semantic version override (defaults to 0.0.1)")
+    ap.add_argument("--version", default="", help="Semantic version override (defaults to 1.0.0)")
     ap.add_argument("--channel", default="", help="Release channel: stable, preview, or alpha")
     ap.add_argument("--event-name", default="", help="GitHub Actions event name (e.g. push, workflow_dispatch)")
     ap.add_argument("--ref", default="", help="GitHub Actions git ref (e.g. refs/heads/main, refs/tags/v1.0.0)")

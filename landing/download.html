@@ -94,6 +94,11 @@ h1{font-size:clamp(30px,5vw,54px);line-height:1.15;font-weight:700;letter-spacin
 .status.ok i{background:var(--g);box-shadow:0 0 0 4px color-mix(in srgb,var(--g) 20%,transparent)}
 .status.warn i{background:var(--y)}
 .status b{color:var(--text);font-weight:600}
+.chan{display:inline-flex;gap:2px;margin-top:16px;padding:3px;border:1px solid var(--line2);border-radius:99px;background:var(--surface-2)}
+.chan[hidden]{display:none}
+.chan button{min-height:44px;min-width:96px;padding:0 20px;border:0;border-radius:99px;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .2s,color .2s,transform .2s;outline:none}
+.chan button:active{transform:scale(.96)}
+.chan button[aria-pressed=true]{background:var(--bg2);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.18)}
 .status a{color:var(--cyan)}
 .skel{display:inline-block;height:1em;width:140px;border-radius:6px;background:linear-gradient(90deg,var(--surface-2),var(--line2),var(--surface-2));background-size:200% 100%;animation:sk 1.2s infinite linear;vertical-align:middle}
 @keyframes sk{to{background-position:-200% 0}}
@@ -371,6 +376,7 @@ html[data-oc-in-app-browser="1"] .menu{top:calc(var(--nav-h) + 8px) !important;m
       <h1>下载 <span class="grad">OpenCELST</span> 客户端</h1>
       <p class="lead">离线可用的 CELST 全真模拟，国内高速镜像优先下载，自动兼容 GitHub Releases 备用线路。</p>
       <div class="status" id="status" role="status" aria-live="polite"><i></i><span>正在获取最新版本…</span></div>
+      <div class="chan" id="chan" role="group" aria-label="版本通道" hidden></div>
 
       <div class="hero-rec" id="rec" hidden></div>
     </section>
@@ -788,7 +794,7 @@ function pickLatestStableRelease(list){
   if (!stable.length) return null;
   return stable.filter(hasPlatformAsset)[0] || stable[0];
 }
-var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 5;
+var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 6;
 var MIRROR_API_BASE = 'https://api.opencelst.cv';
 async function loadRelease(){
   if (Q.get('offline') === '1') return { fallback:true };
@@ -796,15 +802,14 @@ async function loadRelease(){
   if (!nocache) {
     try {
       var raw = JSON.parse(localStorage.getItem(RELEASE_CACHE_KEY) || 'null');
-      if (raw && raw.v === RELEASE_CACHE_VER && raw.data) cache = raw;
+      if (raw && raw.v === RELEASE_CACHE_VER && raw.all) cache = raw;
     } catch (e) {}
   }
-  if (cache && cache.data && Date.now() - cache.t < 600000) return { data:cache.data };
+  if (cache && cache.all && Date.now() - cache.t < 600000) return { all:cache.all };
   var ctl = new AbortController(), to = setTimeout(function(){ ctl.abort(); }, 8000);
   try {
     // 1) Primary: China mirror API (R2 / VPS mirror URLs + GitHub fallback URLs)
-    // Serve whichever channel has the newer build: preview (alpha) while it
-    // is ahead, stable once a stable release overtakes it.
+    // Fetch both channels so the user can pick latest alpha or stable.
     try {
       var fetchChannel = async function(channel){
         var mr = await fetch(MIRROR_API_BASE + '/api/community/release?channel=' + channel + (nocache ? '&force=1' : ''), {
@@ -818,55 +823,55 @@ async function loadRelease(){
         fetchChannel('stable').catch(function(){ return null; }),
         fetchChannel('preview').catch(function(){ return null; })
       ]);
-      var md = channels.filter(Boolean).sort(function(a, b){
-        return (Number(b.build_number) || 0) - (Number(a.build_number) || 0);
-      })[0] || null;
-      if (md) {
-        {
-          var mData = {
-            name: md.name || '', tag_name: md.tag_name || '', html_url: md.release_url || ('https://github.com/' + REPO + '/releases/latest'),
-            draft: false, prerelease: false, published_at: md.published_at || '',
-            updated_at: md.published_at || '', created_at: md.published_at || '', released_at: md.published_at || '',
-            assets: md.assets_list.map(function(a){
-              return {
-                name: a.name, size: a.size || 0, digest: a.digest || '',
-                updated_at: a.updated_at || md.published_at || '',
-                browser_download_url: a.browser_download_url,
-                fallback_download_url: a.fallback_download_url || a.browser_download_url
-              };
-            })
-          };
-          try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:null, data:mData })); } catch (e) {}
-          return { data:mData };
-        }
+      var mk = function(md){
+        if (!md) return null;
+        return {
+          name: md.name || '', tag_name: md.tag_name || '', channel: md.channel || '', html_url: md.release_url || ('https://github.com/' + REPO + '/releases/latest'),
+          draft: false, prerelease: false, published_at: md.published_at || '',
+          updated_at: md.published_at || '', created_at: md.published_at || '', released_at: md.published_at || '',
+          assets: md.assets_list.map(function(a){
+            return {
+              name: a.name, size: a.size || 0, digest: a.digest || '',
+              updated_at: a.updated_at || md.published_at || '',
+              browser_download_url: a.browser_download_url,
+              fallback_download_url: a.fallback_download_url || a.browser_download_url
+            };
+          })
+        };
+      };
+      var mAll = { stable: mk(channels[0]), preview: mk(channels[1]) };
+      if (mAll.stable || mAll.preview) {
+        try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:null, all:mAll })); } catch (e) {}
+        return { all:mAll };
       }
     } catch (e) {}
     // 2) Fallback: GitHub API directly
     var h = { Accept:'application/vnd.github+json' };
     if (cache && cache.etag) h['If-None-Match'] = cache.etag;
     var r = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=30', { headers:h, signal:ctl.signal });
-    if (r.status === 304 && cache) { cache.t = Date.now(); try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cache)); } catch (e) {} return { data:cache.data }; }
+    if (r.status === 304 && cache) { cache.t = Date.now(); try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cache)); } catch (e) {} return { all:cache.all }; }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     var etag = r.headers.get('ETag');
-    // Newest app release by publish time (preview while ahead, stable after),
-    // excluding the media archive prerelease.
-    var j = (await r.json()).filter(function(rel){
+    var list = (await r.json()).filter(function(rel){
       return rel && !rel.draft && !/^media-/.test(String(rel.tag_name || '')) && hasPlatformAsset(rel);
     }).sort(function(a, b){
       return String(b.published_at || '').localeCompare(String(a.published_at || ''));
-    })[0] || null;
-    if (!j) throw new Error('No release');
-    var data = { name:j.name, tag_name:j.tag_name, html_url:j.html_url, draft:false, prerelease:false, published_at:j.published_at,
-      updated_at:j.updated_at || '', created_at:j.created_at || '', released_at:effectiveReleaseTime(j),
-      assets:(j.assets || []).map(function(a){
-        var ghUrl = a.browser_download_url;
-        var mirrorUrl = MIRROR_API_BASE + '/api/community/release/download/' + encodeURIComponent(j.tag_name || 'latest') + '/' + encodeURIComponent(a.name);
-        return { name:a.name, size:a.size, digest:a.digest, updated_at:a.updated_at || a.created_at || '', browser_download_url:mirrorUrl, fallback_download_url:ghUrl };
-      }) };
-    try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:etag, data:data })); } catch (e) {}
-    return { data:data };
+    });
+    var toData = function(j){
+      if (!j) return null;
+      return { name:j.name, tag_name:j.tag_name, html_url:j.html_url, draft:false, prerelease:false, published_at:j.published_at,
+        updated_at:j.updated_at || '', created_at:j.created_at || '', released_at:effectiveReleaseTime(j),
+        assets:(j.assets || []).map(function(a){
+          var mirrorUrl = MIRROR_API_BASE + '/api/community/release/download/' + encodeURIComponent(j.tag_name || 'latest') + '/' + encodeURIComponent(a.name);
+          return { name:a.name, size:a.size, digest:a.digest, updated_at:a.updated_at || a.created_at || '', browser_download_url:mirrorUrl, fallback_download_url:a.browser_download_url };
+        }) };
+    };
+    var gAll = { stable: toData(pickLatestStableRelease(list)), preview: toData(list.filter(function(x){ return !isStableRelease(x); })[0]) };
+    if (!gAll.stable && !gAll.preview) throw new Error('No release');
+    try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ v:RELEASE_CACHE_VER, t:Date.now(), etag:etag, all:gAll })); } catch (e) {}
+    return { all:gAll };
   } catch (e) {
-    if (cache && cache.data) return { data:cache.data };
+    if (cache && cache.all) return { all:cache.all };
     return { fallback:true };
   } finally { clearTimeout(to); }
 }
@@ -889,7 +894,7 @@ function buildOptions(p, assets){
   pool.forEach(function(a){ if (!used[a.name]) opts.push({ key:a.name, label:a.name, desc:'', rec:false, asset:a }); });
   return opts;
 }
-var S = { loaded:false, fallback:false, data:null, opts:{} };
+var S = { loaded:false, fallback:false, data:null, all:null, ch:'stable', opts:{} };
 function defaultOpt(p){
   var o = S.opts[p.id] || [];
   var want = (DET.os === p.id && DET.variant) ? o.filter(function(x){ return x.key === DET.variant; })[0] : null;
@@ -908,7 +913,7 @@ function renderStatus(){
   var d = S.data, m = /v\d+\.\d+\.\d+/.exec(d.name || '') || /v?\d+\.\d+\.\d+/.exec(d.tag_name || '');
   var ver = m ? (m[0][0] === 'v' ? m[0] : 'v' + m[0]) : '', date = fmtDate(d.released_at || effectiveReleaseTime(d));
   el.className = 'status ok';
-  el.innerHTML = '<i></i><span>最新稳定版 ' + (ver ? '<b>' + esc(ver) + '</b>' : '') + (ver && date ? ' · ' : '') + (date ? esc(date) + '发布' : '') +
+  el.innerHTML = '<i></i><span>' + (S.ch === 'preview' ? '最新 Alpha ' : '最新稳定版 ') + (ver ? '<b>' + esc(ver) + '</b>' : '') + (ver && date ? ' · ' : '') + (date ? esc(date) + '发布' : '') +
     ' · <a href="https://opencelst.cv/changelog">更新日志</a></span>';
 }
 function verText(){
@@ -1084,10 +1089,33 @@ document.addEventListener('click', function(e){
 
 // ---------- init ----------
 renderStatus(); renderGrid();
-loadRelease().then(function(r){
-  S.loaded = true; S.fallback = !!r.fallback; S.data = r.fallback ? fallbackData() : r.data;
+function applyChannel(){
+  S.data = S.all[S.ch];
+  S.opts = {};
   PLATFORMS.forEach(function(p){ if (p.kind !== 'link') S.opts[p.id] = buildOptions(p, S.data.assets); });
-  renderStatus(); renderGrid(); renderRec();
+}
+function renderChan(){
+  var el = $('chan');
+  if (!S.all || !S.all.stable || !S.all.preview) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = '<button type="button" data-ch="stable" aria-pressed="' + (S.ch === 'stable') + '">稳定版</button><button type="button" data-ch="preview" aria-pressed="' + (S.ch === 'preview') + '">Alpha</button>';
+}
+$('chan').addEventListener('click', function(e){
+  var b = e.target.closest('[data-ch]'); if (!b || !S.all || b.dataset.ch === S.ch) return;
+  S.ch = b.dataset.ch; try { localStorage.setItem('oc-channel', S.ch); } catch (err) {}
+  applyChannel(); renderChan(); renderStatus(); renderGrid(); renderRec();
+});
+loadRelease().then(function(r){
+  S.loaded = true; S.fallback = !!r.fallback;
+  if (r.fallback) { S.data = fallbackData(); S.all = null; PLATFORMS.forEach(function(p){ if (p.kind !== 'link') S.opts[p.id] = buildOptions(p, S.data.assets); }); }
+  else {
+    S.all = r.all;
+    var want = ''; try { want = localStorage.getItem('oc-channel') || ''; } catch (err) {}
+    if (want !== 'stable' && want !== 'preview') want = 'stable';
+    if (!S.all[want]) want = want === 'stable' ? 'preview' : 'stable';
+    S.ch = want; applyChannel();
+  }
+  renderChan(); renderStatus(); renderGrid(); renderRec();
   if (location.hash) handleHash();
 });
 })();
