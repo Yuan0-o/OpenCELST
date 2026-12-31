@@ -72,16 +72,16 @@ class DifficultyAndVersionTests(unittest.TestCase):
 
     def test_version_0_0_1_consistent_across_repo(self) -> None:
         pubspec = (ROOT_DIR / "pubspec.yaml").read_text(encoding="utf-8")
-        self.assertIn("version: 0.0.1+1", pubspec)
+        self.assertIn("version: 1.0.0+1", pubspec)
 
         iss = (ROOT_DIR / "tools" / "OpenCELST.iss").read_text(encoding="utf-8")
-        self.assertIn('#define AppVersion "0.0.1"', iss)
+        self.assertIn('#define AppVersion "1.0.0"', iss)
 
         part_a_video = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
         self.assertIn("OpenCELST/0.0.1", part_a_video)
 
         app_version = (ROOT_DIR / "lib" / "core" / "app_version.dart").read_text(encoding="utf-8")
-        self.assertIn("'0.0.1'", app_version)
+        self.assertIn("'1.0.0'", app_version)
 
     def test_flutter_exam_difficulty_enum_four_levels_no_gaokao(self) -> None:
         dart_src = (ROOT_DIR / "lib" / "core" / "ai" / "ai_paper_service.dart").read_text(
