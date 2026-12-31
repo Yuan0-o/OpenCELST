@@ -170,6 +170,43 @@ python3 server/manage_pro.py revoke-code Premium-XXXX-XXXX-XXXX
 
 ---
 
+## 附：Premium 会员套餐与选择模式热配置
+
+多套餐卡片支持在不发版、不重启后端的情况下实时切换「**仅展示不选择**」（默认 `display_only`）与「**可点击选择**」（`selectable`），并可配置选中后的主按钮动作（`redeem` / `contact` / `url`）。配置默认位于 `server/data/pro_plans.json`（部署时自动保留）。
+
+### CLI（`server/manage_pro.py`）
+```bash
+# 查看当前线上生效套餐与选择模式
+python3 server/manage_pro.py show-plans
+python3 server/manage_pro.py list-plan-presets
+
+# 仅展示不选择（默认：无单选圆圈、不可点击、弹窗汇总全部套餐）
+python3 server/manage_pro.py set-plans --display-only
+
+# 开启可点击选择，并设置主按钮动作：
+# 1) redeem：带入兑换弹窗（显示「当前选择：…」）
+python3 server/manage_pro.py set-plans --preset monthly_yearly --selectable --selection-action redeem
+# 2) contact：主按钮打开联系开发者面板并置顶可一键复制的所选方案（下方保留兑换码入口）
+python3 server/manage_pro.py set-plans --selectable --selection-action contact
+# 3) url：主按钮打开 HTTPS 链接（优先读取套餐级 action_url，其次全局 selection_action_url）
+python3 server/manage_pro.py set-plans --selectable --selection-action url --action-url "https://pay.opencelst.cv"
+python3 server/manage_pro.py upsert-plan --id yearly --action-url "https://pay.opencelst.cv/yearly"
+
+# 自定义副标题与主按钮文案（支持 {plan} / {price} / {validity}，传空字符串恢复默认）
+python3 server/manage_pro.py set-plans --plans-subtitle "选择适合你的会员方案" --cta-label "联系开通 {plan} ({price})"
+
+# 恢复默认方案与仅展示模式
+python3 server/manage_pro.py reset-plans
+```
+
+### 管理 API（需 `PRO_PLANS_ADMIN_TOKEN` / `ACCOUNT_ADMIN_TOKEN` / `ANNOUNCEMENT_ADMIN_TOKEN` / `ADMIN_TOKEN`，请求头 `X-Admin-Token`）
+- `GET /api/pro/plans`：公开读取（`no-store` 不缓存）
+- `GET /api/admin/pro/plans`：查看完整配置与内置预设
+- `PUT` / `POST /api/admin/pro/plans`：更新配置（支持 `selection_mode`、`selectable` 布尔简写、`selection_action`、`selection_action_url`、`plans_subtitle`、`cta_label`、`upsert_plan`、`delete_plan_id`、`preset`）
+- `DELETE /api/admin/pro/plans`：移除覆盖文件并恢复默认配置
+
+---
+
 ## CI 全绿自动部署（GitHub Actions -> VPS）
 
 推送 `main` 后，只有前 7 个构建/测试/发布 Job **全部绿灯**，第 8 个 Job `8. Auto-Deploy to VPS (App + API + Sites)` 才会自动执行：

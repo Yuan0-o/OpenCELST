@@ -14,6 +14,7 @@ class ProPlanOption {
   final String billingCycle;
   final String badge;
   final String description;
+  final String actionUrl;
   final bool recommended;
   final bool enabled;
   final int sortOrder;
@@ -29,6 +30,7 @@ class ProPlanOption {
     this.billingCycle = 'custom',
     this.badge = '',
     this.description = '',
+    this.actionUrl = '',
     this.recommended = false,
     this.enabled = true,
     this.sortOrder = 0,
@@ -60,6 +62,7 @@ class ProPlanOption {
       billingCycle: rawCycle.isNotEmpty ? rawCycle : 'custom',
       badge: (json['badge'] ?? '').toString().trim(),
       description: (json['description'] ?? '').toString().trim(),
+      actionUrl: (json['action_url'] ?? '').toString().trim(),
       recommended: json['recommended'] == true,
       enabled: json['enabled'] != false,
       sortOrder: sortOrder,
@@ -77,6 +80,7 @@ class ProPlanOption {
         'billing_cycle': billingCycle,
         'badge': badge,
         'description': description,
+        'action_url': actionUrl,
         'recommended': recommended,
         'enabled': enabled,
         'sort_order': sortOrder,
@@ -157,6 +161,11 @@ class ProPlansConfig {
   final String letterSignature;
   final String letterRole;
   final String redeemNotice;
+  final String selectionMode;
+  final String selectionAction;
+  final String selectionActionUrl;
+  final String plansSubtitle;
+  final String ctaLabel;
   final List<ProPlanOption> plans;
   final List<ProBenefitItem> benefits;
   final List<ProContactItem> contacts;
@@ -171,6 +180,11 @@ class ProPlansConfig {
     required this.letterSignature,
     required this.letterRole,
     required this.redeemNotice,
+    this.selectionMode = 'display_only',
+    this.selectionAction = 'redeem',
+    this.selectionActionUrl = '',
+    this.plansSubtitle = '',
+    this.ctaLabel = '',
     required this.plans,
     required this.benefits,
     required this.contacts,
@@ -191,6 +205,11 @@ class ProPlansConfig {
         letterRole: 'OpenCELST 创始人',
         redeemNotice:
             '非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31（除特殊说明外，会员天数可叠加）',
+        selectionMode: 'display_only',
+        selectionAction: 'redeem',
+        selectionActionUrl: '',
+        plansSubtitle: '',
+        ctaLabel: '',
         plans: [
           ProPlanOption(
             id: 'exam_2027_season',
@@ -202,7 +221,7 @@ class ProPlansConfig {
             durationDays: null,
             billingCycle: 'season',
             badge: '',
-            description: '除特殊说明外，会员天数可自动叠加',
+            description: '',
             recommended: true,
             enabled: true,
             sortOrder: 0,
@@ -350,6 +369,17 @@ class ProPlansConfig {
     final redeemNotice = json.containsKey('redeem_notice')
         ? (json['redeem_notice']?.toString() ?? '').trim()
         : '';
+    final selectionMode = _parseSelectionMode(json);
+    final rawAction =
+        (json['selection_action']?.toString() ?? '').trim().toLowerCase();
+    final selectionAction =
+        (rawAction == 'redeem' || rawAction == 'contact' || rawAction == 'url')
+            ? rawAction
+            : 'redeem';
+    final selectionActionUrl =
+        (json['selection_action_url']?.toString() ?? '').trim();
+    final plansSubtitle = (json['plans_subtitle']?.toString() ?? '').trim();
+    final ctaLabel = (json['cta_label']?.toString() ?? '').trim();
 
     return ProPlansConfig(
       version: version < 1 ? 1 : version,
@@ -361,6 +391,11 @@ class ProPlansConfig {
       letterSignature: letterSignature,
       letterRole: letterRole,
       redeemNotice: redeemNotice,
+      selectionMode: selectionMode,
+      selectionAction: selectionAction,
+      selectionActionUrl: selectionActionUrl,
+      plansSubtitle: plansSubtitle,
+      ctaLabel: ctaLabel,
       plans: List<ProPlanOption>.unmodifiable(effectivePlans),
       benefits: List<ProBenefitItem>.unmodifiable(
         benefits.isNotEmpty ? benefits : fb.benefits,
@@ -369,6 +404,28 @@ class ProPlansConfig {
         contacts.isNotEmpty ? contacts : fb.contacts,
       ),
     );
+  }
+
+  static String _parseSelectionMode(Map<String, dynamic> json) {
+    final raw = json.containsKey('selection_mode')
+        ? json['selection_mode']
+        : json['selectable'];
+    if (raw is bool) {
+      return raw ? 'selectable' : 'display_only';
+    }
+    final key = (raw?.toString() ?? '').trim().toLowerCase();
+    if (key == 'selectable' ||
+        key == 'select' ||
+        key == 'on' ||
+        key == 'true') {
+      return 'selectable';
+    }
+    return 'display_only';
+  }
+
+  static bool _isValidHttpsUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
   }
 
   Map<String, dynamic> toJson() => {
@@ -381,10 +438,52 @@ class ProPlansConfig {
         'letter_signature': letterSignature,
         'letter_role': letterRole,
         'redeem_notice': redeemNotice,
+        'selection_mode': selectionMode,
+        'selection_action': selectionAction,
+        'selection_action_url': selectionActionUrl,
+        'plans_subtitle': plansSubtitle,
+        'cta_label': ctaLabel,
         'plans': plans.map((p) => p.toJson()).toList(),
         'benefits': benefits.map((b) => b.toJson()).toList(),
         'contacts': contacts.map((c) => c.toJson()).toList(),
       };
+
+  bool get isSelectionEnabled => selectionMode == 'selectable';
+
+  String resolvedActionUrlFor(ProPlanOption plan) {
+    if (_isValidHttpsUrl(plan.actionUrl)) return plan.actionUrl.trim();
+    if (_isValidHttpsUrl(selectionActionUrl)) return selectionActionUrl.trim();
+    return '';
+  }
+
+  String resolvedMultiPlanSubtitle({required bool isExpired}) {
+    if (isExpired) return expiredSubtitle;
+    if (plansSubtitle.trim().isNotEmpty) return plansSubtitle.trim();
+    return isSelectionEnabled ? '选择适合你的会员方案' : '当前会员方案';
+  }
+
+  String resolvedPrimaryCtaLabel({ProPlanOption? selectedPlan}) {
+    final plan = selectedPlan ?? defaultSelectedPlan;
+    final custom = ctaLabel.trim();
+    if (custom.isNotEmpty) {
+      if (isSelectionEnabled || plans.length == 1) {
+        return custom
+            .replaceAll('{plan}', plan.name)
+            .replaceAll('{price}', '${plan.currency}${plan.price}')
+            .replaceAll('{validity}', plan.validityLabel);
+      }
+      return custom;
+    }
+    if (isSelectionEnabled) {
+      if (selectionAction == 'contact') {
+        return plans.length > 1 ? '联系开通 ${plan.name}' : '联系开通 Premium';
+      }
+      if (selectionAction == 'url' && resolvedActionUrlFor(plan).isNotEmpty) {
+        return plans.length > 1 ? '前往开通 ${plan.name}' : '前往开通 Premium';
+      }
+    }
+    return '输入兑换码开通 Premium';
+  }
 
   ProPlanOption get defaultSelectedPlan {
     for (final p in plans) {
@@ -393,9 +492,13 @@ class ProPlansConfig {
     return plans.first;
   }
 
-  String effectiveRedeemBannerText() {
+  String effectiveRedeemBannerText({ProPlanOption? selectedPlan}) {
     final lines = <String>[];
-    if (redeemNotice.trim().isNotEmpty) {
+    if (isSelectionEnabled && plans.length > 1 && selectedPlan != null) {
+      lines.add(
+        '当前选择：${selectedPlan.name} ${selectedPlan.currency}${selectedPlan.price} / ${selectedPlan.validityLabel}（除特殊说明外，会员天数可叠加）',
+      );
+    } else if (redeemNotice.trim().isNotEmpty) {
       lines.add(redeemNotice.trim());
     } else if (plans.length > 1) {
       final summary = plans
@@ -403,7 +506,7 @@ class ProPlansConfig {
           .join(' · ');
       lines.add('非公益项目，需承担服务器与 API 运行成本：$summary（除特殊说明外，会员天数可叠加）');
     } else {
-      final p = defaultSelectedPlan;
+      final p = selectedPlan ?? defaultSelectedPlan;
       lines.add(
         '非公益项目，需承担服务器与 API 运行成本：${p.currency}${p.price} / ${p.validityLabel}（除特殊说明外，会员天数可叠加）',
       );
@@ -434,7 +537,9 @@ class ProPlansConfig {
       ..writeln(letterParagraphs.join('\n'))
       ..writeln(letterSignature)
       ..writeln(letterRole)
-      ..writeln(redeemNotice);
+      ..writeln(redeemNotice)
+      ..writeln(plansSubtitle)
+      ..writeln(ctaLabel);
     for (final p in plans) {
       buf
         ..writeln(p.name)

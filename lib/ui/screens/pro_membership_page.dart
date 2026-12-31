@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/auth/pro_plans_models.dart';
+import '../../core/update/external_url_opener.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -758,12 +759,14 @@ class ProMembershipPage extends StatefulWidget {
   final AuthController authController;
   final String? reasonMessage;
   final VoidCallback? onStartPractice;
+  final Future<bool> Function(String url)? onOpenExternalUrl;
 
   const ProMembershipPage({
     super.key,
     required this.authController,
     this.reasonMessage,
     this.onStartPractice,
+    this.onOpenExternalUrl,
   });
 
   @override
@@ -774,6 +777,7 @@ class _ProMembershipPageState extends State<ProMembershipPage>
     with WidgetsBindingObserver {
   bool _restoring = false;
   bool _exiting = false;
+  String? _selectedPlanId;
 
   @override
   void initState() {
@@ -792,6 +796,25 @@ class _ProMembershipPageState extends State<ProMembershipPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       unawaited(widget.authController.fetchProPlans());
+    }
+  }
+
+  ProPlanOption _resolveSelectedPlan(ProPlansConfig config) {
+    if (_selectedPlanId != null) {
+      for (final plan in config.plans) {
+        if (plan.id == _selectedPlanId) return plan;
+      }
+    }
+    return config.defaultSelectedPlan;
+  }
+
+  Future<void> _openPlanActionUrl(BuildContext context, String url) async {
+    final opener = widget.onOpenExternalUrl ?? openExternalUrl;
+    final launched = await opener(url);
+    if (!launched && context.mounted) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (!context.mounted) return;
+      CelstToast.show(context, '已复制开通链接，请在浏览器中打开');
     }
   }
 
@@ -894,10 +917,19 @@ class _ProMembershipPageState extends State<ProMembershipPage>
   void _showContactSheet(
     BuildContext context,
     CelstPalette p,
-    ProPlansConfig config,
-  ) {
+    ProPlansConfig config, {
+    ProPlanOption? selectedPlan,
+  }) {
     final isDark = p.isDark;
     final titleColor = isDark ? Colors.white : p.label;
+    final iconColor = isDark
+        ? IosColors.premiumGoldLight.withValues(alpha: 0.90)
+        : IosColors.premiumGoldOnLight;
+    final iconBg =
+        isDark ? IosColors.premiumIconBgDark : IosColors.premiumIconBgLight;
+    final trailingColor = isDark
+        ? IosColors.premiumSecondaryTextDark
+        : IosColors.premiumSecondaryTextLight;
     showCelstSheet<void>(
       context: context,
       builder: (sheetContext) {
@@ -913,6 +945,36 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                 style: IosText.headline(color: titleColor),
               ),
               const SizedBox(height: IosSpacing.s16),
+              if (selectedPlan != null) ...[
+                CelstGroupedList(
+                  dividerIndent: 62.0,
+                  children: [
+                    CelstGroupedRow(
+                      leading: _buildContactLeading(
+                        Icons.workspace_premium_rounded,
+                        bg: iconBg,
+                        color: iconColor,
+                      ),
+                      title:
+                          '${selectedPlan.name} · ${selectedPlan.currency}${selectedPlan.price}',
+                      subtitle: selectedPlan.validityLabel,
+                      trailing: Icon(
+                        Icons.copy_rounded,
+                        size: 17,
+                        color: trailingColor,
+                      ),
+                      onTap: () async {
+                        final text =
+                            '我想开通 OpenCELST Premium（${selectedPlan.name} ${selectedPlan.currency}${selectedPlan.price} / ${selectedPlan.validityLabel}）';
+                        await Clipboard.setData(ClipboardData(text: text));
+                        if (!sheetContext.mounted) return;
+                        CelstToast.show(sheetContext, '已复制开通方案');
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: IosSpacing.s12),
+              ],
               _buildContactList(sheetContext, p, config, showHeader: false),
             ],
           ),
@@ -1148,10 +1210,54 @@ class _ProMembershipPageState extends State<ProMembershipPage>
     );
   }
 
+  Widget _buildSecondaryGoldButton(
+    CelstPalette p, {
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    final isDark = p.isDark;
+    final textColor =
+        isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
+    return PressableScale(
+      enabled: onPressed != null,
+      child: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: OutlinedButton(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            alignment: Alignment.center,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            minimumSize: const Size(44, 44),
+            backgroundColor: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : IosColors.premiumCardSurfaceLightTop,
+            foregroundColor: textColor,
+            side: BorderSide(
+              color: IosColors.premiumGold.withValues(
+                alpha: isDark ? 0.28 : 0.42,
+              ),
+              width: 0.8,
+            ),
+            shape: const StadiumBorder(),
+          ).copyWith(
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          ),
+          child: CelstOpticalText(
+            label,
+            style: IosText.subheadline(color: textColor)
+                .copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBottomClosing(
     BuildContext context,
     CelstPalette p,
-    ProPlansConfig config, {
+    ProPlansConfig config,
+    ProPlanOption selectedPlan, {
     required bool isPermanent,
   }) {
     final isDark = p.isDark;
@@ -1168,43 +1274,13 @@ class _ProMembershipPageState extends State<ProMembershipPage>
         ),
         if (!isPermanent) ...[
           const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: OutlinedButton(
-              onPressed: () => showProRedeemDialog(
-                context,
-                widget.authController,
-                proPlansConfig: config,
-              ),
-              style: OutlinedButton.styleFrom(
-                alignment: Alignment.center,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                minimumSize: const Size(44, 44),
-                backgroundColor: isDark
-                    ? Colors.white.withValues(alpha: 0.04)
-                    : IosColors.premiumCardSurfaceLightTop,
-                foregroundColor: isDark
-                    ? IosColors.premiumGoldLight
-                    : IosColors.premiumGoldOnLight,
-                side: BorderSide(
-                  color: IosColors.premiumGold.withValues(
-                    alpha: isDark ? 0.28 : 0.42,
-                  ),
-                  width: 0.8,
-                ),
-                shape: const StadiumBorder(),
-              ).copyWith(
-                overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-              ),
-              child: CelstOpticalText(
-                '使用兑换码续费 Premium',
-                style: IosText.subheadline(
-                  color: isDark
-                      ? IosColors.premiumGoldLight
-                      : IosColors.premiumGoldOnLight,
-                ).copyWith(fontWeight: FontWeight.w600),
-              ),
+          _buildSecondaryGoldButton(
+            p,
+            label: '使用兑换码续费 Premium',
+            onPressed: () => showProRedeemDialog(
+              context,
+              widget.authController,
+              proPlansConfig: config,
             ),
           ),
         ],
@@ -1504,10 +1580,12 @@ class _ProMembershipPageState extends State<ProMembershipPage>
 
   Widget _buildMultiPlanSection(
     CelstPalette p,
-    ProPlansConfig config, {
+    ProPlansConfig config,
+    ProPlanOption selectedPlan, {
     required bool isExpired,
   }) {
     final isDark = p.isDark;
+    final selectable = config.isSelectionEnabled;
     final primaryText = isDark ? Colors.white : p.label;
     final secondaryText = isDark
         ? IosColors.premiumSecondaryTextDark
@@ -1577,7 +1655,7 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    isExpired ? config.expiredSubtitle : '会员权益方案',
+                    config.resolvedMultiPlanSubtitle(isExpired: isExpired),
                     style: IosText.caption1(color: secondaryText),
                   ),
                 ],
@@ -1591,10 +1669,14 @@ class _ProMembershipPageState extends State<ProMembershipPage>
           Builder(
             builder: (context) {
               final plan = config.plans[i];
-              final isHighlighted = plan.recommended;
+              final isSelected = selectable && plan.id == selectedPlan.id;
+              final isHighlighted =
+                  selectable ? isSelected : plan.recommended;
               final shape = CelstShape.squircle(IosRadius.lg);
-              return DecoratedBox(
-                key: ValueKey('pro-plan-card-${plan.id}'),
+              final cardInner = DecoratedBox(
+                key: selectable
+                    ? null
+                    : ValueKey('pro-plan-card-${plan.id}'),
                 decoration: ShapeDecoration(
                   shape: shape,
                   color: isHighlighted ? null : surfaceStandard,
@@ -1605,35 +1687,83 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                           colors: isDark
                               ? [
                                   IosColors.premiumCardSurfaceDarkTop,
-                                  IosColors.premiumGold
-                                      .withValues(alpha: 0.12),
+                                  IosColors.premiumGold.withValues(
+                                    alpha: isSelected ? 0.14 : 0.10,
+                                  ),
                                 ]
                               : [
                                   IosColors.premiumCardSurfaceLightTop,
-                                  IosColors.premiumGold
-                                      .withValues(alpha: 0.10),
+                                  IosColors.premiumGold.withValues(
+                                    alpha: isSelected ? 0.12 : 0.08,
+                                  ),
                                 ],
                         )
+                      : null,
+                  shadows: isSelected
+                      ? [
+                          BoxShadow(
+                            color: IosColors.premiumGold.withValues(
+                              alpha: isDark ? 0.18 : 0.16,
+                            ),
+                            blurRadius: 20,
+                            spreadRadius: -4,
+                            offset: const Offset(0, 8),
+                          ),
+                        ]
                       : null,
                 ),
                 child: Container(
                   decoration: CelstShape.squircleDecoration(
                     radius: IosRadius.lg,
                     side: BorderSide(
-                      color: isHighlighted
+                      color: isSelected
                           ? IosColors.premiumGold.withValues(
-                              alpha: isDark ? 0.38 : 0.45,
+                              alpha: isDark ? 0.65 : 0.72,
                             )
-                          : borderStandard,
-                      width: 0.8,
+                          : (isHighlighted
+                              ? IosColors.premiumGold.withValues(
+                                  alpha: isDark ? 0.36 : 0.45,
+                                )
+                              : borderStandard),
+                      width: isSelected ? 1.2 : (isHighlighted ? 0.9 : 0.7),
                     ),
                   ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: selectable ? 18 : 20,
                     vertical: 16,
                   ),
                   child: Row(
                     children: [
+                      if (selectable) ...[
+                        Container(
+                          key: ValueKey('pro-plan-radio-${plan.id}'),
+                          width: 22,
+                          height: 22,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isSelected
+                                ? IosColors.premiumGold
+                                : Colors.transparent,
+                            border: Border.all(
+                              color: isSelected
+                                  ? IosColors.premiumGold
+                                  : (isDark
+                                      ? Colors.white.withValues(alpha: 0.28)
+                                      : p.tertiaryLabel),
+                              width: 1.4,
+                            ),
+                          ),
+                          child: isSelected
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  size: 14,
+                                  color: IosColors.premiumGoldOnText,
+                                )
+                              : null,
+                        ),
+                        const SizedBox(width: 14),
+                      ],
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1709,6 +1839,21 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                       ),
                     ],
                   ),
+                ),
+              );
+              if (!selectable) {
+                return cardInner;
+              }
+              return PressableScale(
+                child: GestureDetector(
+                  key: ValueKey('pro-plan-card-${plan.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (_selectedPlanId != plan.id) {
+                      setState(() => _selectedPlanId = plan.id);
+                    }
+                  },
+                  child: cardInner,
                 ),
               );
             },
@@ -1833,6 +1978,22 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                     builder: (context, _) {
                       final user = widget.authController.user;
                       final plansConfig = widget.authController.proPlansConfig;
+                      final selectable = plansConfig.isSelectionEnabled;
+                      final selectedPlan = _resolveSelectedPlan(plansConfig);
+                      final rawAction = selectable
+                          ? plansConfig.selectionAction
+                          : 'redeem';
+                      final actionUrl = rawAction == 'url'
+                          ? plansConfig.resolvedActionUrlFor(selectedPlan)
+                          : '';
+                      final effectiveAction =
+                          (rawAction == 'url' && actionUrl.isEmpty)
+                              ? 'redeem'
+                              : rawAction;
+                      final primaryCtaLabel =
+                          plansConfig.resolvedPrimaryCtaLabel(
+                        selectedPlan: selectable ? selectedPlan : null,
+                      );
                       final isPro = user?.isProActive == true;
                       final isPermanent = user?.proPermanent == true;
                       final expiresAt = user?.proExpiresAt;
@@ -1870,6 +2031,7 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                   context,
                                   p,
                                   plansConfig,
+                                  selectedPlan,
                                   isPermanent: isPermanent,
                                 ),
                               ] else ...[
@@ -1888,13 +2050,14 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                   _buildMultiPlanSection(
                                     p,
                                     plansConfig,
+                                    selectedPlan,
                                     isExpired: isExpired,
                                   )
                                 else
                                   _buildNonProPitchCard(
                                     p,
                                     plansConfig,
-                                    plansConfig.plans.first,
+                                    selectedPlan,
                                     isExpired: isExpired,
                                   ),
                                 const SizedBox(height: 18),
@@ -1911,13 +2074,41 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                 ),
                                 const SizedBox(height: 20),
                                 _PremiumGoldButton(
-                                  label: '输入兑换码开通 Premium',
-                                  onPressed: () => showProRedeemDialog(
-                                    context,
-                                    widget.authController,
-                                    proPlansConfig: plansConfig,
-                                  ),
+                                  label: primaryCtaLabel,
+                                  onPressed: switch (effectiveAction) {
+                                    'contact' => () => _showContactSheet(
+                                          context,
+                                          p,
+                                          plansConfig,
+                                          selectedPlan: selectedPlan,
+                                        ),
+                                    'url' => () => _openPlanActionUrl(
+                                          context,
+                                          actionUrl,
+                                        ),
+                                    _ => () => showProRedeemDialog(
+                                          context,
+                                          widget.authController,
+                                          proPlansConfig: plansConfig,
+                                          selectedPlan:
+                                              selectable ? selectedPlan : null,
+                                        ),
+                                  },
                                 ),
+                                if (effectiveAction != 'redeem') ...[
+                                  const SizedBox(height: 10),
+                                  _buildSecondaryGoldButton(
+                                    p,
+                                    label: '输入兑换码开通 Premium',
+                                    onPressed: () => showProRedeemDialog(
+                                      context,
+                                      widget.authController,
+                                      proPlansConfig: plansConfig,
+                                      selectedPlan:
+                                          selectable ? selectedPlan : null,
+                                    ),
+                                  ),
+                                ],
                                 if (isExpired) ...[
                                   const SizedBox(height: 10),
                                   _buildRestorePurchaseButton(p),

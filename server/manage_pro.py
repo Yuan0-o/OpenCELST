@@ -669,6 +669,20 @@ def _cmd_set_plans(args: argparse.Namespace) -> int:
         patch["letter_title"] = args.letter_title.strip()
     if getattr(args, "redeem_notice", None) is not None:
         patch["redeem_notice"] = args.redeem_notice.strip()
+    if getattr(args, "selection_mode", None) is not None:
+        patch["selection_mode"] = args.selection_mode.strip().lower()
+    elif getattr(args, "display_only", False):
+        patch["selection_mode"] = "display_only"
+    elif getattr(args, "selectable", False):
+        patch["selection_mode"] = "selectable"
+    if getattr(args, "selection_action", None) is not None:
+        patch["selection_action"] = args.selection_action.strip().lower()
+    if getattr(args, "action_url", None) is not None:
+        patch["selection_action_url"] = args.action_url.strip()
+    if getattr(args, "plans_subtitle", None) is not None:
+        patch["plans_subtitle"] = args.plans_subtitle.strip()
+    if getattr(args, "cta_label", None) is not None:
+        patch["cta_label"] = args.cta_label.strip()
     if getattr(args, "clear_letter", False):
         patch["letter_title"] = ""
         patch["letter_paragraphs"] = []
@@ -680,7 +694,12 @@ def _cmd_set_plans(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1
-    print(f"已更新会员套餐配置（共 {len(updated['plans'])} 个套餐，v{updated['version']}）：{store.path}")
+    print(
+        f"已更新会员套餐配置（共 {len(updated['plans'])} 个套餐，"
+        f"selection_mode={updated['selection_mode']}，"
+        f"selection_action={updated['selection_action']}，"
+        f"v{updated['version']}）：{store.path}"
+    )
     return 0
 
 
@@ -705,6 +724,8 @@ def _cmd_upsert_plan(args: argparse.Namespace) -> int:
         plan_data["badge"] = args.badge.strip()
     if args.description is not None:
         plan_data["description"] = args.description.strip()
+    if getattr(args, "action_url", None) is not None:
+        plan_data["action_url"] = args.action_url.strip()
     if args.recommended:
         plan_data["recommended"] = True
     elif args.no_recommended:
@@ -879,6 +900,44 @@ def build_parser() -> argparse.ArgumentParser:
     p_set_plans.add_argument("--expired-subtitle", default=None, help="到期提示副标题")
     p_set_plans.add_argument("--letter-title", default=None, help="信件标题")
     p_set_plans.add_argument("--redeem-notice", default=None, help="兑换弹窗提示文案（传空字符串自动按套餐生成）")
+    sm_grp = p_set_plans.add_mutually_exclusive_group()
+    sm_grp.add_argument(
+        "--selection-mode",
+        choices=["display_only", "selectable"],
+        default=None,
+        help="多套餐选择模式（display_only=仅展示不可选，selectable=可点击选择）",
+    )
+    sm_grp.add_argument(
+        "--display-only",
+        action="store_true",
+        help="快捷设为仅展示不选择（等同 --selection-mode display_only）",
+    )
+    sm_grp.add_argument(
+        "--selectable",
+        action="store_true",
+        help="快捷设为开启套餐选择（等同 --selection-mode selectable）",
+    )
+    p_set_plans.add_argument(
+        "--selection-action",
+        choices=["redeem", "contact", "url"],
+        default=None,
+        help="开启选择模式后的主按钮动作（redeem=带入兑换弹窗，contact=联系开通，url=跳转链接）",
+    )
+    p_set_plans.add_argument(
+        "--action-url",
+        default=None,
+        help="全局跳转 HTTPS 链接（用于 --selection-action url，传空字符串清除）",
+    )
+    p_set_plans.add_argument(
+        "--plans-subtitle",
+        default=None,
+        help="多套餐区副标题（传空字符串恢复默认）",
+    )
+    p_set_plans.add_argument(
+        "--cta-label",
+        default=None,
+        help="非会员主按钮自定义文案（支持 {plan}/{price}/{validity}，传空字符串恢复默认）",
+    )
     p_set_plans.add_argument("--clear-letter", action="store_true", help="隐藏信件段落区域")
 
     p_upsert_plan = sub.add_parser("upsert-plan", help="新增或修改单个 Pro 会员套餐（实时推送客户端与 Web）")
@@ -898,6 +957,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_upsert_plan.add_argument("--badge", default=None, help="右上角角标文案（如 最划算 / 省 16%%）")
     p_upsert_plan.add_argument("--description", default=None, help="套餐说明")
+    p_upsert_plan.add_argument(
+        "--action-url",
+        default=None,
+        help="该套餐专属跳转 HTTPS 链接（用于 --selection-action url，传空字符串清除）",
+    )
     rec_grp = p_upsert_plan.add_mutually_exclusive_group()
     rec_grp.add_argument("--recommended", action="store_true", help="标记为推荐套餐")
     rec_grp.add_argument("--no-recommended", action="store_true", help="取消推荐标记")

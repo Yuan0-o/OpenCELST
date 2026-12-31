@@ -17,12 +17,15 @@ import os
 import re
 import tempfile
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import Any, Optional
 
 SHANGHAI_TZ = dt.timezone(dt.timedelta(hours=8))
 DEFAULT_PRO_PLANS_PATH = Path(__file__).resolve().parent / "data" / "pro_plans.json"
 
+ALLOWED_SELECTION_MODES = frozenset({"display_only", "selectable"})
+ALLOWED_SELECTION_ACTIONS = frozenset({"redeem", "contact", "url"})
 ALLOWED_BILLING_CYCLES = frozenset(
     {"monthly", "quarterly", "yearly", "season", "lifetime", "custom"}
 )
@@ -94,6 +97,11 @@ DEFAULT_PRO_PLANS_CONFIG: dict[str, Any] = {
     "letter_signature": "Evander Y. Zhao & Kevin Lin",
     "letter_role": "OpenCELST 创始人",
     "redeem_notice": "非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31（除特殊说明外，会员天数可叠加）",
+    "selection_mode": "display_only",
+    "selection_action": "redeem",
+    "selection_action_url": "",
+    "plans_subtitle": "",
+    "cta_label": "",
     "plans": [
         {
             "id": "exam_2027_season",
@@ -105,7 +113,8 @@ DEFAULT_PRO_PLANS_CONFIG: dict[str, Any] = {
             "duration_days": None,
             "billing_cycle": "season",
             "badge": "",
-            "description": "除特殊说明外，会员天数可自动叠加",
+            "description": "",
+            "action_url": "",
             "recommended": True,
             "enabled": True,
             "sort_order": 0,
@@ -130,6 +139,11 @@ PRO_PLAN_PRESETS: dict[str, dict[str, Any]] = {
         "letter_signature": "Evander Y. Zhao & Kevin Lin",
         "letter_role": "OpenCELST 创始人",
         "redeem_notice": "",
+        "selection_mode": "display_only",
+        "selection_action": "redeem",
+        "selection_action_url": "",
+        "plans_subtitle": "",
+        "cta_label": "",
         "plans": [
             {
                 "id": "monthly",
@@ -142,6 +156,7 @@ PRO_PLAN_PRESETS: dict[str, dict[str, Any]] = {
                 "billing_cycle": "monthly",
                 "badge": "",
                 "description": "按月灵活开通，除特殊说明外可叠加",
+                "action_url": "",
                 "recommended": False,
                 "enabled": True,
                 "sort_order": 0,
@@ -157,6 +172,7 @@ PRO_PLAN_PRESETS: dict[str, dict[str, Any]] = {
                 "billing_cycle": "quarterly",
                 "badge": "省 16%",
                 "description": "覆盖一学期冲刺节奏，可顺延叠加",
+                "action_url": "",
                 "recommended": False,
                 "enabled": True,
                 "sort_order": 1,
@@ -172,6 +188,7 @@ PRO_PLAN_PRESETS: dict[str, dict[str, Any]] = {
                 "billing_cycle": "yearly",
                 "badge": "最划算",
                 "description": "全年畅练，平均每月约 ¥8.2",
+                "action_url": "",
                 "recommended": True,
                 "enabled": True,
                 "sort_order": 2,
@@ -227,6 +244,46 @@ def _normalize_price_str(value: Any, *, allow_empty: bool = False, require_posit
     if "." in normalized:
         normalized = normalized.rstrip("0").rstrip(".")
     return normalized or "0"
+
+
+def _normalize_selection_mode(value: Any, *, strict: bool) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "display_only"
+    if isinstance(value, bool):
+        return "selectable" if value else "display_only"
+    key = str(value).strip().lower()
+    if key in {"display_only", "display", "none", "readonly", "off", "false"}:
+        return "display_only"
+    if key in {"selectable", "select", "on", "true"}:
+        return "selectable"
+    if strict:
+        raise ValueError(f"不支持的套餐选择模式：{value}（可选：display_only / selectable）")
+    return "display_only"
+
+
+def _normalize_selection_action(value: Any, *, strict: bool) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "redeem"
+    key = str(value).strip().lower()
+    if key in ALLOWED_SELECTION_ACTIONS:
+        return key
+    if strict:
+        raise ValueError(f"不支持的选择动作：{value}（可选：redeem / contact / url）")
+    return "redeem"
+
+
+def _normalize_action_url(value: Any, *, strict: bool) -> str:
+    if value is None:
+        return ""
+    raw = str(value).strip()
+    if not raw:
+        return ""
+    parsed = urllib.parse.urlparse(raw)
+    if len(raw) > 500 or parsed.scheme.lower() != "https" or not parsed.netloc:
+        if strict:
+            raise ValueError("跳转链接必须是有效的 https:// 地址")
+        return ""
+    return raw
 
 
 def _normalize_duration_days(value: Any) -> Optional[int]:
@@ -311,6 +368,7 @@ def _normalize_plan(raw: Any, *, idx: int, strict: bool) -> dict[str, Any]:
         "billing_cycle": cycle,
         "badge": _clean_text(raw.get("badge"), max_len=24),
         "description": _clean_text(raw.get("description"), max_len=200),
+        "action_url": _normalize_action_url(raw.get("action_url"), strict=strict),
         "recommended": bool(raw.get("recommended", False)),
         "enabled": bool(raw.get("enabled", True)),
         "sort_order": sort_order,
@@ -446,6 +504,16 @@ def _normalize_config(raw: Any, *, strict: bool) -> dict[str, Any]:
     contacts = _normalize_contacts(raw["contacts"], strict=strict) if "contacts" in raw else copy.deepcopy(base["contacts"])
 
     redeem_notice = _clean_text(raw.get("redeem_notice"), max_len=400) if "redeem_notice" in raw else base["redeem_notice"]
+    if "selection_mode" in raw:
+        selection_mode = _normalize_selection_mode(raw.get("selection_mode"), strict=strict)
+    elif "selectable" in raw:
+        selection_mode = _normalize_selection_mode(raw.get("selectable"), strict=strict)
+    else:
+        selection_mode = base["selection_mode"]
+    selection_action = _normalize_selection_action(raw.get("selection_action"), strict=strict)
+    selection_action_url = _normalize_action_url(raw.get("selection_action_url"), strict=strict)
+    plans_subtitle = _clean_text(raw.get("plans_subtitle"), max_len=120) if "plans_subtitle" in raw else base["plans_subtitle"]
+    cta_label = _clean_text(raw.get("cta_label"), max_len=60) if "cta_label" in raw else base["cta_label"]
     updated_at = _clean_text(raw.get("updated_at"), max_len=64) or None
 
     return {
@@ -464,6 +532,11 @@ def _normalize_config(raw: Any, *, strict: bool) -> dict[str, Any]:
         if "letter_role" in raw
         else base["letter_role"],
         "redeem_notice": redeem_notice,
+        "selection_mode": selection_mode,
+        "selection_action": selection_action,
+        "selection_action_url": selection_action_url,
+        "plans_subtitle": plans_subtitle,
+        "cta_label": cta_label,
         "plans": plans,
         "benefits": benefits,
         "contacts": contacts,
@@ -477,6 +550,8 @@ def list_pro_plan_presets() -> list[dict[str, Any]]:
             {
                 "id": preset_id,
                 "plan_count": len(cfg["plans"]),
+                "selection_mode": cfg.get("selection_mode", "display_only"),
+                "selection_action": cfg.get("selection_action", "redeem"),
                 "plans": [
                     {
                         "id": p["id"],
@@ -570,19 +645,24 @@ class ProPlansStore:
                     )
                 merged = copy.deepcopy(PRO_PLAN_PRESETS[preset_id])
                 for k, v in patch.items():
-                    if k != "preset":
-                        merged[k] = v
+                    if k in {"upsert_plan", "delete_plan_id", "preset", "selectable"}:
+                        continue
+                    merged[k] = v
                 if "redeem_notice" not in patch and not merged.get("redeem_notice"):
                     merged["redeem_notice"] = synthesize_redeem_notice(merged["plans"])
             else:
                 merged = copy.deepcopy(current)
                 for k, v in patch.items():
-                    if k in {"upsert_plan", "delete_plan_id", "preset"}:
+                    if k in {"upsert_plan", "delete_plan_id", "preset", "selectable"}:
                         continue
                     merged[k] = v
                 # If plans changed and caller didn't explicitly set redeem_notice, re-synthesize it
                 if "plans" in patch and "redeem_notice" not in patch:
                     merged["redeem_notice"] = ""
+
+            if "selectable" in patch and "selection_mode" not in patch:
+                merged["selection_mode"] = _normalize_selection_mode(patch["selectable"], strict=True)
+            merged.pop("selectable", None)
 
             if isinstance(patch.get("upsert_plan"), dict):
                 normalized_plan = _normalize_plan(

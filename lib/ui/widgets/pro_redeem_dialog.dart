@@ -156,9 +156,11 @@ Future<bool> showProRedeemDialog(
   AuthController authController, {
   String? reasonMessage,
   ProPlansConfig? proPlansConfig,
+  ProPlanOption? selectedPlan,
 }) async {
   final user = authController.user;
   final config = proPlansConfig ?? authController.proPlansConfig;
+  final effectivePlan = config.isSelectionEnabled ? selectedPlan : null;
   final isRenew = user?.isProActive == true && user?.proPermanent != true;
   final hasBoundEmail = (user?.email ?? '').trim().isNotEmpty;
   final codeCtrl = TextEditingController();
@@ -255,7 +257,9 @@ Future<bool> showProRedeemDialog(
                     side: BorderSide(color: p.orangeBorder, width: 0.6),
                   ),
                   child: Text(
-                    config.effectiveRedeemBannerText(),
+                    config.effectiveRedeemBannerText(
+                      selectedPlan: effectivePlan,
+                    ),
                     textAlign: TextAlign.center,
                     style: IosText.caption2(color: p.orangeText).copyWith(
                       height: 1.5,
