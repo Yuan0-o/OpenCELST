@@ -197,6 +197,73 @@ class BuildCommunityPagesUnitTests(unittest.TestCase):
         self.assertIn("-webkit-tap-highlight-color:transparent", body)
         self.assertIn("outline:none", body)
 
+    def test_download_and_index_theme_parity_and_site_sync(self) -> None:
+        idx = (LANDING_DIR / "index.html").read_text(encoding="utf-8")
+        dl = (LANDING_DIR / "download.html").read_text(encoding="utf-8")
+        for label, html in (("index.html", idx), ("download.html", dl)):
+            self.assertIn("oc-site-theme", html, msg=label)
+            self.assertIn("site_theme", html, msg=label)
+            self.assertIn("readSiteCookie", html, msg=label)
+            self.assertIn("writeSiteCookie", html, msg=label)
+            btn_pri = re.search(r'<style id="oc-ios-glass">[\s\S]*?\.btn-primary\{([^}]*)\}', html)
+            self.assertIsNotNone(btn_pri, msg=f"missing glass .btn-primary in {label}")
+            self.assertIn("color:#ffffff", btn_pri.group(1), msg=label)
+        self.assertIn("--dlg-bg:#1c1c1e", dl)
+        self.assertIn("--dlg-bg:#ffffff", dl)
+        self.assertIn(
+            ".dl-card.is-rec{border-color:transparent;background:linear-gradient(var(--bg2),var(--bg2)) padding-box,var(--grad) border-box}",
+            dl,
+        )
+        # Ensure app origin remains isolated from oc-site-theme cookie
+        self.assertIn("if (IS_APP_ORIGIN) return null;", dl)
+        self.assertIn("if(!isAppOrigin){try{var cm=document.cookie.match", dl)
+        # Both pages should share identical #oc-ios-glass dark/light palette tokens (aside from dl's --dlg-bg)
+        for theme in ("dark", "light"):
+            im = re.search(rf'<style id="oc-ios-glass">[\s\S]*?html\[data-theme={theme}\]\{{\s*([\s\S]*?)\}}', idx)
+            dm = re.search(rf'<style id="oc-ios-glass">[\s\S]*?html\[data-theme={theme}\]\{{\s*([\s\S]*?)\}}', dl)
+            self.assertIsNotNone(im, msg=f"index missing {theme} glass block")
+            self.assertIsNotNone(dm, msg=f"download missing {theme} glass block")
+            for pair in ("--bg:", "--bg2:", "--panel:", "--text:", "--surface:", "--surface-2:", "--nav-bg:", "--blue:"):
+                iv = re.search(rf"{re.escape(pair)}[^;]+", im.group(1))
+                dv = re.search(rf"{re.escape(pair)}[^;]+", dm.group(1))
+                self.assertIsNotNone(iv)
+                self.assertIsNotNone(dv)
+                self.assertEqual(iv.group(0), dv.group(0), msg=f"mismatch {theme} {pair}")
+
+    def test_index_live_paper_count_and_js_syntax(self) -> None:
+        idx = (LANDING_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("48 套真题内置", idx)
+        self.assertNotIn("套真题内置", idx)
+        self.assertNotIn("内置 48 套真题", idx)
+        self.assertGreaterEqual(idx.count("data-paper-total"), 3)
+        self.assertIn("套试题", idx)
+        self.assertIn("/api/exercises/stats", idx)
+        self.assertIn("/api/exercises?section=full&page=1&page_size=60", idx)
+
+        node = shutil.which("node")
+        if node:
+            for rel in (
+                "index.html",
+                "download.html",
+                "changelog/index.html",
+                "issue/index.html",
+                "login/index.html",
+                "signup/index.html",
+                "license/index.html",
+                "exercise/index.html",
+            ):
+                html = (LANDING_DIR / rel).read_text(encoding="utf-8")
+                scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.S)
+                self.assertTrue(scripts, msg=rel)
+                with tempfile.TemporaryDirectory() as td:
+                    for i, script in enumerate(scripts):
+                        if not script.strip():
+                            continue
+                        js_path = Path(td) / f"page_{i}.js"
+                        js_path.write_text(script, encoding="utf-8")
+                        res = subprocess.run([node, "--check", str(js_path)], capture_output=True, text=True)
+                        self.assertEqual(res.returncode, 0, msg=f"JS syntax error in {rel} script {i}: {res.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

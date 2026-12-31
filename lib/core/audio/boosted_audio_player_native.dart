@@ -52,6 +52,7 @@ class BoostedAudioPlayer {
   StreamSubscription<void>? _nativeCompleteSub;
   final Map<String, Future<File?>> _inFlightDownloads = {};
   Timer? _segmentTimer;
+  Timer? _completeDrainTimer;
   Timer? _contextTimer;
   Completer<void>? _contextCompleter;
   int _playGen = 0;
@@ -65,6 +66,9 @@ class BoostedAudioPlayer {
   DateTime? _segmentStartAt;
   int? _segmentEndMs;
   int _segmentExtendedMs = 0;
+  int? _lastCheckedPosMs;
+  int _stalePosChecks = 0;
+  bool _isBeepPlayback = false;
 
   BoostedAudioPlayer();
 
@@ -77,13 +81,28 @@ class BoostedAudioPlayer {
       if (_disposed || _isPaused) return;
       _segmentTimer?.cancel();
       _segmentTimer = null;
+      _completeDrainTimer?.cancel();
+      _completeDrainTimer = null;
       _segmentRemainingMs = null;
       _segmentStartAt = null;
       _segmentEndMs = null;
       _segmentExtendedMs = 0;
-      if (!_completeCtrl.isClosed) {
-        _completeCtrl.add(null);
+      _lastCheckedPosMs = null;
+      _stalePosChecks = 0;
+      if (_isBeepPlayback) {
+        if (!_completeCtrl.isClosed) {
+          _completeCtrl.add(null);
+        }
+        return;
       }
+      final gen = _playGen;
+      _completeDrainTimer = Timer(const Duration(milliseconds: 120), () {
+        _completeDrainTimer = null;
+        if (_disposed || _isPaused || gen != _playGen) return;
+        if (!_completeCtrl.isClosed) {
+          _completeCtrl.add(null);
+        }
+      });
     });
     return p;
   }
@@ -132,21 +151,38 @@ class BoostedAudioPlayer {
     if (_disposed || gen != _playGen || _isPaused) return;
     final targetEndMs = _segmentEndMs;
     final p = _player;
-    if (targetEndMs != null && _segmentExtendedMs < 1800 && p != null) {
+    if (targetEndMs != null && _segmentExtendedMs < 6000 && p != null) {
       Duration? pos;
       try {
         pos = await p
             .getCurrentPosition()
-            .timeout(const Duration(milliseconds: 150));
+            .timeout(const Duration(milliseconds: 350));
       } catch (_) {}
       if (_disposed || gen != _playGen || _isPaused) return;
-      if (pos != null && pos.inMilliseconds < targetEndMs - 30) {
-        final remainingBudget = 1800 - _segmentExtendedMs;
-        if (remainingBudget >= 50) {
-          final shortfall =
-              (targetEndMs - pos.inMilliseconds).clamp(50, remainingBudget);
-          _segmentExtendedMs += shortfall;
-          _scheduleSegmentTimer(gen, shortfall, endMediaMs: targetEndMs);
+      if (pos != null && pos.inMilliseconds < targetEndMs) {
+        if (_lastCheckedPosMs != null && pos.inMilliseconds <= _lastCheckedPosMs! + 15) {
+          _stalePosChecks += 1;
+        } else {
+          _stalePosChecks = 0;
+        }
+        _lastCheckedPosMs = pos.inMilliseconds;
+        if (_stalePosChecks < 3) {
+          final remainingBudget = 6000 - _segmentExtendedMs;
+          if (remainingBudget >= 50) {
+            final shortfall =
+                (targetEndMs - pos.inMilliseconds).clamp(60, remainingBudget);
+            _segmentExtendedMs += shortfall;
+            _scheduleSegmentTimer(gen, shortfall, endMediaMs: targetEndMs);
+            return;
+          }
+        }
+      } else if (pos == null && _stalePosChecks < 2) {
+        _stalePosChecks += 1;
+        final remainingBudget = 6000 - _segmentExtendedMs;
+        if (remainingBudget >= 100) {
+          final step = 250.clamp(100, remainingBudget);
+          _segmentExtendedMs += step;
+          _scheduleSegmentTimer(gen, step, endMediaMs: targetEndMs);
           return;
         }
       }
@@ -155,6 +191,8 @@ class BoostedAudioPlayer {
     _segmentStartAt = null;
     _segmentEndMs = null;
     _segmentExtendedMs = 0;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
     if (p != null) {
       unawaited(p.stop().timeout(const Duration(milliseconds: 200)).catchError((_) {}));
     }
@@ -211,6 +249,10 @@ class BoostedAudioPlayer {
     }
     _segmentTimer?.cancel();
     _segmentTimer = null;
+    _completeDrainTimer?.cancel();
+    _completeDrainTimer = null;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
     _cancelContextTimer();
     final player = _player;
     if (player == null) return;
@@ -313,6 +355,9 @@ class BoostedAudioPlayer {
     }
 
     final player = _ensurePlayer();
+    _isBeepPlayback = false;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
     final targetVol = perceptualPlaybackGain(_volume);
     final startPos =
         safeStart > 0 ? Duration(milliseconds: (safeStart * 1000).round()) : null;
@@ -372,6 +417,9 @@ class BoostedAudioPlayer {
       if (_isPaused) {
         _segmentRemainingMs = knownDur?.inMilliseconds;
         _segmentStartAt = null;
+        _segmentEndMs =
+            (endSec != null && endSec > safeStart) ? (endSec * 1000).round() : null;
+        _segmentExtendedMs = 0;
         try {
           await player.pause().timeout(const Duration(milliseconds: 800));
         } catch (_) {}
@@ -391,6 +439,9 @@ class BoostedAudioPlayer {
       if (_isPaused) {
         _segmentRemainingMs = knownDur?.inMilliseconds;
         _segmentStartAt = null;
+        _segmentEndMs =
+            (endSec != null && endSec > safeStart) ? (endSec * 1000).round() : null;
+        _segmentExtendedMs = 0;
         try {
           await player.pause().timeout(const Duration(milliseconds: 800));
         } catch (_) {}
@@ -472,6 +523,8 @@ class BoostedAudioPlayer {
         }
       }
       _segmentExtendedMs = 0;
+      _lastCheckedPosMs = null;
+      _stalePosChecks = 0;
       _scheduleSegmentTimer(gen, initialRemMs, endMediaMs: targetEndMs);
       return knownDur;
     }
@@ -513,6 +566,7 @@ class BoostedAudioPlayer {
     }
     await _stopUnderlyingPlayer(keepPaused: true);
     if (_disposed || gen != _playGen) return null;
+    _isBeepPlayback = false;
     final safeStart = startSec < 0 ? 0.0 : startSec;
 
     final file = await _ensureCachedFile(urls);
@@ -742,6 +796,7 @@ class BoostedAudioPlayer {
     if (_disposed || gen != _playGen) return null;
     await _stopUnderlyingPlayer(keepPaused: true);
     if (_disposed || gen != _playGen) return null;
+    _isBeepPlayback = true;
     _playbackRate = 1.0;
     final effectiveVol = (volume ?? _volume).clamp(0.0, 1.0);
     Uint8List playData = wavBytes;
@@ -779,6 +834,7 @@ class BoostedAudioPlayer {
     }
     await _stopUnderlyingPlayer(keepPaused: true);
     if (_disposed || gen != _playGen) return null;
+    _isBeepPlayback = false;
     Uint8List playData = bytes;
     if (mimeType == 'audio/wav' && bytes.length > 44) {
       final pcm = stripWavHeader(bytes);
@@ -812,8 +868,13 @@ class BoostedAudioPlayer {
     _segmentStartAt = null;
     _segmentEndMs = null;
     _segmentExtendedMs = 0;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
+    _isBeepPlayback = false;
     _segmentTimer?.cancel();
     _segmentTimer = null;
+    _completeDrainTimer?.cancel();
+    _completeDrainTimer = null;
     _cancelContextTimer();
     final player = _player;
     if (player == null) return;

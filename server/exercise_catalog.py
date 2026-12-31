@@ -433,6 +433,24 @@ class ExerciseCatalog:
             "groups": groups,
         }
 
+    def count_r2_full_papers(self) -> int:
+        """Count unique R2-backed full papers (section == 'all'), excluding ci-verify items."""
+        with self._lock:
+            raw_items = list(self._load_items_locked())
+        seen: set[str] = set()
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id") or "").strip()
+            if not pid or pid in seen or pid.startswith("ci-verify-"):
+                continue
+            if _norm_section(str(item.get("section") or "all")) != "all":
+                continue
+            if not (str(item.get("r2Key") or "").strip() or str(item.get("r2Url") or "").strip()):
+                continue
+            seen.add(pid)
+        return len(seen)
+
     def list_items_for_online_bank(
         self,
         *,

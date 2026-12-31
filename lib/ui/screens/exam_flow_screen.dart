@@ -644,10 +644,12 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       _lastClockTick = now;
       if (_isPaused || _waitingForMedia) return;
 
-      final virtualDelta = (now.difference(prev).inMilliseconds * _playbackSpeed).round();
-      if (virtualDelta <= 0) return;
+      final rawDelta = now.difference(prev).inMilliseconds;
+      if (rawDelta <= 0) return;
 
+      final virtualDelta = (rawDelta * _playbackSpeed).round();
       if (_remainMs > 0) {
+        if (virtualDelta <= 0) return;
         final nextRemain = (_remainMs - virtualDelta).clamp(0, _totalMs);
         final prevSec = _remainSec;
         _remainMs = nextRemain;
@@ -659,7 +661,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       }
 
       if (graceLeftMs > 0) {
-        graceLeftMs = math.max(0, graceLeftMs - virtualDelta);
+        graceLeftMs = math.max(0, graceLeftMs - rawDelta);
         return;
       }
       t.cancel();
@@ -1023,7 +1025,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
             : ((retryDur != null && retryDur.inMilliseconds >= 500)
                 ? retryDur.inMilliseconds
                 : expectedMs);
-        _startVirtualCountdown(exactMs, graceMs: 2500);
+        _startVirtualCountdown(exactMs, graceMs: 6500);
         return;
       }
       if (_isPaused) {
@@ -1032,7 +1034,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       final exactMs = (endSec != null && startSec != null && endSec > startSec)
           ? expectedMs
           : ((dur.inMilliseconds >= 500) ? dur.inMilliseconds : expectedMs);
-      _startVirtualCountdown(exactMs, graceMs: 2500);
+      _startVirtualCountdown(exactMs, graceMs: 6500);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(expectedMs);
@@ -1070,7 +1072,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       final exactMs = (dur != null && dur.inMilliseconds >= 500)
           ? dur.inMilliseconds
           : fallbackMs;
-      _startVirtualCountdown(exactMs, graceMs: 1500);
+      _startVirtualCountdown(exactMs, graceMs: 3000);
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(fallbackMs);

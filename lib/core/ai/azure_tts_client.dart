@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models/celst_paper.dart';
+import 'edge_tts_client_common.dart';
 
 /// Embedded Microsoft Azure Speech REST TTS client.
 /// Runs cleanly across Web, Android APK, and Windows EXE with zero native SDK deps.
@@ -118,6 +119,7 @@ class AzureTtsClient {
       String text, {
       String voice = voiceFemale,
       String label = '',
+      bool padTail = false,
     }) async {
       final cleaned = text.trim();
       if (cleaned.isEmpty) return;
@@ -125,7 +127,14 @@ class AzureTtsClient {
       final bytes = await synthesizeSsml(
         buildSingleVoiceSsml(cleaned, voice: voice),
       );
-      out[key] = bytes;
+      if (padTail && bytes.isNotEmpty) {
+        final padded = BytesBuilder(copy: false)
+          ..add(bytes)
+          ..add(buildEdgeSilence500msMp3());
+        out[key] = padded.takeBytes();
+      } else {
+        out[key] = bytes;
+      }
     }
 
     if (includeA) {
@@ -167,6 +176,7 @@ class AzureTtsClient {
           q.computerReplyTranscript,
           voice: voiceMale,
           label: '正在合成三问电脑回答 (${i + 1}/${paper.partB.threeQuestions.length})...',
+          padTail: true,
         );
       }
 
@@ -180,6 +190,7 @@ class AzureTtsClient {
           q.questionEn,
           voice: voiceMale,
           label: '正在合成五答提问 (${i + 1}/${paper.partB.fiveAnswers.length})...',
+          padTail: true,
         );
       }
     }

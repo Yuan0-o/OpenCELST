@@ -163,6 +163,10 @@ class LightweightTtsTests(unittest.TestCase):
                 self.assertEqual(infos["media/partA/audio.mp3"].compress_type, zipfile.ZIP_STORED)
                 dl_bytes = zf.read("media/partB/dialogue.mp3")
                 self.assertIn(lw.SILENCE_500MS_MP3, dl_bytes)
+                for idx in range(1, 4):
+                    self.assertTrue(zf.read(f"media/partB/reply{idx}.mp3").endswith(lw.SILENCE_500MS_MP3))
+                for idx in range(1, 6):
+                    self.assertTrue(zf.read(f"media/partB/question{idx}.mp3").endswith(lw.SILENCE_500MS_MP3))
                 loaded_m = json.loads(zf.read("manifest.json").decode("utf-8"))
                 self.assertGreaterEqual(len(loaded_m["partA"]["subtitles"]), 1)
 

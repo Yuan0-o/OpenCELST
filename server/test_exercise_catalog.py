@@ -579,6 +579,61 @@ class ExerciseCatalogTests(unittest.TestCase):
             self.assertFalse(leftover_custom.exists())
             self.assertEqual(cat.get_item_raw("already-r2")["localPath"], "")  # type: ignore[index]
 
+    def test_count_r2_full_papers_and_stats_route_order(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cat = ec.ExerciseCatalog(Path(td))
+            r2_on = _FakeR2(configured=True, upload_ok=True)
+            r2_off = _FakeR2(configured=False)
+
+            cat.register_r2_object(
+                paper_id="full-r2-1",
+                title="Full R2 1",
+                section="all",
+                r2_key="exercises/2026-12-31/full-r2-1.zip",
+                size_bytes=1024,
+                r2_client=r2_on,
+            )
+            cat.register_r2_object(
+                paper_id="full-r2-2",
+                title="Full R2 2",
+                section="full",
+                r2_key="exercises/2026-12-31/full-r2-2.zip",
+                size_bytes=1024,
+                r2_client=r2_on,
+            )
+            cat.register_r2_object(
+                paper_id="part-a-r2",
+                title="Part A R2",
+                section="part_a",
+                r2_key="exercises/2026-12-31/part-a-r2.zip",
+                size_bytes=1024,
+                r2_client=r2_on,
+            )
+            cat.register_r2_object(
+                paper_id="ci-verify-123",
+                title="CI Probe",
+                section="all",
+                r2_key="exercises/2026-12-31/ci-verify-123.zip",
+                size_bytes=1024,
+                r2_client=r2_on,
+            )
+            cat.register_paper(
+                paper_id="local-only-full",
+                title="Local Only",
+                section="all",
+                zip_bytes=b"PK\x03\x04local",
+                r2_client=r2_off,
+            )
+
+            self.assertEqual(cat.count_r2_full_papers(), 2)
+
+        app_src = (Path(__file__).resolve().parent / "app.py").read_text(encoding="utf-8")
+        stats_idx = app_src.find('@app.get("/api/exercises/stats")')
+        detail_idx = app_src.find('@app.get("/api/exercises/{paper_id}")')
+        self.assertGreater(stats_idx, -1)
+        self.assertGreater(detail_idx, -1)
+        self.assertLess(stats_idx, detail_idx)
+
 
 if __name__ == "__main__":
     unittest.main()

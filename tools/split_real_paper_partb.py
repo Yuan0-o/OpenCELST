@@ -24,7 +24,7 @@ PUBLIC_REAL_DIR = ROOT_DIR / "papers" / "real"
 VPS_MEDIA_DIR = Path("/home/hatch/workspace/opencelst-papers/vps-media/papers")
 CACHE_DIR = Path("/tmp/partb_m4a_cache")
 
-SAMPLE_RATE = 4000
+SAMPLE_RATE = 16000
 FRAME_HZ = 50  # 20ms frames
 HOP = SAMPLE_RATE // FRAME_HZ
 
@@ -347,8 +347,8 @@ def refine_speech_tail_end(
     *,
     tail_thresh_db: float = -48.0,
     silence_hold_sec: float = 0.50,
-    pad_sec: float = 0.60,
-    max_extend_sec: float = 2.0,
+    pad_sec: float = 0.90,
+    max_extend_sec: float = 2.5,
     next_sound_guard_sec: float = 0.25,
 ) -> float:
     """Extend a speech segment end to preserve soft trailing consonants/intonation tails."""
@@ -381,9 +381,12 @@ def refine_speech_tail_end(
     next_sound_sec = file_dur
     if tail_end > last_active:
         after_db = 20.0 * np.log10(np.maximum(env[last_active:tail_end], 1e-9) / pk)
-        hits = np.where(after_db > -40.0)[0]
-        if len(hits) > 0:
-            next_sound_sec = (last_active + int(hits[0])) / FRAME_HZ
+        if len(after_db) >= 4:
+            above = after_db > -36.0
+            for i in range(len(after_db) - 3):
+                if int(np.sum(above[i : i + 6])) >= 4:
+                    next_sound_sec = (last_active + i) / FRAME_HZ
+                    break
 
     cap_next = (next_sound_sec - next_sound_guard_sec) if next_sound_sec < file_dur else file_dur
     end_sec = min(file_dur, cap_next, (last_active / FRAME_HZ) + pad_sec)
@@ -650,8 +653,8 @@ def process_paper(
                 errors.append(f"{pid} 5A[{i}]: questionGapMs={a.get('questionGapMs')} != 5000")
             if a.get("includesLeadIn") is not False:
                 errors.append(f"{pid} 5A[{i}]: includesLeadIn={a.get('includesLeadIn')!r} != False")
-            if not (0.8 <= dur <= 10.5):
-                errors.append(f"{pid} 5A[{i}]: dur={dur:.2f}s out of [0.8, 10.5]")
+            if not (0.8 <= dur <= 12.0):
+                errors.append(f"{pid} 5A[{i}]: dur={dur:.2f}s out of [0.8, 12.0]")
             if not (prev_end < s < e <= file_dur + 0.05):
                 errors.append(f"{pid} 5A[{i}]: non-monotonic {prev_end:.2f} < {s:.2f} < {e:.2f} <= {file_dur:.2f}")
             rms = segment_rms(env, s, e)
@@ -691,8 +694,8 @@ def process_paper(
             new_e = max(orig_e, refine_speech_tail_end(env, s_frame, e_frame, file_dur))
             a["questionEndSec"] = new_e
             dur = new_e - orig_s
-            if not (0.8 <= dur <= 10.5):
-                errors.append(f"{pid} 5A[{i}]: dur={dur:.2f}s out of [0.8, 10.5] ({orig_s:.2f}..{new_e:.2f})")
+            if not (0.8 <= dur <= 12.0):
+                errors.append(f"{pid} 5A[{i}]: dur={dur:.2f}s out of [0.8, 12.0] ({orig_s:.2f}..{new_e:.2f})")
             if not (prev_end < orig_s < new_e <= file_dur + 0.05):
                 errors.append(f"{pid} 5A[{i}]: non-monotonic {prev_end:.2f} < {orig_s:.2f} < {new_e:.2f} <= {file_dur:.2f}")
             rep, r, lag = has_internal_repeat(env, orig_s, new_e)

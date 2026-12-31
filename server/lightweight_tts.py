@@ -288,6 +288,7 @@ async def package_paper_lightweight(
 
     # Collect synthesis jobs: (arcname, text, voice, rate)
     single_jobs: list[tuple[str, str, str, str]] = []
+    part_b_padded_arcs: set[str] = set()
     if include_a and str(part_a.get("text") or "").strip():
         single_jobs.append((part_a_rel, str(part_a["text"]).strip(), part_a_voice, PARTA_RATE))
     if include_b:
@@ -296,11 +297,13 @@ async def package_paper_lightweight(
             txt = str(q.get("computerReplyTranscript") or "").strip()
             if txt:
                 single_jobs.append((rel, txt, VOICE_M, RATE))
+                part_b_padded_arcs.add(rel)
         for i, q in enumerate(part_b.get("fiveAnswers") or [], 1):
             rel = str(q.get("questionAudio") or f"media/partB/question{i}.mp3").strip()
             txt = str(q.get("questionEn") or "").strip()
             if txt:
                 single_jobs.append((rel, txt, VOICE_M, RATE))
+                part_b_padded_arcs.add(rel)
     if include_c and str(part_c.get("storyTranscript") or "").strip():
         single_jobs.append((story_rel, str(part_c["storyTranscript"]).strip(), VOICE_F, RATE))
 
@@ -324,7 +327,7 @@ async def package_paper_lightweight(
         _check_cancel()
         async with sem:
             data, bounds = await synth_mp3_with_boundaries(text, voice, rate=rate)
-        audio_map[arc] = data
+        audio_map[arc] = (data + SILENCE_500MS_MP3) if (arc in part_b_padded_arcs and data) else data
         if arc == part_a_rel:
             part_a_boundaries.extend(bounds)
         done_units += 1

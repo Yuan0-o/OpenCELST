@@ -73,6 +73,7 @@ class BoostedAudioPlayer {
   final Map<String, web.AudioBuffer> _urlBufferCache = {};
   final Map<String, Future<web.AudioBuffer?>> _inFlightDecode = {};
   Timer? _segmentTimer;
+  Timer? _completeDrainTimer;
 
   web.AudioBufferSourceNode? _source;
   web.GainNode? _boostNode;
@@ -94,6 +95,9 @@ class BoostedAudioPlayer {
   DateTime? _segmentStartAt;
   int? _segmentEndMs;
   int _segmentExtendedMs = 0;
+  int? _lastCheckedPosMs;
+  int _stalePosChecks = 0;
+  bool _isBeepPlayback = false;
   web.AudioBuffer? _beepBuffer;
   int _beepBufferLen = -1;
   double? _activeVolumeOverride;
@@ -105,13 +109,28 @@ class BoostedAudioPlayer {
       if (_disposed || _isPaused) return;
       _segmentTimer?.cancel();
       _segmentTimer = null;
+      _completeDrainTimer?.cancel();
+      _completeDrainTimer = null;
       _segmentRemainingMs = null;
       _segmentStartAt = null;
       _segmentEndMs = null;
       _segmentExtendedMs = 0;
-      if (!_completeCtrl.isClosed) {
-        _completeCtrl.add(null);
+      _lastCheckedPosMs = null;
+      _stalePosChecks = 0;
+      if (_isBeepPlayback) {
+        if (!_completeCtrl.isClosed) {
+          _completeCtrl.add(null);
+        }
+        return;
       }
+      final gen = _playGen;
+      _completeDrainTimer = Timer(const Duration(milliseconds: 120), () {
+        _completeDrainTimer = null;
+        if (_disposed || _isPaused || gen != _playGen) return;
+        if (!_completeCtrl.isClosed) {
+          _completeCtrl.add(null);
+        }
+      });
     });
   }
 
@@ -142,21 +161,38 @@ class BoostedAudioPlayer {
   Future<void> _completeFallbackSegmentIfReached(int gen) async {
     if (_disposed || gen != _playGen || _isPaused) return;
     final targetEndMs = _segmentEndMs;
-    if (targetEndMs != null && _segmentExtendedMs < 1800) {
+    if (targetEndMs != null && _segmentExtendedMs < 6000) {
       Duration? pos;
       try {
         pos = await _fallbackPlayer
             .getCurrentPosition()
-            .timeout(const Duration(milliseconds: 150));
+            .timeout(const Duration(milliseconds: 350));
       } catch (_) {}
       if (_disposed || gen != _playGen || _isPaused) return;
-      if (pos != null && pos.inMilliseconds < targetEndMs - 30) {
-        final remainingBudget = 1800 - _segmentExtendedMs;
-        if (remainingBudget >= 50) {
-          final shortfall =
-              (targetEndMs - pos.inMilliseconds).clamp(50, remainingBudget);
-          _segmentExtendedMs += shortfall;
-          _scheduleFallbackTimer(gen, shortfall, endMediaMs: targetEndMs);
+      if (pos != null && pos.inMilliseconds < targetEndMs) {
+        if (_lastCheckedPosMs != null && pos.inMilliseconds <= _lastCheckedPosMs! + 15) {
+          _stalePosChecks += 1;
+        } else {
+          _stalePosChecks = 0;
+        }
+        _lastCheckedPosMs = pos.inMilliseconds;
+        if (_stalePosChecks < 3) {
+          final remainingBudget = 6000 - _segmentExtendedMs;
+          if (remainingBudget >= 50) {
+            final shortfall =
+                (targetEndMs - pos.inMilliseconds).clamp(60, remainingBudget);
+            _segmentExtendedMs += shortfall;
+            _scheduleFallbackTimer(gen, shortfall, endMediaMs: targetEndMs);
+            return;
+          }
+        }
+      } else if (pos == null && _stalePosChecks < 2) {
+        _stalePosChecks += 1;
+        final remainingBudget = 6000 - _segmentExtendedMs;
+        if (remainingBudget >= 100) {
+          final step = 250.clamp(100, remainingBudget);
+          _segmentExtendedMs += step;
+          _scheduleFallbackTimer(gen, step, endMediaMs: targetEndMs);
           return;
         }
       }
@@ -165,6 +201,8 @@ class BoostedAudioPlayer {
     _segmentStartAt = null;
     _segmentEndMs = null;
     _segmentExtendedMs = 0;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
     try {
       await _fallbackPlayer
           .stop()
@@ -212,16 +250,35 @@ class BoostedAudioPlayer {
     compressor.connect(gainNode);
     gainNode.connect(ctx.destination);
 
+    _completeDrainTimer?.cancel();
+    _completeDrainTimer = null;
+
     final myGen = gen;
+    final immediateEnd = _isBeepPlayback || volumeOverride != null;
     source.addEventListener(
       'ended',
       ((web.Event _) {
         if (!_suppressEndEvent && myGen == _playGen && !_isPaused && !_completeCtrl.isClosed) {
-          _usingWebAudio = false;
-          _activeBuffer = null;
-          _activeVolumeOverride = null;
-          _disconnectNodes();
-          _completeCtrl.add(null);
+          if (immediateEnd) {
+            _usingWebAudio = false;
+            _activeBuffer = null;
+            _activeVolumeOverride = null;
+            _disconnectNodes();
+            _completeCtrl.add(null);
+            return;
+          }
+          _completeDrainTimer?.cancel();
+          _completeDrainTimer = Timer(const Duration(milliseconds: 150), () {
+            _completeDrainTimer = null;
+            if (_disposed || _suppressEndEvent || myGen != _playGen || _isPaused) return;
+            _usingWebAudio = false;
+            _activeBuffer = null;
+            _activeVolumeOverride = null;
+            _disconnectNodes();
+            if (!_completeCtrl.isClosed) {
+              _completeCtrl.add(null);
+            }
+          });
         }
       }).toJS,
     );
@@ -295,6 +352,10 @@ class BoostedAudioPlayer {
   Future<void> pause() async {
     final wasPaused = _isPaused;
     _isPaused = true;
+    _completeDrainTimer?.cancel();
+    _completeDrainTimer = null;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
     if (_usingWebAudio) {
       if (!wasPaused) {
         final ctx = _sharedCtx;
@@ -565,6 +626,8 @@ class BoostedAudioPlayer {
                 .clamp(100, dur.inMilliseconds + 2000);
           }
           _segmentExtendedMs = 0;
+          _lastCheckedPosMs = null;
+          _stalePosChecks = 0;
           _scheduleFallbackTimer(gen, initialRemMs, endMediaMs: targetEndMs);
           return dur;
         }
@@ -600,6 +663,7 @@ class BoostedAudioPlayer {
     final gen = ++_playGen;
     await _stopUnderlyingPlayer(keepPaused: true);
     if (_disposed || gen != _playGen) return null;
+    _isBeepPlayback = false;
     final safeStart = startSec < 0 ? 0.0 : startSec;
 
     final ctx = _ensureContext();
@@ -741,6 +805,7 @@ class BoostedAudioPlayer {
     final gen = ++_playGen;
     await _stopUnderlyingPlayer(keepPaused: true);
     if (_disposed || gen != _playGen) return null;
+    _isBeepPlayback = true;
     _playbackRate = 1.0;
     final effectiveVol = (volume ?? _volume).clamp(0.0, 1.0);
 
@@ -814,6 +879,7 @@ class BoostedAudioPlayer {
     final gen = ++_playGen;
     await _stopUnderlyingPlayer(keepPaused: true);
     if (_disposed || gen != _playGen) return null;
+    _isBeepPlayback = false;
 
     // When playback rate != 1.0 (e.g. soundcheck 0.93x / official prompts 1.08x), prefer
     // audioplayers HTML5 <audio> path first so browsers preserve natural pitch.
@@ -936,8 +1002,13 @@ class BoostedAudioPlayer {
     _segmentStartAt = null;
     _segmentEndMs = null;
     _segmentExtendedMs = 0;
+    _lastCheckedPosMs = null;
+    _stalePosChecks = 0;
+    _isBeepPlayback = false;
     _segmentTimer?.cancel();
     _segmentTimer = null;
+    _completeDrainTimer?.cancel();
+    _completeDrainTimer = null;
     _disconnectNodes();
     try {
       await _fallbackPlayer

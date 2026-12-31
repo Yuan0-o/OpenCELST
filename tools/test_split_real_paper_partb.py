@@ -110,7 +110,7 @@ class SplitRealPaperPartBTests(unittest.TestCase):
         # Should pick Play 2 cleanly isolated after gap
         self.assertGreater(res["startSec"], 14.5)
         self.assertLess(res["startSec"], 17.1)
-        self.assertAlmostEqual(res["endSec"], orig_end + 0.6, delta=0.25)
+        self.assertAlmostEqual(res["endSec"], orig_end + 0.9, delta=0.25)
 
     def test_split_5a_preserves_soft_tail_and_clipped_orig_end(self) -> None:
         lead = _make_speech_pattern(2.8, seed=30)
@@ -139,8 +139,26 @@ class SplitRealPaperPartBTests(unittest.TestCase):
         clipped_orig_end = true_speech_end - 0.50
         res = sp.split_five_answer_question(env, p2_start, clipped_orig_end, 0.0, len(env) / sp.FRAME_HZ)
         self.assertGreaterEqual(res["corr"], 0.85)
-        self.assertGreaterEqual(res["endSec"], true_speech_end + 0.55)
+        self.assertGreaterEqual(res["endSec"], true_speech_end + 0.85)
         self.assertLess(res["endSec"], true_speech_end + 2.25)
+
+    def test_refine_tail_ignores_single_frame_click(self) -> None:
+        q = _make_speech_pattern(2.5, seed=41)
+        env = _concat_with_silence(
+            ("sil", 2.0, None),
+            ("sp", 2.5, q),
+            ("sil", 3.0, None),
+        )
+        s_frame = int(round(2.0 * sp.FRAME_HZ))
+        e_frame = int(round(4.5 * sp.FRAME_HZ))
+        speech_end = 4.5
+        peak = float(np.max(q))
+        click_amp = peak * (10.0 ** (-38.0 / 20.0))
+        click_frame = e_frame + int(round(0.30 * sp.FRAME_HZ))
+        env[click_frame : click_frame + 2] = click_amp
+
+        end_sec = sp.refine_speech_tail_end(env, s_frame, e_frame, len(env) / sp.FRAME_HZ)
+        self.assertGreaterEqual(end_sec, speech_end + 0.85)
 
     def test_split_5a_play2_only_original_window(self) -> None:
         lead = _make_speech_pattern(2.8, seed=20)

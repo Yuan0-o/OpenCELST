@@ -164,7 +164,7 @@ class RealPapersCatalogIntegrityTests(unittest.TestCase):
                 self.assertEqual(a.get("questionGapMs"), 5000, msg=f"{pid} 5A[{idx}] questionGapMs")
                 self.assertIs(a.get("includesLeadIn"), False, msg=f"{pid} 5A[{idx}] includesLeadIn")
                 dur = float(a["questionEndSec"]) - float(a["questionStartSec"])
-                self.assertTrue(0.8 <= dur <= 10.5, msg=f"{pid} 5A[{idx}] dur={dur:.2f}s")
+                self.assertTrue(0.8 <= dur <= 12.0, msg=f"{pid} 5A[{idx}] dur={dur:.2f}s")
 
             self.assertTrue(pc.get("storyHintZh", "").strip(), msg=f"{pid} empty storyHintZh")
             self.assertTrue(len(pc.get("keywords") or []) >= 1, msg=pid)

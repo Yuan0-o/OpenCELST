@@ -352,7 +352,14 @@ class EdgeTtsClient {
             ? q.computerReplyAudio.trim()
             : 'media/partB/reply${i + 1}.mp3';
         final res = await synthesize(txt, voice: voiceMale, rate: examRate);
-        out[key] = res.audioBytes;
+        if (res.audioBytes.isNotEmpty) {
+          final padded = BytesBuilder(copy: false)
+            ..add(res.audioBytes)
+            ..add(buildSilence500msMp3());
+          out[key] = padded.takeBytes();
+        } else {
+          out[key] = res.audioBytes;
+        }
         tick('已合成三问回答 (${i + 1}/${paper.partB.threeQuestions.length})');
       }
 
@@ -365,7 +372,14 @@ class EdgeTtsClient {
             ? q.questionAudio.trim()
             : 'media/partB/question${i + 1}.mp3';
         final res = await synthesize(txt, voice: voiceMale, rate: examRate);
-        out[key] = res.audioBytes;
+        if (res.audioBytes.isNotEmpty) {
+          final padded = BytesBuilder(copy: false)
+            ..add(res.audioBytes)
+            ..add(buildSilence500msMp3());
+          out[key] = padded.takeBytes();
+        } else {
+          out[key] = res.audioBytes;
+        }
         tick('已合成五答提问 (${i + 1}/${paper.partB.fiveAnswers.length})');
       }
     }

@@ -16,7 +16,7 @@
 <style id="oc-ios-glass">
 /* Modern iOS 18 / iOS 26 Liquid Glass layer (shared tokens with lib/ui/theme/ios_tokens.dart) */
 html[data-theme=dark]{
-  --bg:#000000;--bg2:#1c1c1e;--panel:#1c1c1e;
+  --bg:#000000;--bg2:#1c1c1e;--panel:#1c1c1e;--dlg-bg:#1c1c1e;
   --text:#ffffff;--muted:rgba(235,235,245,.66);--dim:rgba(235,235,245,.42);
   --line:rgba(255,255,255,.10);--line2:rgba(255,255,255,.14);
   --surface:rgba(28,28,30,.62);--surface-2:rgba(44,44,46,.72);
@@ -31,7 +31,7 @@ html[data-theme=dark]{
   --mesh-c:rgba(64,200,224,.14);--mesh-d:rgba(48,209,88,.10);
 }
 html[data-theme=light]{
-  --bg:#f2f2f7;--bg2:#ffffff;--panel:#ffffff;
+  --bg:#f2f2f7;--bg2:#ffffff;--panel:#ffffff;--dlg-bg:#ffffff;
   --text:#000000;--muted:rgba(60,60,67,.66);--dim:rgba(60,60,67,.44);
   --line:rgba(60,60,67,.16);--line2:rgba(60,60,67,.22);
   --surface:rgba(255,255,255,.65);--surface-2:rgba(255,255,255,.82);
@@ -73,6 +73,7 @@ body{
 }
 .btn-primary{
   background:linear-gradient(180deg,rgba(255,255,255,.18) 0%,rgba(255,255,255,0) 48%),var(--blue);
+  color:#ffffff;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.34),0 10px 24px -10px var(--pri-shadow);
   border:none;
 }
@@ -115,7 +116,7 @@ input,textarea,[contenteditable="true"],.allow-copy,.allow-copy *,.codebox code,
 html[data-oc-in-app-browser="1"] .nav{padding-top:0 !important}
 html[data-oc-in-app-browser="1"] .menu{top:calc(var(--nav-h) + 8px) !important;max-height:calc(100dvh - var(--nav-h) - 20px) !important}
 </style>
-<script id="oc-theme-boot">(function(){try{if(window.OpenCelstInAppBrowser||window.__ocInAppBrowser){document.documentElement.dataset.ocInAppBrowser='1';var vp=document.querySelector('meta[name="viewport"]');if(vp){var vc=vp.getAttribute('content')||'';if(/viewport-fit\s*=\s*cover/i.test(vc))vp.setAttribute('content',vc.replace(/viewport-fit\s*=\s*cover/ig,'viewport-fit=auto'));}}}catch(e){}var isAppOrigin=location.hostname.toLowerCase()==='app.opencelst.cv'||/^\/(login|signup|issue)(\/|$)/.test(location.pathname);var k=isAppOrigin?'oc-app-theme':'oc-site-theme',s=null,u=null,fromHome=false,changed=false;try{var q=new URLSearchParams(location.search);if(q.has('theme')){q.delete('theme');changed=true;}if(q.get('from')==='home'){fromHome=true;q.delete('from');changed=true;}else if(q.has('from')){q.delete('from');changed=true;}if(changed){u=q.toString();}}catch(e){}try{var sec=location.protocol==='https:'?'; Secure':'';document.cookie='oc-theme=; path=/; max-age=0; SameSite=Lax'+sec;if(/(^|\.)opencelst\.cv$/i.test(location.hostname))document.cookie='oc-theme=; domain=.opencelst.cv; path=/; max-age=0; SameSite=Lax'+sec;}catch(e){}try{var v=localStorage.getItem(k);if(v==='dark'||v==='light')s=v;}catch(e){}var p=s||'system';var dark=true;try{dark=matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){}var ht=(window.__ocHostTheme==='dark'||window.__ocHostTheme==='light')?window.__ocHostTheme:null;var t=ht||(p==='dark'||(p==='system'&&dark)?'dark':'light');document.documentElement.dataset.theme=t;var mt=document.getElementById('metaTheme');if(mt)mt.setAttribute('content',t==='dark'?'#161618':'#f9f9f9');var mcs=document.getElementById('metaColorScheme');if(mcs)mcs.setAttribute('content',t);document.documentElement.style.backgroundColor=t==='dark'?'#000000':'#f2f2f7';var st=null,ocFromHome=false,hasState=false;try{if(history.state&&typeof history.state==='object'){st={};for(var sk in history.state){if(Object.prototype.hasOwnProperty.call(history.state,sk))st[sk]=history.state[sk];}if(typeof history.state.ocFromHome==='boolean'){ocFromHome=history.state.ocFromHome;hasState=true;}}}catch(e){}if(!hasState){var refOk=false;try{if(document.referrer){var ru=new URL(document.referrer);var rp=(ru.pathname||'/').replace(/\/+$/,'')||'/';var isHomePath=rp==='/'||rp==='/index.html';if((ru.hostname.toLowerCase()==='opencelst.cv'||ru.hostname.toLowerCase()==='www.opencelst.cv')&&isHomePath)refOk=true;else if(!ru.hostname.toLowerCase().endsWith('.opencelst.cv')&&ru.origin===location.origin&&ru.pathname!==location.pathname&&isHomePath)refOk=true;}}catch(e){}var canBack=false;try{canBack=(window.navigation&&typeof window.navigation.canGoBack==='boolean')?window.navigation.canGoBack:(history.length>1);}catch(e){}ocFromHome=!!((fromHome||refOk)&&canBack);}window.__ocFromHome=ocFromHome;if(changed||!hasState){try{var ns=st||{};ns.ocFromHome=ocFromHome;history.replaceState(ns,'',location.pathname+(changed?(u?'?'+u:''):location.search)+location.hash);}catch(e){}}})();</script>
+<script id="oc-theme-boot">(function(){try{if(window.OpenCelstInAppBrowser||window.__ocInAppBrowser){document.documentElement.dataset.ocInAppBrowser='1';var vp=document.querySelector('meta[name="viewport"]');if(vp){var vc=vp.getAttribute('content')||'';if(/viewport-fit\s*=\s*cover/i.test(vc))vp.setAttribute('content',vc.replace(/viewport-fit\s*=\s*cover/ig,'viewport-fit=auto'));}}}catch(e){}var h=location.hostname.toLowerCase(),isAppOrigin=h==='app.opencelst.cv'||/^\/(login|signup|issue)(\/|$)/.test(location.pathname),isCv=/(^|\.)opencelst\.cv$/i.test(h),dom=isCv?'; domain=.opencelst.cv':'',sec=location.protocol==='https:'?'; Secure':'';var k=isAppOrigin?'oc-app-theme':'oc-site-theme',up=null,ck=null,ls=null,u=null,fromHome=false,changed=false;try{var q=new URLSearchParams(location.search);if(q.has('theme')){q.delete('theme');changed=true;}var stv=q.get('site_theme');if(stv!==null){if(!isAppOrigin&&(stv==='dark'||stv==='light'))up=stv;q.delete('site_theme');changed=true;}if(q.get('from')==='home'){fromHome=true;q.delete('from');changed=true;}else if(q.has('from')){q.delete('from');changed=true;}if(changed){u=q.toString();}}catch(e){}try{document.cookie='oc-theme=; path=/; max-age=0; SameSite=Lax'+sec;if(isCv)document.cookie='oc-theme=; domain=.opencelst.cv; path=/; max-age=0; SameSite=Lax'+sec;}catch(e){}if(!isAppOrigin){try{var cm=document.cookie.match(/(?:^|;\s*)oc-site-theme=(dark|light)(?:;|$)/);if(cm)ck=cm[1];}catch(e){}}try{var v=localStorage.getItem(k);if(v==='dark'||v==='light')ls=v;}catch(e){}var s=isAppOrigin?ls:(up||ck||ls);if(!isAppOrigin&&(s==='dark'||s==='light')){try{localStorage.setItem(k,s);}catch(e){}try{if(isCv)document.cookie='oc-site-theme=; path=/; max-age=0; SameSite=Lax'+sec;document.cookie='oc-site-theme='+s+dom+'; path=/; max-age=31536000; SameSite=Lax'+sec;}catch(e){}}var p=s||'system';var dark=true;try{dark=matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){}var ht=(window.__ocHostTheme==='dark'||window.__ocHostTheme==='light')?window.__ocHostTheme:null;var t=ht||(p==='dark'||(p==='system'&&dark)?'dark':'light');document.documentElement.dataset.theme=t;var mt=document.getElementById('metaTheme');if(mt)mt.setAttribute('content',t==='dark'?'#161618':'#f9f9f9');var mcs=document.getElementById('metaColorScheme');if(mcs)mcs.setAttribute('content',t);document.documentElement.style.backgroundColor=t==='dark'?'#000000':'#f2f2f7';var st=null,ocFromHome=false,hasState=false;try{if(history.state&&typeof history.state==='object'){st={};for(var sk in history.state){if(Object.prototype.hasOwnProperty.call(history.state,sk))st[sk]=history.state[sk];}if(typeof history.state.ocFromHome==='boolean'){ocFromHome=history.state.ocFromHome;hasState=true;}}}catch(e){}if(!hasState){var refOk=false;try{if(document.referrer){var ru=new URL(document.referrer);var rp=(ru.pathname||'/').replace(/\/+$/,'')||'/';var isHomePath=rp==='/'||rp==='/index.html';if((ru.hostname.toLowerCase()==='opencelst.cv'||ru.hostname.toLowerCase()==='www.opencelst.cv')&&isHomePath)refOk=true;else if(!ru.hostname.toLowerCase().endsWith('.opencelst.cv')&&ru.origin===location.origin&&ru.pathname!==location.pathname&&isHomePath)refOk=true;}}catch(e){}var canBack=false;try{canBack=(window.navigation&&typeof window.navigation.canGoBack==='boolean')?window.navigation.canGoBack:(history.length>1);}catch(e){}ocFromHome=!!((fromHome||refOk)&&canBack);}window.__ocFromHome=ocFromHome;if(changed||!hasState){try{var ns=st||{};ns.ocFromHome=ocFromHome;history.replaceState(ns,'',location.pathname+(changed?(u?'?'+u:''):location.search)+location.hash);}catch(e){}}})();</script>
 <meta name="color-scheme" content="dark light" id="metaColorScheme">
 <style>
 html[data-theme=dark]{color-scheme:dark;
@@ -460,17 +461,42 @@ var Q = new URLSearchParams(location.search);
 // ---------- theme (origin-isolated: opencelst.cv vs app.opencelst.cv) ----------
 var IS_APP_ORIGIN = location.hostname.toLowerCase() === 'app.opencelst.cv' || /^\/(login|signup|issue)(\/|$)/.test(location.pathname);
 var THEME_KEY = IS_APP_ORIGIN ? 'oc-app-theme' : 'oc-site-theme';
+var IS_CV_HOST = /(^|\.)opencelst\.cv$/i.test(location.hostname);
 var hostThemeOverride = (window.__ocHostTheme === 'dark' || window.__ocHostTheme === 'light') ? window.__ocHostTheme : null;
 var root = document.documentElement, mqDark = matchMedia('(prefers-color-scheme: dark)');
+function readSiteCookie(){
+  if (IS_APP_ORIGIN) return null;
+  try {
+    var m = document.cookie.match(/(?:^|;\s*)oc-site-theme=(dark|light)(?:;|$)/);
+    return m ? m[1] : null;
+  } catch (e) { return null; }
+}
+function writeSiteCookie(p){
+  if (IS_APP_ORIGIN || (p !== 'dark' && p !== 'light')) return;
+  try {
+    var sec = location.protocol === 'https:' ? '; Secure' : '';
+    var dom = IS_CV_HOST ? '; domain=.opencelst.cv' : '';
+    if (IS_CV_HOST) document.cookie = 'oc-site-theme=; path=/; max-age=0; SameSite=Lax' + sec;
+    document.cookie = 'oc-site-theme=' + p + dom + '; path=/; max-age=31536000; SameSite=Lax' + sec;
+  } catch (e) {}
+}
 function readPref(){
   if (hostThemeOverride) return hostThemeOverride;
-  var s = null;
-  try { var v = localStorage.getItem(THEME_KEY); if (v === 'dark' || v === 'light') s = v; } catch (e) {}
-  return s || 'system';
+  var ls = null;
+  try { var v = localStorage.getItem(THEME_KEY); if (v === 'dark' || v === 'light') ls = v; } catch (e) {}
+  if (IS_APP_ORIGIN) return ls || 'system';
+  var ck = readSiteCookie();
+  if (ck) {
+    if (ls !== ck) { try { localStorage.setItem(THEME_KEY, ck); } catch (e) {} }
+    return ck;
+  }
+  if (ls) { writeSiteCookie(ls); return ls; }
+  return 'system';
 }
 function savePref(p){
   if (p !== 'dark' && p !== 'light') return;
   try { localStorage.setItem(THEME_KEY, p); } catch (e) {}
+  writeSiteCookie(p);
 }
 var pref = readPref();
 function eff(p){ return (p === 'dark' || (p === 'system' && mqDark.matches)) ? 'dark' : 'light'; }
@@ -529,6 +555,11 @@ function buildHomeUrl(href){
   try {
     var u = new URL(href || 'https://opencelst.cv/', location.href);
     u.searchParams.delete('theme');
+    if (!IS_APP_ORIGIN && (pref === 'dark' || pref === 'light')) {
+      u.searchParams.set('site_theme', pref);
+    } else {
+      u.searchParams.delete('site_theme');
+    }
     return u.toString();
   } catch (e) {
     return 'https://opencelst.cv/';

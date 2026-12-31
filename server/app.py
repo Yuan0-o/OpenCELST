@@ -1386,6 +1386,28 @@ def list_exercises(
     return JSONResponse(payload, headers={"Cache-Control": "public, max-age=30"})
 
 
+@app.get("/api/exercises/stats")
+def get_exercise_stats():
+    builtin_real = 48
+    try:
+        idx_path = ROOT_DIR / "assets" / "papers" / "index.json"
+        raw_idx = json.loads(idx_path.read_text(encoding="utf-8"))
+        if isinstance(raw_idx, list) and raw_idx:
+            builtin_real = len(raw_idx)
+    except Exception:
+        builtin_real = 48
+    r2_full = EXERCISE_CATALOG.count_r2_full_papers()
+    return JSONResponse(
+        {
+            "ok": True,
+            "builtinRealCount": builtin_real,
+            "r2FullCount": r2_full,
+            "totalPaperCount": builtin_real + r2_full,
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
 @app.get("/api/exercises/{paper_id}")
 def get_exercise_detail(paper_id: str):
     item = EXERCISE_CATALOG.get_item(paper_id)
