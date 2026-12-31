@@ -97,9 +97,9 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
         self.assertEqual(mod.expected_android_version_code("app-release.apk", 72), 72)
 
         pkg, vc, vn = mod.parse_aapt2_badging(
-            "package: name='cv.opencelst.app' versionCode='2072' versionName='1.0.0' compileSdkVersion='36'\n"
+            "package: name='cv.opencelst.app' versionCode='2072' versionName='0.0.1' compileSdkVersion='36'\n"
         )
-        self.assertEqual((pkg, vc, vn), ("cv.opencelst.app", 2072, "1.0.0"))
+        self.assertEqual((pkg, vc, vn), ("cv.opencelst.app", 2072, "0.0.1"))
 
         sig_out = (
             "Verifies\n"
@@ -128,7 +128,7 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
                 is_prev = "prev" in cmd[-1]
                 if cmd[0] == "aapt2":
                     vc = 2001 if is_prev else 2072
-                    out = f"package: name='cv.opencelst.app' versionCode='{vc}' versionName='1.0.0'\n"
+                    out = f"package: name='cv.opencelst.app' versionCode='{vc}' versionName='0.0.1'\n"
                 else:
                     out = (
                         "Verified using v2 scheme (APK Signature Scheme v2): true\n"
@@ -137,7 +137,7 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
 
             with mock.patch.object(mod.subprocess, "run", side_effect=_fake_run):
-                msgs = mod.verify_android(new_dir, "cv.opencelst.app", "1.0.0", 72, CERT_GOOD, "aapt2", "apksigner", prev_dir)
+                msgs = mod.verify_android(new_dir, "cv.opencelst.app", "0.0.1", 72, CERT_GOOD, "aapt2", "apksigner", prev_dir)
             self.assertIn("2001 -> 2072", msgs[0])
 
             # Mismatched old cert must fail
@@ -145,7 +145,7 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
                 is_prev = "prev" in cmd[-1]
                 if cmd[0] == "aapt2":
                     vc = 2001 if is_prev else 2072
-                    out = f"package: name='cv.opencelst.app' versionCode='{vc}' versionName='1.0.0'\n"
+                    out = f"package: name='cv.opencelst.app' versionCode='{vc}' versionName='0.0.1'\n"
                 else:
                     cert = CERT_OTHER if is_prev else CERT_GOOD
                     out = (
@@ -156,12 +156,12 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
 
             with mock.patch.object(mod.subprocess, "run", side_effect=_bad_cert_run):
                 with self.assertRaisesRegex(ValueError, "signing cert changed"):
-                    mod.verify_android(new_dir, "cv.opencelst.app", "1.0.0", 72, CERT_GOOD, "aapt2", "apksigner", prev_dir)
+                    mod.verify_android(new_dir, "cv.opencelst.app", "0.0.1", 72, CERT_GOOD, "aapt2", "apksigner", prev_dir)
 
             # Downgraded / equal versionCode must fail
             def _same_vc_run(cmd, **_kwargs):
                 if cmd[0] == "aapt2":
-                    out = "package: name='cv.opencelst.app' versionCode='2072' versionName='1.0.0'\n"
+                    out = "package: name='cv.opencelst.app' versionCode='2072' versionName='0.0.1'\n"
                 else:
                     out = (
                         "Verified using v2 scheme (APK Signature Scheme v2): true\n"
@@ -171,7 +171,7 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
 
             with mock.patch.object(mod.subprocess, "run", side_effect=_same_vc_run):
                 with self.assertRaisesRegex(ValueError, "did not increase"):
-                    mod.verify_android(new_dir, "cv.opencelst.app", "1.0.0", 72, CERT_GOOD, "aapt2", "apksigner", prev_dir)
+                    mod.verify_android(new_dir, "cv.opencelst.app", "0.0.1", 72, CERT_GOOD, "aapt2", "apksigner", prev_dir)
 
     def test_ios_upgrade(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -179,22 +179,22 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
             new_ipa = Path(td) / "new.ipa"
             alpha_ipa = Path(td) / "alpha.ipa"
             bad_ipa = Path(td) / "bad.ipa"
-            _make_ipa(old_ipa, "cv.opencelst.app", "1.0.0", "1")
-            _make_ipa(new_ipa, "cv.opencelst.app", "1.0.0", "72")
-            _make_ipa(alpha_ipa, "cv.opencelst.app", "1.0.0-alpha", "72")
+            _make_ipa(old_ipa, "cv.opencelst.app", "0.0.1", "1")
+            _make_ipa(new_ipa, "cv.opencelst.app", "0.0.1", "72")
+            _make_ipa(alpha_ipa, "cv.opencelst.app", "0.0.1-alpha", "72")
             _make_ipa(bad_ipa, "cv.opencelst.app", "0.0.2", "72")
-            msg = mod.verify_ios(new_ipa, "cv.opencelst.app", "1.0.0", 72, old_ipa)
+            msg = mod.verify_ios(new_ipa, "cv.opencelst.app", "0.0.1", 72, old_ipa)
             self.assertIn("1 -> 72", msg)
             # Prerelease expected_version accepts Apple numeric CFBundleShortVersionString or exact match.
-            mod.verify_ios(new_ipa, "cv.opencelst.app", "1.0.0-alpha", 72, old_ipa)
-            mod.verify_ios(alpha_ipa, "cv.opencelst.app", "1.0.0-alpha", 72, old_ipa)
+            mod.verify_ios(new_ipa, "cv.opencelst.app", "0.0.1-alpha", 72, old_ipa)
+            mod.verify_ios(alpha_ipa, "cv.opencelst.app", "0.0.1-alpha", 72, old_ipa)
             with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
-                mod.verify_ios(bad_ipa, "cv.opencelst.app", "1.0.0-alpha", 72, old_ipa)
+                mod.verify_ios(bad_ipa, "cv.opencelst.app", "0.0.1-alpha", 72, old_ipa)
             with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
-                mod.verify_ios(alpha_ipa, "cv.opencelst.app", "1.0.0", 72, old_ipa)
+                mod.verify_ios(alpha_ipa, "cv.opencelst.app", "0.0.1", 72, old_ipa)
 
             with self.assertRaisesRegex(ValueError, "did not increase"):
-                mod.verify_ios(new_ipa, "cv.opencelst.app", "1.0.0", 72, new_ipa)
+                mod.verify_ios(new_ipa, "cv.opencelst.app", "0.0.1", 72, new_ipa)
 
     def test_macos_upgrade(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -202,50 +202,50 @@ class VerifyUpgradeCompatTest(unittest.TestCase):
             new_app = Path(td) / "new" / "OpenCELST.app"
             alpha_app = Path(td) / "alpha" / "OpenCELST.app"
             bad_app = Path(td) / "bad" / "OpenCELST.app"
-            _make_macos_app(old_app, "cv.opencelst.app", "1.0.0", "1")
-            _make_macos_app(new_app, "cv.opencelst.app", "1.0.0", "72")
-            _make_macos_app(alpha_app, "cv.opencelst.app", "1.0.0-alpha", "72")
+            _make_macos_app(old_app, "cv.opencelst.app", "0.0.1", "1")
+            _make_macos_app(new_app, "cv.opencelst.app", "0.0.1", "72")
+            _make_macos_app(alpha_app, "cv.opencelst.app", "0.0.1-alpha", "72")
             _make_macos_app(bad_app, "cv.opencelst.app", "0.0.2", "72")
-            msg = mod.verify_macos(new_app, "cv.opencelst.app", "1.0.0", 72, old_app)
+            msg = mod.verify_macos(new_app, "cv.opencelst.app", "0.0.1", 72, old_app)
             self.assertIn("1 -> 72", msg)
-            mod.verify_macos(new_app, "cv.opencelst.app", "1.0.0-alpha", 72, old_app)
-            mod.verify_macos(alpha_app, "cv.opencelst.app", "1.0.0-alpha", 72, old_app)
+            mod.verify_macos(new_app, "cv.opencelst.app", "0.0.1-alpha", 72, old_app)
+            mod.verify_macos(alpha_app, "cv.opencelst.app", "0.0.1-alpha", 72, old_app)
             with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
-                mod.verify_macos(bad_app, "cv.opencelst.app", "1.0.0-alpha", 72, old_app)
+                mod.verify_macos(bad_app, "cv.opencelst.app", "0.0.1-alpha", 72, old_app)
             with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString mismatch"):
-                mod.verify_macos(alpha_app, "cv.opencelst.app", "1.0.0", 72, old_app)
+                mod.verify_macos(alpha_app, "cv.opencelst.app", "0.0.1", 72, old_app)
 
             with self.assertRaisesRegex(ValueError, "did not increase"):
-                mod.verify_macos(new_app, "cv.opencelst.app", "1.0.0", 72, new_app)
+                mod.verify_macos(new_app, "cv.opencelst.app", "0.0.1", 72, new_app)
 
     def test_linux_upgrade_from_legacy_and_meta(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             legacy_dir = Path(td) / "legacy"
             v72_dir = Path(td) / "v72"
             v73_dir = Path(td) / "v73"
-            _make_linux_appdir(legacy_dir, "cv.opencelst.app", "1.0.0", None, legacy=True)
-            _make_linux_appdir(v72_dir, "cv.opencelst.app", "1.0.0", 72)
-            _make_linux_appdir(v73_dir, "cv.opencelst.app", "1.0.0", 73)
+            _make_linux_appdir(legacy_dir, "cv.opencelst.app", "0.0.1", None, legacy=True)
+            _make_linux_appdir(v72_dir, "cv.opencelst.app", "0.0.1", 72)
+            _make_linux_appdir(v73_dir, "cv.opencelst.app", "0.0.1", 73)
 
-            msg1 = mod.verify_linux(v72_dir, "cv.opencelst.app", "1.0.0", 72, legacy_dir)
+            msg1 = mod.verify_linux(v72_dir, "cv.opencelst.app", "0.0.1", 72, legacy_dir)
             self.assertIn("1 -> 72", msg1)
-            msg2 = mod.verify_linux(v73_dir, "cv.opencelst.app", "1.0.0", 73, v72_dir)
+            msg2 = mod.verify_linux(v73_dir, "cv.opencelst.app", "0.0.1", 73, v72_dir)
             self.assertIn("72 -> 73", msg2)
 
             with self.assertRaisesRegex(ValueError, "did not increase"):
-                mod.verify_linux(v72_dir, "cv.opencelst.app", "1.0.0", 72, v73_dir)
+                mod.verify_linux(v72_dir, "cv.opencelst.app", "0.0.1", 72, v73_dir)
 
     def test_web_version_json(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             web_dir = Path(td)
             (web_dir / "version.json").write_text(
-                json.dumps({"app_name": "opencelst", "version": "1.0.0", "build_number": "72"}),
+                json.dumps({"app_name": "opencelst", "version": "0.0.1", "build_number": "72"}),
                 encoding="utf-8",
             )
-            msg = mod.verify_web(web_dir, "1.0.0", 72)
+            msg = mod.verify_web(web_dir, "0.0.1", 72)
             self.assertIn("build_number=72", msg)
             with self.assertRaisesRegex(ValueError, "build_number mismatch"):
-                mod.verify_web(web_dir, "1.0.0", 73)
+                mod.verify_web(web_dir, "0.0.1", 73)
 
 
 if __name__ == "__main__":

@@ -228,7 +228,7 @@ class FetchResourcesTests(unittest.TestCase):
             def log_message(self, format: str, *args: object) -> None:  # noqa: A002
                 pass
 
-        server = ThreadingHTTPServer(("127.1.0.0", 0), _Handler)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -240,7 +240,7 @@ class FetchResourcesTests(unittest.TestCase):
                         "--root",
                         str(dst),
                         "--archive-url",
-                        f"http://127.1.0.0:{port}/resources.tar.gz",
+                        f"http://127.0.0.1:{port}/resources.tar.gz",
                         "--groups",
                         "server",
                     ]

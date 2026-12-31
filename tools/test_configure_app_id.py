@@ -117,7 +117,7 @@ class ConfigureAppIdAndMacosIconsTest(unittest.TestCase):
                 {
                     "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
                     "CFBundleName": "$(PRODUCT_NAME)",
-                    "CFBundleShortVersionString": "1.0.0",
+                    "CFBundleShortVersionString": "0.0.1",
                 },
             )
 

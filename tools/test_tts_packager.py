@@ -56,10 +56,10 @@ class TtsPackagerTests(unittest.TestCase):
             self.assertEqual(tp.resolve_part_a_voice(), tp.PARTA_VOICE_FEMALE)
         with mock.patch.dict(os.environ, {"PARTA_VOICE": "en-US-GuyNeural"}, clear=True):
             self.assertEqual(tp.resolve_part_a_voice(), "en-US-GuyNeural")
-        with mock.patch.dict(os.environ, {"https_proxy": "http://127.1.0.0:7890"}, clear=True):
-            self.assertEqual(tp.proxy(), "http://127.1.0.0:7890")
-        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.1.0.0:8888"}, clear=True):
-            self.assertEqual(tp.proxy(), "http://127.1.0.0:8888")
+        with mock.patch.dict(os.environ, {"https_proxy": "http://127.0.0.1:7890"}, clear=True):
+            self.assertEqual(tp.proxy(), "http://127.0.0.1:7890")
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:8888"}, clear=True):
+            self.assertEqual(tp.proxy(), "http://127.0.0.1:8888")
 
     def test_synth_retries_fallback_and_rejects_empty(self) -> None:
         with tempfile.TemporaryDirectory() as td:
