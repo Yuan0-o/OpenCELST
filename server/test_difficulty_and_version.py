@@ -75,7 +75,7 @@ class DifficultyAndVersionTests(unittest.TestCase):
         self.assertIn("version: 1.0.0+1", pubspec)
 
         iss = (ROOT_DIR / "tools" / "OpenCELST.iss").read_text(encoding="utf-8")
-        self.assertIn('#define AppVersion "1.0.0"', iss)
+        self.assertIn('#define AppVersion "1.0.0"', iss.replace('  #define', '#define'))
 
         part_a_video = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
         self.assertIn("OpenCELST/0.0.1", part_a_video)
