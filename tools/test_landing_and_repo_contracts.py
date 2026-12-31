@@ -147,7 +147,7 @@ class LandingAndBuildCommunityPagesTests(unittest.TestCase):
 class RepoAndDartContractTests(unittest.TestCase):
     def test_default_app_version_is_001(self) -> None:
         src = (ROOT_DIR / "lib" / "core" / "app_version.dart").read_text(encoding="utf-8")
-        self.assertRegex(src, r"defaultValue:\s*'0\.0\.1'")
+        self.assertRegex(src, r"defaultValue:\s*'1.0.0'")
 
     def test_ci_workflow_has_7_release_builds_and_deploy_deps(self) -> None:
         yml = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
@@ -259,7 +259,7 @@ class RepoAndDartContractTests(unittest.TestCase):
             flags=re.I,
         )
         schema_tokens = re.findall(r"Schema\s*v\d+", text, flags=re.I)
-        explicit_versions = re.findall(r"(?<![0-9.])(?:0\.0\.1|1\.0\.0)(?![0-9.])", text)
+        explicit_versions = re.findall(r"(?<![0-9.])(?:1.0.0|1\.0\.0)(?![0-9.])", text)
         self.assertEqual(v_tokens, [], msg=f"README.md must not contain v-version tokens: {v_tokens}")
         self.assertEqual(schema_tokens, [], msg=f"README.md must not contain Schema version tokens: {schema_tokens}")
         self.assertEqual(

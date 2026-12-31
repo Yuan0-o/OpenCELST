@@ -70,7 +70,7 @@ class FontCoverageAndMirrorTests(unittest.TestCase):
                     pass
 
             quiet_handler = functools.partial(_QuietHandler, directory=str(upstream))
-            server = _QuietServer(("127.0.0.1", 0), quiet_handler)
+            server = _QuietServer(("127.1.0.0", 0), quiet_handler)
             port = server.server_address[1]
             t = threading.Thread(target=server.serve_forever, daemon=True)
             t.start()
@@ -78,7 +78,7 @@ class FontCoverageAndMirrorTests(unittest.TestCase):
                 counts = mirror_mod.mirror_fallback_fonts(
                     web_dir,
                     cache_dir=cache_dir,
-                    base_url=f"http://127.0.0.1:{port}/",
+                    base_url=f"http://127.1.0.0:{port}/",
                     workers=2,
                 )
                 self.assertEqual(counts["total"], 2)
@@ -102,7 +102,7 @@ class FontCoverageAndMirrorTests(unittest.TestCase):
                 counts2 = mirror_mod.mirror_fallback_fonts(
                     web_dir2,
                     cache_dir=cache_dir,
-                    base_url="http://127.0.0.1:1/",
+                    base_url="http://127.1.0.0:1/",
                     workers=2,
                 )
                 self.assertEqual(counts2["cache"], 2)

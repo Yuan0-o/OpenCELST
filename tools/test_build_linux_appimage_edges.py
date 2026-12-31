@@ -73,9 +73,9 @@ class BuildLinuxAppImageEdgeTests(unittest.TestCase):
             appdir.mkdir(parents=True)
 
             # Fallback desktop entry when no template exists
-            d_path = bla._write_desktop_entry(root, appdir, "cv.opencelst.app", "OpenCELST", "0.0.1", 42)
+            d_path = bla._write_desktop_entry(root, appdir, "cv.opencelst.app", "OpenCELST", "1.0.0", 42)
             txt = d_path.read_text(encoding="utf-8")
-            self.assertIn("X-AppImage-Version=0.0.1", txt)
+            self.assertIn("X-AppImage-Version=1.0.0", txt)
             self.assertIn("X-OpenCELST-VersionCode=42", txt)
 
             # Existing desktop template updated with missing keys appended

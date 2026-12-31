@@ -34,7 +34,7 @@ class ResolveBuildNumberTest(unittest.TestCase):
         self.assertEqual(mod.extract_prev_build_from_notes(notes), 88)
 
     def test_extract_fallback_build_hash(self) -> None:
-        notes = "OpenCELST v0.0.1 (Build #42)"
+        notes = "OpenCELST v1.0.0 (Build #42)"
         self.assertEqual(mod.extract_prev_build_from_notes(notes), 42)
 
     def test_extract_defaults_to_one_when_absent(self) -> None:
@@ -139,7 +139,7 @@ class ResolveBuildNumberTest(unittest.TestCase):
         }
         populated_preview = {
             "tag_name": "preview",
-            "name": "OpenCELST v0.0.1-alpha",
+            "name": "OpenCELST v1.0.0-alpha",
             "draft": False,
             "prerelease": True,
             "assets": [{"name": "app-arm64-v8a-release.apk"}],
@@ -153,7 +153,7 @@ class ResolveBuildNumberTest(unittest.TestCase):
         }
         legacy_latest = {
             "tag_name": "latest",
-            "name": "OpenCELST v0.0.1",
+            "name": "OpenCELST v1.0.0",
             "draft": False,
             "prerelease": False,
             "assets": [{"name": "app-arm64-v8a-release.apk"}],

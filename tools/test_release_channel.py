@@ -28,9 +28,9 @@ class ReleaseChannelTest(unittest.TestCase):
             mod.resolve_release_target(now=FIXED_NOW),
             {
                 "channel": "stable",
-                "app_version": "0.0.1",
-                "numeric_version": "0.0.1",
-                "release_tag": "v0.0.1",
+                "app_version": "1.0.0",
+                "numeric_version": "1.0.0",
+                "release_tag": "v1.0.0",
                 "is_prerelease": False,
                 "build_id": FIXED_STABLE_BID,
                 "deploy_production": True,
@@ -124,7 +124,7 @@ class ReleaseChannelTest(unittest.TestCase):
     def test_push_main_routes_to_preview_and_deploys_production(self) -> None:
         self.assertEqual(
             mod.resolve_release_target(
-                "0.0.1",
+                "1.0.0",
                 "preview",
                 event_name="push",
                 ref="refs/heads/main",
@@ -132,8 +132,8 @@ class ReleaseChannelTest(unittest.TestCase):
             ),
             {
                 "channel": "preview",
-                "app_version": "0.0.1-alpha",
-                "numeric_version": "0.0.1",
+                "app_version": "1.0.0-alpha",
+                "numeric_version": "1.0.0",
                 "release_tag": "preview",
                 "is_prerelease": True,
                 "build_id": FIXED_PREVIEW_BID,
@@ -144,7 +144,7 @@ class ReleaseChannelTest(unittest.TestCase):
     def test_push_main_empty_channel_routes_to_preview_and_deploys_production(self) -> None:
         self.assertEqual(
             mod.resolve_release_target(
-                "0.0.1",
+                "1.0.0",
                 "",
                 event_name="push",
                 ref="refs/heads/main",
@@ -152,8 +152,8 @@ class ReleaseChannelTest(unittest.TestCase):
             ),
             {
                 "channel": "preview",
-                "app_version": "0.0.1-alpha",
-                "numeric_version": "0.0.1",
+                "app_version": "1.0.0-alpha",
+                "numeric_version": "1.0.0",
                 "release_tag": "preview",
                 "is_prerelease": True,
                 "build_id": FIXED_PREVIEW_BID,
@@ -164,7 +164,7 @@ class ReleaseChannelTest(unittest.TestCase):
     def test_push_stable_tag_routes_to_versioned_release_even_with_preview_default(self) -> None:
         self.assertEqual(
             mod.resolve_release_target(
-                "0.0.1",
+                "1.0.0",
                 "preview",
                 event_name="push",
                 ref="refs/tags/v1.0.0",
@@ -184,7 +184,7 @@ class ReleaseChannelTest(unittest.TestCase):
     def test_push_alpha_tag_routes_to_preview_without_prod_deploy(self) -> None:
         self.assertEqual(
             mod.resolve_release_target(
-                "0.0.1",
+                "1.0.0",
                 "preview",
                 event_name="push",
                 ref="refs/tags/v1.0.0-alpha",

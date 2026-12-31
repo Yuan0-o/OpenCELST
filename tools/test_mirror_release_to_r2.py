@@ -116,7 +116,7 @@ class MirrorReleaseToR2Tests(unittest.TestCase):
                     tag="latest",
                     channel="stable",
                     repo="Yuan0-o/OpenCELST",
-                    version="0.0.1",
+                    version="1.0.0",
                     build_number=240,
                     build_id="R20261229120000",
                     verify_public=True,
@@ -422,7 +422,7 @@ class MirrorReleaseToR2Tests(unittest.TestCase):
             "prerelease": True,
             "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/preview",
             "published_at": "2026-12-29T12:00:00Z",
-            "body": "<!-- opencelst-app-version:0.0.1-alpha -->\n<!-- opencelst-build-id:P20261229120000 -->",
+            "body": "<!-- opencelst-app-version:1.0.0-alpha -->\n<!-- opencelst-build-id:P20261229120000 -->",
             "assets": [
                 {
                     "name": "app-arm64-v8a-release.apk",
