@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/pro_plans_models.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -154,8 +155,12 @@ Future<bool> showProRedeemDialog(
   BuildContext context,
   AuthController authController, {
   String? reasonMessage,
+  ProPlansConfig? proPlansConfig,
+  ProPlanOption? selectedPlan,
 }) async {
   final user = authController.user;
+  final config = proPlansConfig ?? authController.proPlansConfig;
+  final effectivePlan = selectedPlan ?? config.defaultSelectedPlan;
   final isRenew = user?.isProActive == true && user?.proPermanent != true;
   final hasBoundEmail = (user?.email ?? '').trim().isNotEmpty;
   final codeCtrl = TextEditingController();
@@ -252,9 +257,9 @@ Future<bool> showProRedeemDialog(
                     side: BorderSide(color: p.orangeBorder, width: 0.6),
                   ),
                   child: Text(
-                    '非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31（除特殊说明外，会员天数可叠加）\n'
-                    '联系获取兑换码：support@opencelst.cv\n'
-                    '开发者微信：13417147621 (Evander Y. Zhao) / 13417093336 (Kevin Lin)',
+                    config.effectiveRedeemBannerText(
+                      selectedPlan: effectivePlan,
+                    ),
                     textAlign: TextAlign.center,
                     style: IosText.caption2(color: p.orangeText).copyWith(
                       height: 1.5,

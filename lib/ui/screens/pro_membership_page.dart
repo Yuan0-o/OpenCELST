@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/auth/account_models.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/auth/pro_plans_models.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
@@ -768,9 +770,59 @@ class ProMembershipPage extends StatefulWidget {
   State<ProMembershipPage> createState() => _ProMembershipPageState();
 }
 
-class _ProMembershipPageState extends State<ProMembershipPage> {
+class _ProMembershipPageState extends State<ProMembershipPage>
+    with WidgetsBindingObserver {
   bool _restoring = false;
   bool _exiting = false;
+  String? _selectedPlanId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(widget.authController.fetchProPlans());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(widget.authController.fetchProPlans());
+    }
+  }
+
+  ProPlanOption _resolveSelectedPlan(ProPlansConfig config) {
+    if (_selectedPlanId != null) {
+      for (final plan in config.plans) {
+        if (plan.id == _selectedPlanId) return plan;
+      }
+    }
+    return config.defaultSelectedPlan;
+  }
+
+  IconData _benefitIconFor(String key) => switch (key.toLowerCase()) {
+        'library' => Icons.library_books_outlined,
+        'sparkles' => Icons.auto_awesome_outlined,
+        'infinity' => Icons.all_inclusive_rounded,
+        'bolt' => Icons.bolt_rounded,
+        'star' => Icons.star_outline_rounded,
+        'shield' => Icons.verified_user_outlined,
+        _ => Icons.check_circle_outline_rounded,
+      };
+
+  IconData _contactIconFor(String key) => switch (key.toLowerCase()) {
+        'email' => Icons.email_outlined,
+        'wechat' => Icons.chat_bubble_outline_rounded,
+        'wechat_alt' => Icons.forum_outlined,
+        'qq' => Icons.mark_chat_unread_outlined,
+        'phone' => Icons.phone_outlined,
+        _ => Icons.link_rounded,
+      };
 
   Future<void> _copyContact(
     BuildContext context,
@@ -849,7 +901,11 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     }
   }
 
-  void _showContactSheet(BuildContext context, CelstPalette p) {
+  void _showContactSheet(
+    BuildContext context,
+    CelstPalette p,
+    ProPlansConfig config,
+  ) {
     final isDark = p.isDark;
     final titleColor = isDark ? Colors.white : p.label;
     showCelstSheet<void>(
@@ -867,7 +923,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                 style: IosText.headline(color: titleColor),
               ),
               const SizedBox(height: IosSpacing.s16),
-              _buildContactList(sheetContext, p, showHeader: false),
+              _buildContactList(sheetContext, p, config, showHeader: false),
             ],
           ),
         );
@@ -946,7 +1002,11 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     );
   }
 
-  Widget _buildBenefitSection(CelstPalette p, {required bool isPro}) {
+  Widget _buildBenefitSection(
+    CelstPalette p,
+    ProPlansConfig config, {
+    required bool isPro,
+  }) {
     final isDark = p.isDark;
     final primaryText = isDark ? Colors.white : p.label;
     final secondaryText = isDark
@@ -970,23 +1030,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
         ? IosColors.premiumGold.withValues(alpha: 0.72)
         : IosColors.premiumGoldOnLight.withValues(alpha: 0.85);
 
-    const items = <(IconData, String, String)>[
-      (
-        Icons.library_books_outlined,
-        '全部 48 套历年真题与 .zip 导入',
-        '完整覆盖近年广东高考听说真题与自定义题包',
-      ),
-      (
-        Icons.auto_awesome_outlined,
-        '无限次 AI 模拟卷与专项特训',
-        '随时按需生成贴合考纲的模拟卷与分题型练习',
-      ),
-      (
-        Icons.all_inclusive_rounded,
-        '每日无限次全真模考与练习',
-        '不限次数完整模拟人机对话全流程并保存记录',
-      ),
-    ];
+    final items = config.benefits;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1027,7 +1071,11 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                           radius: IosRadius.xs,
                           color: iconBg,
                         ),
-                        child: Icon(items[i].$1, size: 18, color: iconColor),
+                        child: Icon(
+                          _benefitIconFor(items[i].icon),
+                          size: 18,
+                          color: iconColor,
+                        ),
                       ),
                       const SizedBox(width: IosSpacing.s12),
                       Expanded(
@@ -1035,16 +1083,18 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              items[i].$2,
+                              items[i].title,
                               style: IosText.subheadline(color: primaryText)
                                   .copyWith(fontWeight: FontWeight.w600),
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              items[i].$3,
-                              style: IosText.caption1(color: secondaryText)
-                                  .copyWith(height: 1.35),
-                            ),
+                            if (items[i].subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                items[i].subtitle,
+                                style: IosText.caption1(color: secondaryText)
+                                    .copyWith(height: 1.35),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1110,7 +1160,9 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
 
   Widget _buildBottomClosing(
     BuildContext context,
-    CelstPalette p, {
+    CelstPalette p,
+    ProPlansConfig config,
+    ProPlanOption selectedPlan, {
     required bool isPermanent,
   }) {
     final isDark = p.isDark;
@@ -1134,6 +1186,8 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
               onPressed: () => showProRedeemDialog(
                 context,
                 widget.authController,
+                proPlansConfig: config,
+                selectedPlan: selectedPlan,
               ),
               style: OutlinedButton.styleFrom(
                 alignment: Alignment.center,
@@ -1171,7 +1225,7 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
           child: _buildFooterLink(
             '联系开发者',
             color: tertiaryText,
-            onTap: () => _showContactSheet(context, p),
+            onTap: () => _showContactSheet(context, p, config),
           ),
         ),
       ],
@@ -1222,7 +1276,35 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     );
   }
 
-  Widget _buildNonProPitchCard(CelstPalette p, {required bool isExpired}) {
+  Widget _buildBadgePill(CelstPalette p, String label, {bool strong = false}) {
+    final isDark = p.isDark;
+    final tint =
+        isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: IosColors.premiumGold.withValues(
+          alpha: strong ? (isDark ? 0.22 : 0.20) : (isDark ? 0.14 : 0.14),
+        ),
+        borderRadius: BorderRadius.circular(IosRadius.capsule),
+        border: Border.all(
+          color: IosColors.premiumGold.withValues(
+            alpha: strong ? (isDark ? 0.48 : 0.50) : (isDark ? 0.30 : 0.34),
+          ),
+          width: 0.6,
+        ),
+      ),
+      child: Text(
+        label,
+        style: IosText.caption2(color: tint).copyWith(
+          fontWeight: FontWeight.w600,
+          fontFeatures: IosText.tabular,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLetterBody(CelstPalette p, ProPlansConfig config) {
     final isDark = p.isDark;
     final primaryText = isDark ? Colors.white : p.label;
     final secondaryText = isDark
@@ -1231,12 +1313,73 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
     final tertiaryText = isDark
         ? IosColors.premiumTertiaryTextDark
         : IosColors.premiumTertiaryTextLight;
-    final bodyText = isDark
-        ? Colors.white.withValues(alpha: 0.80)
-        : p.textBody;
+    final bodyText =
+        isDark ? Colors.white.withValues(alpha: 0.80) : p.textBody;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (config.letterTitle.isNotEmpty) ...[
+          Text(
+            config.letterTitle,
+            style: IosText.subheadline(color: primaryText).copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        for (var i = 0; i < config.letterParagraphs.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          Text(
+            config.letterParagraphs[i],
+            style: IosText.footnote(color: bodyText).copyWith(height: 1.65),
+          ),
+        ],
+        if (config.letterSignature.isNotEmpty ||
+            config.letterRole.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  config.letterSignature,
+                  style: IosText.caption1(color: secondaryText).copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (config.letterRole.isNotEmpty)
+                Text(
+                  config.letterRole,
+                  style: IosText.caption2(color: tertiaryText),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildNonProPitchCard(
+    CelstPalette p,
+    ProPlansConfig config,
+    ProPlanOption plan, {
+    required bool isExpired,
+  }) {
+    final isDark = p.isDark;
+    final primaryText = isDark ? Colors.white : p.label;
+    final secondaryText = isDark
+        ? IosColors.premiumSecondaryTextDark
+        : IosColors.premiumSecondaryTextLight;
+    final tertiaryText = isDark
+        ? IosColors.premiumTertiaryTextDark
+        : IosColors.premiumTertiaryTextLight;
     final goldTint =
         isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
     final shape = CelstShape.squircle(IosRadius.lg);
+    final hasLetter = config.letterTitle.isNotEmpty ||
+        config.letterParagraphs.isNotEmpty ||
+        config.letterSignature.isNotEmpty;
 
     return DecoratedBox(
       decoration: ShapeDecoration(
@@ -1299,90 +1442,356 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'OpenCELST Premium',
-                            style: IosText.title3(color: primaryText).copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  config.headline,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: IosText.title3(color: primaryText)
+                                      .copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              if (plan.badge.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                _buildBadgePill(p, plan.badge, strong: true),
+                              ],
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(
                             isExpired
-                                ? '原权益已到期，欢迎继续同行'
-                                : '有效期至 2027.3.31',
+                                ? config.expiredSubtitle
+                                : plan.validityLabel,
                             style: IosText.caption1(color: secondaryText)
                                 .copyWith(fontFeatures: IosText.tabular),
                           ),
                         ],
                       ),
                     ),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          '¥',
-                          style: IosText.headline(color: goldTint),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              plan.currency,
+                              style: IosText.headline(color: goldTint),
+                            ),
+                            Text(
+                              plan.price,
+                              style: IosText.largeTitle(color: primaryText)
+                                  .copyWith(fontFeatures: IosText.tabular),
+                            ),
+                          ],
                         ),
-                        Text(
-                          '12',
-                          style: IosText.largeTitle(color: primaryText)
-                              .copyWith(fontFeatures: IosText.tabular),
-                        ),
+                        if (plan.originalPrice.isNotEmpty)
+                          Text(
+                            '${plan.currency}${plan.originalPrice}',
+                            style: IosText.caption2(color: tertiaryText)
+                                .copyWith(
+                              decoration: TextDecoration.lineThrough,
+                              fontFeatures: IosText.tabular,
+                            ),
+                          ),
                       ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
-                Text(
-                  '致每一位并肩前行的备考者',
-                  style: IosText.subheadline(color: primaryText).copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'OpenCELST 诞生于一个简单的念头：让每一位面对广东高考英语听说的同学，都能拥有一套顺手、安静、贴近考场的练习工具。本项目为独立运作的非公益项目，由开发者持续打磨与维护，与任何官方考试机构无隶属关系。',
-                  style: IosText.footnote(color: bodyText).copyWith(
-                    height: 1.65,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  '系统的稳定运行离不开实打实的持续投入。云端服务器的日常运转、语音评测与大模型 API 的每一次调用、域名与带宽开销，以及长期的版本维护，都需要承担真实的运行成本。',
-                  style: IosText.footnote(color: bodyText).copyWith(
-                    height: 1.65,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  '为了保障这方小小的考场稳定运转并持续更新，我们为希望开通 Premium 的同学提供 12 元权益方案，有效期延续至 2027 年 3 月 31 日（除特殊说明外，会员天数可自动叠加）；若你暂时只需使用基础免费额度，我们同样欢迎你安心练习。',
-                  style: IosText.footnote(color: bodyText).copyWith(
-                    height: 1.65,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Evander Y. Zhao & Kevin Lin',
-                        style: IosText.caption1(color: secondaryText).copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      'OpenCELST 创始人',
-                      style: IosText.caption2(color: tertiaryText),
-                    ),
-                  ],
-                ),
+                if (hasLetter) ...[
+                  const SizedBox(height: 18),
+                  _buildLetterBody(p, config),
+                ],
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildMultiPlanSection(
+    CelstPalette p,
+    ProPlansConfig config,
+    ProPlanOption selectedPlan, {
+    required bool isExpired,
+  }) {
+    final isDark = p.isDark;
+    final primaryText = isDark ? Colors.white : p.label;
+    final secondaryText = isDark
+        ? IosColors.premiumSecondaryTextDark
+        : IosColors.premiumSecondaryTextLight;
+    final tertiaryText = isDark
+        ? IosColors.premiumTertiaryTextDark
+        : IosColors.premiumTertiaryTextLight;
+    final goldTint =
+        isDark ? IosColors.premiumGoldLight : IosColors.premiumGoldOnLight;
+    final surfaceUnselected = isDark
+        ? IosColors.premiumCardSurfaceDark
+        : IosColors.premiumCardSurfaceLightTop;
+    final borderUnselected = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : p.borderSubtle;
+    final hasLetter = config.letterTitle.isNotEmpty ||
+        config.letterParagraphs.isNotEmpty ||
+        config.letterSignature.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: CelstShape.squircleDecoration(
+                radius: IosRadius.xs,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: isDark
+                      ? const [
+                          IosColors.premiumBrandBadgeDarkStart,
+                          IosColors.premiumBrandBadgeDarkEnd,
+                        ]
+                      : const [
+                          IosColors.premiumBrandBadgeLightStart,
+                          IosColors.premiumBrandBadgeLightEnd,
+                        ],
+                ),
+                side: BorderSide(
+                  color: IosColors.premiumGold.withValues(
+                    alpha: isDark ? 0.36 : 0.45,
+                  ),
+                  width: 0.8,
+                ),
+              ),
+              child: Icon(
+                Icons.workspace_premium_rounded,
+                size: 20,
+                color: goldTint,
+              ),
+            ),
+            const SizedBox(width: IosSpacing.s12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    config.headline,
+                    style: IosText.title3(color: primaryText).copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isExpired ? config.expiredSubtitle : '选择适合你的会员方案',
+                    style: IosText.caption1(color: secondaryText),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        for (var i = 0; i < config.plans.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final plan = config.plans[i];
+              final isSelected = plan.id == selectedPlan.id;
+              final shape = CelstShape.squircle(IosRadius.lg);
+              return PressableScale(
+                child: GestureDetector(
+                  key: ValueKey('pro-plan-card-${plan.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (_selectedPlanId != plan.id) {
+                      setState(() => _selectedPlanId = plan.id);
+                    }
+                  },
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      shape: shape,
+                      color: isSelected ? null : surfaceUnselected,
+                      gradient: isSelected
+                          ? LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: isDark
+                                  ? [
+                                      IosColors.premiumCardSurfaceDarkTop,
+                                      IosColors.premiumGold
+                                          .withValues(alpha: 0.14),
+                                    ]
+                                  : [
+                                      IosColors.premiumCardSurfaceLightTop,
+                                      IosColors.premiumGold
+                                          .withValues(alpha: 0.12),
+                                    ],
+                            )
+                          : null,
+                      shadows: isSelected
+                          ? [
+                              BoxShadow(
+                                color: IosColors.premiumGold.withValues(
+                                  alpha: isDark ? 0.18 : 0.16,
+                                ),
+                                blurRadius: 20,
+                                spreadRadius: -4,
+                                offset: const Offset(0, 8),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Container(
+                      decoration: CelstShape.squircleDecoration(
+                        radius: IosRadius.lg,
+                        side: BorderSide(
+                          color: isSelected
+                              ? IosColors.premiumGold.withValues(
+                                  alpha: isDark ? 0.65 : 0.72,
+                                )
+                              : borderUnselected,
+                          width: isSelected ? 1.2 : 0.7,
+                        ),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 16,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 22,
+                            height: 22,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isSelected
+                                  ? IosColors.premiumGold
+                                  : Colors.transparent,
+                              border: Border.all(
+                                color: isSelected
+                                    ? IosColors.premiumGold
+                                    : (isDark
+                                        ? Colors.white.withValues(alpha: 0.28)
+                                        : p.tertiaryLabel),
+                                width: 1.4,
+                              ),
+                            ),
+                            child: isSelected
+                                ? const Icon(
+                                    Icons.check_rounded,
+                                    size: 14,
+                                    color: IosColors.premiumGoldOnText,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    Text(
+                                      plan.name,
+                                      style: IosText.headline(
+                                        color: primaryText,
+                                      ).copyWith(fontWeight: FontWeight.w700),
+                                    ),
+                                    if (plan.badge.isNotEmpty)
+                                      _buildBadgePill(
+                                        p,
+                                        plan.badge,
+                                        strong: isSelected,
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  plan.validityLabel,
+                                  style: IosText.caption1(color: secondaryText)
+                                      .copyWith(fontFeatures: IosText.tabular),
+                                ),
+                                if (plan.description.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    plan.description,
+                                    style:
+                                        IosText.caption2(color: tertiaryText),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    plan.currency,
+                                    style: IosText.subheadline(color: goldTint)
+                                        .copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    plan.price,
+                                    style: IosText.title1(color: primaryText)
+                                        .copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: IosText.tabular,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (plan.originalPrice.isNotEmpty)
+                                Text(
+                                  '${plan.currency}${plan.originalPrice}',
+                                  style: IosText.caption2(color: tertiaryText)
+                                      .copyWith(
+                                    decoration: TextDecoration.lineThrough,
+                                    fontFeatures: IosText.tabular,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+        if (hasLetter) ...[
+          const SizedBox(height: 16),
+          DecoratedBox(
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.lg,
+              color: surfaceUnselected,
+              side: BorderSide(color: borderUnselected, width: 0.7),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: _buildLetterBody(p, config),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -1405,7 +1814,8 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
 
   Widget _buildContactList(
     BuildContext context,
-    CelstPalette p, {
+    CelstPalette p,
+    ProPlansConfig config, {
     bool showHeader = true,
   }) {
     final isDark = p.isDark;
@@ -1422,39 +1832,22 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
       header: showHeader ? '联系获取兑换码' : null,
       dividerIndent: 62.0,
       children: [
-        CelstGroupedRow(
-          leading: _buildContactLeading(
-            Icons.email_outlined,
-            bg: iconBg,
-            color: iconColor,
+        for (final contact in config.contacts)
+          CelstGroupedRow(
+            leading: _buildContactLeading(
+              _contactIconFor(contact.icon),
+              bg: iconBg,
+              color: iconColor,
+            ),
+            title: contact.title,
+            subtitle: contact.subtitle,
+            trailing: Icon(Icons.copy_rounded, size: 17, color: trailingColor),
+            onTap: () => _copyContact(
+              context,
+              contact.copyLabel,
+              contact.copyValue,
+            ),
           ),
-          title: '邮箱联系',
-          subtitle: 'support@opencelst.cv',
-          trailing: Icon(Icons.copy_rounded, size: 17, color: trailingColor),
-          onTap: () => _copyContact(context, '邮箱', 'support@opencelst.cv'),
-        ),
-        CelstGroupedRow(
-          leading: _buildContactLeading(
-            Icons.chat_bubble_outline_rounded,
-            bg: iconBg,
-            color: iconColor,
-          ),
-          title: '开发者微信',
-          subtitle: '13417147621 (Evander Y. Zhao)',
-          trailing: Icon(Icons.copy_rounded, size: 17, color: trailingColor),
-          onTap: () => _copyContact(context, '微信号', '13417147621'),
-        ),
-        CelstGroupedRow(
-          leading: _buildContactLeading(
-            Icons.forum_outlined,
-            bg: iconBg,
-            color: iconColor,
-          ),
-          title: '开发者微信',
-          subtitle: '13417093336 (Kevin Lin)',
-          trailing: Icon(Icons.copy_rounded, size: 17, color: trailingColor),
-          onTap: () => _copyContact(context, '微信号', '13417093336'),
-        ),
       ],
     );
   }
@@ -1502,6 +1895,8 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                     animation: widget.authController,
                     builder: (context, _) {
                       final user = widget.authController.user;
+                      final plansConfig = widget.authController.proPlansConfig;
+                      final selectedPlan = _resolveSelectedPlan(plansConfig);
                       final isPro = user?.isProActive == true;
                       final isPermanent = user?.proPermanent == true;
                       final expiresAt = user?.proExpiresAt;
@@ -1544,12 +1939,18 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                                             expiresAt: expiresAt,
                                           ),
                                           const SizedBox(height: 22),
-                                          _buildBenefitSection(p, isPro: true),
+                                          _buildBenefitSection(
+                                            p,
+                                            plansConfig,
+                                            isPro: true,
+                                          ),
                                           const SizedBox(height: 28),
                                           const Spacer(),
                                           _buildBottomClosing(
                                             context,
                                             p,
+                                            plansConfig,
+                                            selectedPlan,
                                             isPermanent: isPermanent,
                                           ),
                                         ] else ...[
@@ -1564,14 +1965,32 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                                             ),
                                             const SizedBox(height: 14),
                                           ],
-                                          _buildNonProPitchCard(
+                                          if (plansConfig.plans.length > 1)
+                                            _buildMultiPlanSection(
+                                              p,
+                                              plansConfig,
+                                              selectedPlan,
+                                              isExpired: isExpired,
+                                            )
+                                          else
+                                            _buildNonProPitchCard(
+                                              p,
+                                              plansConfig,
+                                              selectedPlan,
+                                              isExpired: isExpired,
+                                            ),
+                                          const SizedBox(height: 18),
+                                          _buildBenefitSection(
                                             p,
-                                            isExpired: isExpired,
+                                            plansConfig,
+                                            isPro: false,
                                           ),
                                           const SizedBox(height: 18),
-                                          _buildBenefitSection(p, isPro: false),
-                                          const SizedBox(height: 18),
-                                          _buildContactList(context, p),
+                                          _buildContactList(
+                                            context,
+                                            p,
+                                            plansConfig,
+                                          ),
                                           const SizedBox(height: 20),
                                           _PremiumGoldButton(
                                             label: '输入兑换码开通 Premium',
@@ -1579,6 +1998,8 @@ class _ProMembershipPageState extends State<ProMembershipPage> {
                                                 showProRedeemDialog(
                                               context,
                                               widget.authController,
+                                              proPlansConfig: plansConfig,
+                                              selectedPlan: selectedPlan,
                                             ),
                                           ),
                                           if (isExpired) ...[

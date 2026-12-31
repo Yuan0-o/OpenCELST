@@ -64,6 +64,7 @@ from server import online_bank  # noqa: E402
 from server import online_feed  # noqa: E402
 from server import paper_job_store  # noqa: E402
 from server import part_a_video  # noqa: E402
+from server import pro_plans  # noqa: E402
 from server import exercise_catalog  # noqa: E402
 from server import r2_storage  # noqa: E402
 from server import rust_accel  # noqa: E402
@@ -316,6 +317,7 @@ app.include_router(auth.router)
 app.include_router(community.router)
 app.include_router(assistant.router)
 app.include_router(announcement.router)
+app.include_router(pro_plans.router)
 app.include_router(secret_vault.router)
 
 MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))

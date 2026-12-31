@@ -12,6 +12,7 @@ import '../fonts/glyph_guard.dart';
 import '../models/exam_result.dart';
 import 'account_models.dart';
 import 'auth_http_client.dart';
+import 'pro_plans_models.dart';
 import 'web_auth_bridge.dart';
 
 enum AuthStatus { checking, authenticated, unauthenticated }
@@ -175,6 +176,7 @@ class AuthController extends ChangeNotifier {
   static const String clientAppVersion = kAppVersion;
   static const String _nativeTokenKey = 'oc_native_session_token_v1';
   static const String _cachedUserKey = 'oc_cached_user_account_v1';
+  static const String _cachedProPlansKey = 'oc_pro_plans_config_v1';
   static const int emailCodeResendCooldownSec = 60;
 
   static String currentClientPlatform() {
@@ -204,6 +206,7 @@ class AuthController extends ChangeNotifier {
 
   AuthStatus _status = AuthStatus.checking;
   UserAccount? _user;
+  ProPlansConfig _proPlansConfig = ProPlansConfig.fallback();
   Uint8List? _avatarBytes;
   String? _avatarBytesUrl;
   int _avatarRevision = 0;
@@ -306,6 +309,7 @@ class AuthController extends ChangeNotifier {
 
   AuthStatus get status => _status;
   UserAccount? get user => _user;
+  ProPlansConfig get proPlansConfig => _proPlansConfig;
   Uint8List? get avatarBytes => _avatarBytes;
   int get avatarRevision => _avatarRevision;
   int get sessionGeneration => _sessionGeneration;
@@ -477,6 +481,17 @@ class AuthController extends ChangeNotifier {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      final cachedPlansRaw = prefs.getString(_cachedProPlansKey);
+      if (cachedPlansRaw != null && cachedPlansRaw.isNotEmpty) {
+        try {
+          final decodedPlans = jsonDecode(cachedPlansRaw);
+          if (decodedPlans is Map) {
+            _proPlansConfig = ProPlansConfig.fromJson(
+              Map<String, dynamic>.from(decodedPlans),
+            );
+          }
+        } catch (_) {}
+      }
       final cachedRaw = prefs.getString(_cachedUserKey);
       if (!kIsWeb) {
         _nativeToken = prefs.getString(_nativeTokenKey);
@@ -1523,6 +1538,49 @@ class AuthController extends ChangeNotifier {
   }
 
   // ---- Pro 会员兑换与模考配额 ----
+
+  /// Fetches live backend-configurable Pro membership plans with cache-busting.
+  ///
+  /// Never throws or mutates auth state; falls back to cached/default config on
+  /// network errors or unexpected payloads so the UI remains usable offline.
+  Future<ProPlansConfig> fetchProPlans() async {
+    try {
+      final resp = await _client
+          .get(
+            _uri(
+              '/api/pro/plans',
+              {'_t': DateTime.now().millisecondsSinceEpoch.toString()},
+            ),
+            headers: const {'Cache-Control': 'no-cache'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (_disposed || resp.statusCode != 200) {
+        return _proPlansConfig;
+      }
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (decoded is! Map) {
+        return _proPlansConfig;
+      }
+      final next = ProPlansConfig.tryFromResponse(
+        Map<String, dynamic>.from(decoded),
+      );
+      if (next == null) {
+        return _proPlansConfig;
+      }
+      unawaited(GlyphGuard.ensure(next.glyphSampleText).catchError((_) {}));
+      final prevJson = jsonEncode(_proPlansConfig.toJson());
+      final nextJson = jsonEncode(next.toJson());
+      _proPlansConfig = next;
+      if (prevJson != nextJson) {
+        _safeNotify();
+      }
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_cachedProPlansKey, nextJson);
+      } catch (_) {}
+    } catch (_) {}
+    return _proPlansConfig;
+  }
 
   Future<
       ({

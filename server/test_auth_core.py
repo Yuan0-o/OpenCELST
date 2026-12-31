@@ -2668,6 +2668,171 @@ class AuthCoreTests(unittest.TestCase):
             finally:
                 migrated.close()
 
+    def test_mutual_invite_code_forbidden_and_defense_in_depth(self) -> None:
+        t0 = 1_760_100_000
+
+        # Helper to create an email-bound user
+        def _bound_user(username: str, email: str, ts: int, invite_code: str | None = None):
+            ec = self.store.create_email_code(email=email, purpose="bind_signup", current_ts=ts)
+            out_rewards: list[dict] = []
+            row = self.store.register_user(
+                username=username,
+                password="password1",
+                email=email,
+                email_code=ec,
+                invite_code=invite_code,
+                current_ts=ts,
+                out_rewards=out_rewards,
+            )
+            return row, out_rewards
+
+        # Case 1: B registers using A's invite code -> A cannot apply B's code
+        user_a, _ = _bound_user("MutualA", "mutual-a@example.com", t0)
+        code_a = self.store.list_user_invite_codes(user_a["user_id"])["invite_code"]
+        user_b, rewards_ab = _bound_user("MutualB", "mutual-b@example.com", t0 + 1, invite_code=code_a)
+        self.assertEqual(len(rewards_ab), 1)
+        code_b = self.store.list_user_invite_codes(user_b["user_id"])["invite_code"]
+
+        with self.assertRaises(ac.AuthError) as mutual_err1:
+            self.store.apply_invite_code(user_id=user_a["user_id"], code=code_b, current_ts=t0 + 2)
+        self.assertEqual(mutual_err1.exception.status_code, 400)
+        self.assertEqual(mutual_err1.exception.extra.get("code"), "mutual_invite_forbidden")
+        self.assertIn("互相填写邀请码", str(mutual_err1.exception))
+        self.assertEqual(self.store.list_user_invite_codes(user_b["user_id"])["invited_count"], 0)
+        with self.store._lock:
+            rev_row = self.store._conn.execute(
+                "SELECT 1 FROM invite_redemptions WHERE inviter_user_id = ? AND invitee_user_id = ?",
+                (user_b["user_id"], user_a["user_id"]),
+            ).fetchone()
+        self.assertIsNone(rev_row)
+
+        # Case 2: A can still apply a third user C's invite code (C never used A's code)
+        user_c, _ = _bound_user("MutualC", "mutual-c@example.com", t0 + 3)
+        code_c = self.store.list_user_invite_codes(user_c["user_id"])["invite_code"]
+        res_ca = self.store.apply_invite_code(user_id=user_a["user_id"], code=code_c, current_ts=t0 + 4)
+        self.assertEqual(res_ca["reward_days"], 7)
+
+        # Case 3: D and E register independently; E applies D's code -> D cannot apply E's code
+        user_d, _ = _bound_user("MutualD", "mutual-d@example.com", t0 + 5)
+        user_e, _ = _bound_user("MutualE", "mutual-e@example.com", t0 + 6)
+        code_d = self.store.list_user_invite_codes(user_d["user_id"])["invite_code"]
+        code_e = self.store.list_user_invite_codes(user_e["user_id"])["invite_code"]
+        res_de = self.store.apply_invite_code(user_id=user_e["user_id"], code=code_d, current_ts=t0 + 7)
+        self.assertEqual(res_de["reward_days"], 7)
+        with self.assertRaises(ac.AuthError) as mutual_err2:
+            self.store.apply_invite_code(user_id=user_d["user_id"], code=code_e, current_ts=t0 + 8)
+        self.assertEqual(mutual_err2.exception.status_code, 400)
+        self.assertEqual(mutual_err2.exception.extra.get("code"), "mutual_invite_forbidden")
+
+        # Case 4: Legacy defense-in-depth (invited_by set on inviter without redemption row)
+        user_f, _ = _bound_user("MutualF", "mutual-f@example.com", t0 + 9)
+        user_g, _ = _bound_user("MutualG", "mutual-g@example.com", t0 + 10)
+        code_g = self.store.list_user_invite_codes(user_g["user_id"])["invite_code"]
+        with self.store._lock:
+            self.store._conn.execute(
+                "UPDATE users SET invited_by = ? WHERE user_id = ?",
+                (user_f["user_id"], user_g["user_id"]),
+            )
+            self.store._conn.commit()
+        with self.assertRaises(ac.AuthError) as legacy_err:
+            self.store.apply_invite_code(user_id=user_f["user_id"], code=code_g, current_ts=t0 + 11)
+        self.assertEqual(legacy_err.exception.extra.get("code"), "mutual_invite_forbidden")
+
+        # Case 5: _issue_invite_reward_vouchers_locked refuses to issue vouchers if reverse rewarded row exists
+        # (use D/E from Case 3: E already redeemed D's code, and D has not redeemed any code yet)
+        with self.store._lock:
+            cur = self.store._conn.execute(
+                "INSERT INTO invite_redemptions (code, inviter_user_id, invitee_user_id, created_at) VALUES (?, ?, ?, ?)",
+                (code_e, user_e["user_id"], user_d["user_id"], t0 + 12),
+            )
+            fake_red_id = int(cur.lastrowid)
+            blocked = self.store._issue_invite_reward_vouchers_locked(
+                redemption_id=fake_red_id,
+                invite_code=code_e,
+                inviter_uid=user_e["user_id"],
+                invitee_uid=user_d["user_id"],
+                current_ts=t0 + 12,
+            )
+            self.assertIsNone(blocked)
+            self.store._conn.execute("DELETE FROM invite_redemptions WHERE id = ?", (fake_red_id,))
+            self.store._conn.commit()
+
+        # Case 6: FastAPI POST /api/account/invites/apply returns HTTP 400 + mutual_invite_forbidden
+        import asyncio
+        import importlib
+        import types
+        from unittest.mock import patch
+
+        class _StubRequest:
+            def __init__(self, payload: dict):
+                self._payload = payload
+                self.headers = {"x-forwarded-for": "127.0.0.1"}
+                self.cookies = {}
+                self.client = types.SimpleNamespace(host="127.0.0.1")
+                self.url = types.SimpleNamespace(scheme="https", netloc="api.opencelst.cv", path="/api/account/invites/apply")
+                self.base_url = "https://api.opencelst.cv/"
+
+            async def json(self):
+                return self._payload
+
+        stubs: dict[str, Any] = {}
+        if "httpx" not in sys.modules:
+            httpx_mod = types.ModuleType("httpx")
+            httpx_mod.AsyncClient = object
+            stubs["httpx"] = httpx_mod
+        if importlib.util.find_spec("fastapi") is None:
+            fa = types.ModuleType("fastapi")
+            class _APIRouter:
+                def __init__(self, *a, **kw): pass
+                def _dec(self, *a, **kw): return lambda fn: fn
+                get = post = put = delete = _dec
+            fa.APIRouter = _APIRouter
+            fa.Depends = lambda dep=None: dep
+            fa.HTTPException = Exception
+            fa.Query = lambda default=None, **_kw: default
+            fa.Request = _StubRequest
+            fa.UploadFile = object
+            fa.File = lambda *a, **kw: None
+            stubs["fastapi"] = fa
+            fa_resp = types.ModuleType("fastapi.responses")
+            class _JSONResponse:
+                def __init__(self, content, status_code=200, headers=None):
+                    self.content = content
+                    self.status_code = status_code
+                    self.headers = dict(headers or {})
+                def set_cookie(self, *a, **kw): pass
+                def delete_cookie(self, *a, **kw): pass
+            class _FileResponse:
+                def __init__(self, *a, **kw): pass
+            fa_resp.JSONResponse = _JSONResponse
+            fa_resp.FileResponse = _FileResponse
+            stubs["fastapi.responses"] = fa_resp
+
+        prev_auth = sys.modules.pop("server.auth", None)
+        try:
+            with patch.dict(sys.modules, stubs):
+                auth_mod = importlib.import_module("server.auth")
+                auth_mod.reset_security_state_for_tests()
+                with patch.object(auth_mod, "get_store", return_value=self.store):
+                    resp = asyncio.run(
+                        auth_mod.account_apply_invite_code(
+                            _StubRequest({"code": code_e}),
+                            user={"user_id": user_d["user_id"]},
+                        )
+                    )
+                self.assertEqual(resp.status_code, 400)
+                if hasattr(resp, "content"):
+                    body = resp.content
+                else:
+                    body = json.loads(resp.body.decode("utf-8"))
+                self.assertEqual(body.get("code"), "mutual_invite_forbidden")
+                self.assertIn("互相填写邀请码", str(body.get("detail") or body.get("error") or ""))
+        finally:
+            if prev_auth is not None:
+                sys.modules["server.auth"] = prev_auth
+            else:
+                sys.modules.pop("server.auth", None)
+
     def test_online_feed_paper_allowed_and_mail_hooks_contracts(self) -> None:
         t0 = 1_760_000_000
         u = self.store.register_user(username="FeedUser", password="password1", current_ts=t0)

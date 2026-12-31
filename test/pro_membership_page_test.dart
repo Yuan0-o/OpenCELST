@@ -1003,4 +1003,258 @@ void main() {
     expect(find.text('Blocked Screen'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'ProMembershipPage reflects live single-plan override from /api/pro/plans in page and redeem dialog',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/auth/me') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'user': {
+              'user_id': '10000901',
+              'username': 'LiveSingle',
+              'email': 'single@example.com',
+              'avatar_initial': 'L',
+              'is_pro': false,
+              'pro_permanent': false,
+              'pro_status': 'free',
+              'created_at': 1760000000,
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.url.path == '/api/pro/plans') {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'config': {
+              'version': 5,
+              'headline': 'OpenCELST Premium',
+              'expired_subtitle': '原权益已到期，欢迎继续同行',
+              'letter_title': '春季方案更新',
+              'letter_paragraphs': ['全新单季权益已上线。'],
+              'letter_signature': 'OpenCELST 团队',
+              'letter_role': '开发者',
+              'redeem_notice': '当前方案：¥29 / 90 天有效期（除特殊说明外，会员天数可叠加）',
+              'plans': [
+                {
+                  'id': 'spring_90',
+                  'name': '春季季卡',
+                  'currency': '¥',
+                  'price': '29',
+                  'original_price': '45',
+                  'validity_label': '90 天有效期',
+                  'duration_days': 90,
+                  'billing_cycle': 'quarterly',
+                  'badge': '限时',
+                  'description': '可叠加',
+                  'recommended': true,
+                  'enabled': true,
+                  'sort_order': 0,
+                },
+              ],
+              'benefits': [
+                {
+                  'icon': 'sparkles',
+                  'title': 'AI 模拟卷畅练',
+                  'subtitle': '随时生成贴合考纲的新题',
+                },
+              ],
+              'contacts': [
+                {
+                  'icon': 'email',
+                  'title': '邮箱联系',
+                  'subtitle': 'vip@opencelst.cv',
+                  'copy_label': '邮箱',
+                  'copy_value': 'vip@opencelst.cv',
+                },
+              ],
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(jsonEncode({'ok': true}), 200);
+    });
+    final auth = AuthController(
+      apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+      client: mockClient,
+    );
+    addTearDown(auth.dispose);
+    await auth.refreshMe();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.darkTheme(),
+        home: ProMembershipPage(authController: auth),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('29'), findsOneWidget);
+    expect(find.text('¥45'), findsOneWidget);
+    expect(find.text('90 天有效期'), findsOneWidget);
+    expect(find.text('限时'), findsOneWidget);
+    expect(find.text('AI 模拟卷畅练'), findsOneWidget);
+    expect(find.text('vip@opencelst.cv'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('输入兑换码开通 Premium'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('输入兑换码开通 Premium'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('¥29 / 90 天有效期'), findsOneWidget);
+    expect(find.textContaining('vip@opencelst.cv'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final spec in const [
+    (label: 'dark mobile', isDark: true, size: Size(390, 844)),
+    (label: 'light mobile', isDark: false, size: Size(390, 844)),
+    (label: 'dark desktop', isDark: true, size: Size(1280, 800)),
+    (label: 'light desktop', isDark: false, size: Size(1280, 800)),
+  ]) {
+    testWidgets(
+        'ProMembershipPage renders selectable monthly/yearly plans from /api/pro/plans (${spec.label})',
+        (tester) async {
+      tester.view.physicalSize = spec.size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/api/auth/me') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'user': {
+                'user_id': '10000902',
+                'username': 'MultiPlanUser',
+                'email': 'multi@example.com',
+                'avatar_initial': 'M',
+                'is_pro': false,
+                'pro_permanent': false,
+                'pro_status': 'free',
+                'created_at': 1760000000,
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/pro/plans') {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'config': {
+                'version': 6,
+                'headline': 'OpenCELST Premium',
+                'expired_subtitle': '原权益已到期，欢迎继续同行',
+                'letter_title': '',
+                'letter_paragraphs': [],
+                'letter_signature': '',
+                'letter_role': '',
+                'redeem_notice': '',
+                'plans': [
+                  {
+                    'id': 'monthly',
+                    'name': '月度会员',
+                    'currency': '¥',
+                    'price': '15',
+                    'original_price': '',
+                    'validity_label': '30 天有效期',
+                    'duration_days': 30,
+                    'billing_cycle': 'monthly',
+                    'badge': '',
+                    'description': '按月灵活开通',
+                    'recommended': false,
+                    'enabled': true,
+                    'sort_order': 0,
+                  },
+                  {
+                    'id': 'yearly',
+                    'name': '年度会员',
+                    'currency': '¥',
+                    'price': '98',
+                    'original_price': '180',
+                    'validity_label': '365 天有效期',
+                    'duration_days': 365,
+                    'billing_cycle': 'yearly',
+                    'badge': '最划算',
+                    'description': '全年畅练',
+                    'recommended': true,
+                    'enabled': true,
+                    'sort_order': 1,
+                  },
+                ],
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
+      final auth = AuthController(
+        apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+        client: mockClient,
+      );
+      addTearDown(auth.dispose);
+      await auth.refreshMe();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: spec.isDark ? CelstColors.darkTheme() : CelstColors.theme(),
+          home: ProMembershipPage(authController: auth),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      expect(find.byKey(const ValueKey('pro-plan-card-monthly')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pro-plan-card-yearly')), findsOneWidget);
+      expect(find.text('月度会员'), findsOneWidget);
+      expect(find.text('年度会员'), findsOneWidget);
+      expect(find.text('15'), findsOneWidget);
+      expect(find.text('98'), findsOneWidget);
+      expect(find.text('¥180'), findsOneWidget);
+      expect(find.text('最划算'), findsOneWidget);
+
+      // Default selection is recommended yearly plan; switch to monthly by tap
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('pro-plan-card-monthly')),
+      );
+      await tester.tap(find.byKey(const ValueKey('pro-plan-card-monthly')));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('输入兑换码开通 Premium'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.ensureVisible(find.text('输入兑换码开通 Premium'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('输入兑换码开通 Premium'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('当前选择：月度会员 ¥15 / 30 天有效期'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

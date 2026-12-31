@@ -3555,6 +3555,7 @@ class AccountStore:
                     invitee_email_sent_at INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS idx_invite_redemptions_code ON invite_redemptions(code);
+                CREATE INDEX IF NOT EXISTS idx_invite_redemptions_pair ON invite_redemptions(inviter_user_id, invitee_user_id);
 
                 CREATE TABLE IF NOT EXISTS exam_records (
                     id TEXT PRIMARY KEY,
@@ -4553,6 +4554,17 @@ class AccountStore:
         ).fetchone()
         if not red_row or red_row["reward_issued_at"] is not None:
             return None
+        reciprocal_reward = self._conn.execute(
+            """
+            SELECT 1 FROM invite_redemptions
+            WHERE inviter_user_id = ? AND invitee_user_id = ?
+              AND reward_issued_at IS NOT NULL
+            LIMIT 1
+            """,
+            (str(invitee_uid), str(inviter_uid)),
+        ).fetchone()
+        if reciprocal_reward is not None:
+            return None
         inviter = self._conn.execute(
             "SELECT user_id, username, email, email_lower, banned_at FROM users WHERE user_id = ?",
             (str(inviter_uid),),
@@ -4707,6 +4719,22 @@ class AccountStore:
             inviter = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (inviter_uid,)).fetchone()
             if not inviter or not inviter["email_lower"] or inviter["banned_at"] is not None:
                 raise AuthError("邀请码当前不可用", status_code=400, extra={"code": "invite_unavailable"})
+            reciprocal = self._conn.execute(
+                """
+                SELECT 1 FROM invite_redemptions
+                WHERE inviter_user_id = ? AND invitee_user_id = ?
+                LIMIT 1
+                """,
+                (uid, inviter_uid),
+            ).fetchone()
+            if reciprocal is None and str(inviter["invited_by"] or "").strip() == uid:
+                reciprocal = (1,)
+            if reciprocal is not None:
+                raise AuthError(
+                    "对方已使用过你的邀请码，不能互相填写邀请码",
+                    status_code=400,
+                    extra={"code": "mutual_invite_forbidden"},
+                )
             cnt_row = self._conn.execute(
                 "SELECT COUNT(*) AS c FROM invite_redemptions WHERE code = ?", (clean_invite,)
             ).fetchone()

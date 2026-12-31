@@ -366,6 +366,21 @@ assert "announcement" in data, "announcement key missing: %r" % data
 print("[announcement local OK] active=%s" % bool(data.get("announcement")))
 PY
 
+  echo "Verifying local /api/pro/plans returns 200 with no-store header ..."
+  python3 - <<'PY'
+import json, urllib.request
+
+with urllib.request.urlopen("http://127.0.0.1:8000/api/pro/plans", timeout=5) as resp:
+    assert resp.status == 200, "pro/plans status=%s" % resp.status
+    cc = (resp.headers.get("Cache-Control") or "").lower()
+    assert "no-store" in cc, "pro/plans missing no-store Cache-Control: %r" % cc
+    data = json.loads(resp.read().decode("utf-8"))
+assert data.get("ok") is True, "pro/plans ok!=True: %r" % data
+plans = data.get("plans")
+assert isinstance(plans, list) and len(plans) >= 1, "pro/plans empty: %r" % data
+print("[pro/plans local OK] plans=%d" % len(plans))
+PY
+
   echo "Verifying local /api/network/cf-ips and /health cf_acceleration ..."
   python3 - <<'PY'
 import json, urllib.request

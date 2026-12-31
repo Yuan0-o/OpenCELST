@@ -601,6 +601,147 @@ def _cmd_list_themes() -> int:
     return 0
 
 
+def _apply_pro_plans_runtime_env() -> None:
+    """Sync PRO_PLANS_FILE from runtime env files when not explicitly set."""
+    if os.environ.get("PRO_PLANS_FILE"):
+        return
+    runtime_env = _load_runtime_env()
+    pf = runtime_env.get("PRO_PLANS_FILE", "").strip()
+    if pf:
+        os.environ["PRO_PLANS_FILE"] = pf
+
+
+def _pro_plans_store(explicit_file: Optional[str] = None):
+    from server import pro_plans_core
+
+    _apply_pro_plans_runtime_env()
+    return pro_plans_core.ProPlansStore(path=Path(explicit_file) if explicit_file else None)
+
+
+def _cmd_show_plans(args: argparse.Namespace) -> int:
+    import json
+
+    store = _pro_plans_store(getattr(args, "file", None))
+    payload = {
+        "file": str(store.path),
+        "has_override_file": store.path.is_file(),
+        "public_config": store.get_public(),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_list_plan_presets() -> int:
+    from server import pro_plans_core
+
+    print("=== 可用会员套餐预设（实时生效，无需发版或重启后端） ===")
+    for preset in pro_plans_core.list_pro_plan_presets():
+        summary = " / ".join(
+            f"{p['name']} {p['currency']}{p['price']} ({p['validity_label']})"
+            for p in preset["plans"]
+        )
+        print(f"  {preset['id']}  [{preset['plan_count']} 个套餐]  {summary}")
+    return 0
+
+
+def _cmd_set_plans(args: argparse.Namespace) -> int:
+    import json
+
+    store = _pro_plans_store(getattr(args, "plans_file", None))
+    patch: dict = {}
+    if getattr(args, "file", None):
+        src = Path(args.file)
+        if not src.is_file():
+            print(f"未找到套餐配置文件：{src}", file=sys.stderr)
+            return 1
+        loaded = json.loads(src.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            print("套餐配置 JSON 必须为对象", file=sys.stderr)
+            return 1
+        patch.update(loaded)
+    if getattr(args, "preset", None):
+        patch["preset"] = args.preset.strip()
+    if getattr(args, "headline", None) is not None:
+        patch["headline"] = args.headline.strip()
+    if getattr(args, "expired_subtitle", None) is not None:
+        patch["expired_subtitle"] = args.expired_subtitle.strip()
+    if getattr(args, "letter_title", None) is not None:
+        patch["letter_title"] = args.letter_title.strip()
+    if getattr(args, "redeem_notice", None) is not None:
+        patch["redeem_notice"] = args.redeem_notice.strip()
+    if getattr(args, "clear_letter", False):
+        patch["letter_title"] = ""
+        patch["letter_paragraphs"] = []
+    if not patch:
+        print("请提供 --preset、--file 或至少一个配置字段", file=sys.stderr)
+        return 1
+    try:
+        updated = store.update(patch)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+    print(f"已更新会员套餐配置（共 {len(updated['plans'])} 个套餐，v{updated['version']}）：{store.path}")
+    return 0
+
+
+def _cmd_upsert_plan(args: argparse.Namespace) -> int:
+    store = _pro_plans_store(getattr(args, "plans_file", None))
+    plan_data: dict = {"id": args.id.strip()}
+    if args.name is not None:
+        plan_data["name"] = args.name.strip()
+    if args.price is not None:
+        plan_data["price"] = args.price.strip()
+    if args.currency is not None:
+        plan_data["currency"] = args.currency.strip()
+    if args.original_price is not None:
+        plan_data["original_price"] = args.original_price.strip()
+    if args.validity is not None:
+        plan_data["validity_label"] = args.validity.strip()
+    if args.days is not None:
+        plan_data["duration_days"] = args.days
+    if args.cycle is not None:
+        plan_data["billing_cycle"] = args.cycle.strip().lower()
+    if args.badge is not None:
+        plan_data["badge"] = args.badge.strip()
+    if args.description is not None:
+        plan_data["description"] = args.description.strip()
+    if args.recommended:
+        plan_data["recommended"] = True
+    elif args.no_recommended:
+        plan_data["recommended"] = False
+    if args.enable:
+        plan_data["enabled"] = True
+    elif args.disable:
+        plan_data["enabled"] = False
+    if args.sort is not None:
+        plan_data["sort_order"] = args.sort
+    try:
+        updated = store.upsert_plan(plan_data)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+    print(f"已保存套餐 {args.id}（当前共 {len(updated['plans'])} 个套餐，v{updated['version']}）：{store.path}")
+    return 0
+
+
+def _cmd_delete_plan(args: argparse.Namespace) -> int:
+    store = _pro_plans_store(getattr(args, "plans_file", None))
+    try:
+        updated = store.delete_plan(args.id)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+    print(f"已删除套餐 {args.id}（剩余 {len(updated['plans'])} 个套餐，v{updated['version']}）：{store.path}")
+    return 0
+
+
+def _cmd_reset_plans(args: argparse.Namespace) -> int:
+    store = _pro_plans_store(getattr(args, "plans_file", None))
+    pub = store.reset()
+    print(f"已恢复默认会员套餐配置（共 {len(pub['plans'])} 个套餐）：{store.path}")
+    return 0
+
+
 def _cmd_clear_theme() -> int:
     from server import featured_theme_core
 
@@ -725,6 +866,53 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("show-theme", help="查看当前生效的限定主题配置")
     sub.add_parser("clear-theme", help="移除服务端限定主题覆盖文件")
 
+    p_show_plans = sub.add_parser("show-plans", help="查看当前生效的 Pro 会员套餐配置")
+    p_show_plans.add_argument("--file", default=None, help="pro_plans.json 路径覆盖")
+
+    sub.add_parser("list-plan-presets", help="列出内置会员套餐预设（如 season_2027 / monthly_yearly）")
+
+    p_set_plans = sub.add_parser("set-plans", help="切换预设或批量更新 Pro 会员套餐配置")
+    p_set_plans.add_argument("--plans-file", default=None, help="目标 pro_plans.json 路径覆盖")
+    p_set_plans.add_argument("--preset", default=None, help="切换内置预设（season_2027 / monthly_yearly）")
+    p_set_plans.add_argument("--file", default=None, help="从 JSON 文件导入配置")
+    p_set_plans.add_argument("--headline", default=None, help="页面主标题")
+    p_set_plans.add_argument("--expired-subtitle", default=None, help="到期提示副标题")
+    p_set_plans.add_argument("--letter-title", default=None, help="信件标题")
+    p_set_plans.add_argument("--redeem-notice", default=None, help="兑换弹窗提示文案（传空字符串自动按套餐生成）")
+    p_set_plans.add_argument("--clear-letter", action="store_true", help="隐藏信件段落区域")
+
+    p_upsert_plan = sub.add_parser("upsert-plan", help="新增或修改单个 Pro 会员套餐（实时推送客户端与 Web）")
+    p_upsert_plan.add_argument("--plans-file", default=None, help="目标 pro_plans.json 路径覆盖")
+    p_upsert_plan.add_argument("--id", required=True, help="套餐唯一 ID（如 monthly / quarterly / yearly）")
+    p_upsert_plan.add_argument("--name", default=None, help="套餐名称（如 月度会员）")
+    p_upsert_plan.add_argument("--price", default=None, help="售价（如 15 / 98）")
+    p_upsert_plan.add_argument("--currency", default=None, help="货币符号（默认 ¥）")
+    p_upsert_plan.add_argument("--original-price", default=None, help="划线原价（传空字符串清除）")
+    p_upsert_plan.add_argument("--validity", default=None, help="有效期文案（如 30 天有效期 / 有效期至 2027.3.31）")
+    p_upsert_plan.add_argument("--days", type=int, default=None, help="可选有效天数（1–3650）")
+    p_upsert_plan.add_argument(
+        "--cycle",
+        choices=["monthly", "quarterly", "yearly", "season", "lifetime", "custom"],
+        default=None,
+        help="计费周期类型",
+    )
+    p_upsert_plan.add_argument("--badge", default=None, help="右上角角标文案（如 最划算 / 省 16%）")
+    p_upsert_plan.add_argument("--description", default=None, help="套餐说明")
+    rec_grp = p_upsert_plan.add_mutually_exclusive_group()
+    rec_grp.add_argument("--recommended", action="store_true", help="标记为推荐套餐")
+    rec_grp.add_argument("--no-recommended", action="store_true", help="取消推荐标记")
+    en_grp = p_upsert_plan.add_mutually_exclusive_group()
+    en_grp.add_argument("--enable", action="store_true", help="启用套餐")
+    en_grp.add_argument("--disable", action="store_true", help="下线套餐")
+    p_upsert_plan.add_argument("--sort", type=int, default=None, help="排序权重（越小越靠前）")
+
+    p_del_plan = sub.add_parser("delete-plan", help="删除指定 ID 的 Pro 会员套餐")
+    p_del_plan.add_argument("--plans-file", default=None, help="目标 pro_plans.json 路径覆盖")
+    p_del_plan.add_argument("--id", required=True, help="要删除的套餐 ID")
+
+    p_reset_plans = sub.add_parser("reset-plans", help="移除覆盖文件，恢复默认会员套餐配置")
+    p_reset_plans.add_argument("--plans-file", default=None, help="目标 pro_plans.json 路径覆盖")
+
     return parser
 
 
@@ -739,6 +927,18 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_show_theme()
     if args.command == "clear-theme":
         return _cmd_clear_theme()
+    if args.command == "show-plans":
+        return _cmd_show_plans(args)
+    if args.command == "list-plan-presets":
+        return _cmd_list_plan_presets()
+    if args.command == "set-plans":
+        return _cmd_set_plans(args)
+    if args.command == "upsert-plan":
+        return _cmd_upsert_plan(args)
+    if args.command == "delete-plan":
+        return _cmd_delete_plan(args)
+    if args.command == "reset-plans":
+        return _cmd_reset_plans(args)
     db_path = _resolve_db_path(args.db)
     store = _open_store(db_path)
     try:
