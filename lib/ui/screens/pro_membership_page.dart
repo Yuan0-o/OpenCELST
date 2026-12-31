@@ -1907,6 +1907,94 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                       DateTime.now().millisecondsSinceEpoch ~/
                                           1000));
 
+                      final innerContent = Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: maxW),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (isPro) ...[
+                                _buildThankYouHero(p),
+                                const SizedBox(height: 26),
+                                _PremiumMembershipCard(
+                                  user: user,
+                                  isPermanent: isPermanent,
+                                  expiresAt: expiresAt,
+                                ),
+                                const SizedBox(height: 22),
+                                _buildBenefitSection(
+                                  p,
+                                  plansConfig,
+                                  isPro: true,
+                                ),
+                                const SizedBox(height: 28),
+                                const Spacer(),
+                                _buildBottomClosing(
+                                  context,
+                                  p,
+                                  plansConfig,
+                                  selectedPlan,
+                                  isPermanent: isPermanent,
+                                ),
+                              ] else ...[
+                                const SizedBox(height: 6),
+                                if (widget.reasonMessage != null &&
+                                    widget.reasonMessage!
+                                        .trim()
+                                        .isNotEmpty) ...[
+                                  _buildReasonBanner(
+                                    p,
+                                    widget.reasonMessage!.trim(),
+                                  ),
+                                  const SizedBox(height: 14),
+                                ],
+                                if (plansConfig.plans.length > 1)
+                                  _buildMultiPlanSection(
+                                    p,
+                                    plansConfig,
+                                    selectedPlan,
+                                    isExpired: isExpired,
+                                  )
+                                else
+                                  _buildNonProPitchCard(
+                                    p,
+                                    plansConfig,
+                                    selectedPlan,
+                                    isExpired: isExpired,
+                                  ),
+                                const SizedBox(height: 18),
+                                _buildBenefitSection(
+                                  p,
+                                  plansConfig,
+                                  isPro: false,
+                                ),
+                                const SizedBox(height: 18),
+                                _buildContactList(
+                                  context,
+                                  p,
+                                  plansConfig,
+                                ),
+                                const SizedBox(height: 20),
+                                _PremiumGoldButton(
+                                  label: '输入兑换码开通 Premium',
+                                  onPressed: () => showProRedeemDialog(
+                                    context,
+                                    widget.authController,
+                                    proPlansConfig: plansConfig,
+                                    selectedPlan: selectedPlan,
+                                  ),
+                                ),
+                                if (isExpired) ...[
+                                  const SizedBox(height: 10),
+                                  _buildRestorePurchaseButton(p),
+                                ],
+                              ],
+                            ],
+                          ),
+                        ),
+                      );
+
                       return ScrollConfiguration(
                         behavior: ScrollConfiguration.of(context)
                             .copyWith(scrollbars: false),
@@ -1920,98 +2008,14 @@ class _ProMembershipPageState extends State<ProMembershipPage>
                                 desktop ? 24 : 20,
                                 safeBottom + 20,
                               ),
-                              sliver: SliverFillRemaining(
-                                hasScrollBody: false,
-                                child: Align(
-                                  alignment: Alignment.topCenter,
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(maxWidth: maxW),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (isPro) ...[
-                                          _buildThankYouHero(p),
-                                          const SizedBox(height: 26),
-                                          _PremiumMembershipCard(
-                                            user: user,
-                                            isPermanent: isPermanent,
-                                            expiresAt: expiresAt,
-                                          ),
-                                          const SizedBox(height: 22),
-                                          _buildBenefitSection(
-                                            p,
-                                            plansConfig,
-                                            isPro: true,
-                                          ),
-                                          const SizedBox(height: 28),
-                                          const Spacer(),
-                                          _buildBottomClosing(
-                                            context,
-                                            p,
-                                            plansConfig,
-                                            selectedPlan,
-                                            isPermanent: isPermanent,
-                                          ),
-                                        ] else ...[
-                                          const SizedBox(height: 6),
-                                          if (widget.reasonMessage != null &&
-                                              widget.reasonMessage!
-                                                  .trim()
-                                                  .isNotEmpty) ...[
-                                            _buildReasonBanner(
-                                              p,
-                                              widget.reasonMessage!.trim(),
-                                            ),
-                                            const SizedBox(height: 14),
-                                          ],
-                                          if (plansConfig.plans.length > 1)
-                                            _buildMultiPlanSection(
-                                              p,
-                                              plansConfig,
-                                              selectedPlan,
-                                              isExpired: isExpired,
-                                            )
-                                          else
-                                            _buildNonProPitchCard(
-                                              p,
-                                              plansConfig,
-                                              selectedPlan,
-                                              isExpired: isExpired,
-                                            ),
-                                          const SizedBox(height: 18),
-                                          _buildBenefitSection(
-                                            p,
-                                            plansConfig,
-                                            isPro: false,
-                                          ),
-                                          const SizedBox(height: 18),
-                                          _buildContactList(
-                                            context,
-                                            p,
-                                            plansConfig,
-                                          ),
-                                          const SizedBox(height: 20),
-                                          _PremiumGoldButton(
-                                            label: '输入兑换码开通 Premium',
-                                            onPressed: () =>
-                                                showProRedeemDialog(
-                                              context,
-                                              widget.authController,
-                                              proPlansConfig: plansConfig,
-                                              selectedPlan: selectedPlan,
-                                            ),
-                                          ),
-                                          if (isExpired) ...[
-                                            const SizedBox(height: 10),
-                                            _buildRestorePurchaseButton(p),
-                                          ],
-                                        ],
-                                      ],
+                              sliver: isPro
+                                  ? SliverFillRemaining(
+                                      hasScrollBody: false,
+                                      child: innerContent,
+                                    )
+                                  : SliverToBoxAdapter(
+                                      child: innerContent,
                                     ),
-                                  ),
-                                ),
-                              ),
                             ),
                           ],
                         ),

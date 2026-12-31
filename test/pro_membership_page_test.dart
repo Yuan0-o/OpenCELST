@@ -1117,8 +1117,20 @@ void main() {
     await tester.tap(find.text('输入兑换码开通 Premium'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('¥29 / 90 天有效期'), findsOneWidget);
-    expect(find.textContaining('vip@opencelst.cv'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(CelstAlertDialog),
+        matching: find.textContaining('¥29 / 90 天有效期'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(CelstAlertDialog),
+        matching: find.textContaining('vip@opencelst.cv'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
