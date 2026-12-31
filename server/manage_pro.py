@@ -896,7 +896,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="计费周期类型",
     )
-    p_upsert_plan.add_argument("--badge", default=None, help="右上角角标文案（如 最划算 / 省 16%）")
+    p_upsert_plan.add_argument("--badge", default=None, help="右上角角标文案（如 最划算 / 省 16%%）")
     p_upsert_plan.add_argument("--description", default=None, help="套餐说明")
     rec_grp = p_upsert_plan.add_mutually_exclusive_group()
     rec_grp.add_argument("--recommended", action="store_true", help="标记为推荐套餐")
