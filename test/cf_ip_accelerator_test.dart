@@ -56,7 +56,7 @@ void main() {
         expect(CfIpValidator.isCloudflareIpv4(ip), isTrue, reason: ip);
       }
       const rejected = <String>[
-        '127.1.0.0',
+        '127.0.0.1',
         '10.1.0.0',
         '172.16.0.1',
         '192.168.1.1',

@@ -1988,7 +1988,7 @@ Woman：Got it, thanks.
         );
 
         WebSocketChannel loopbackFactory(Uri uri) => WebSocketChannel.connect(
-              uri.replace(scheme: 'ws', host: '127.1.0.0', port: server.port),
+              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
             );
 
         final evaluator = CelstEvaluator(
@@ -2270,7 +2270,7 @@ Woman：Got it, thanks.
 
       try {
         WebSocketChannel loopbackFactory(Uri uri) => WebSocketChannel.connect(
-              uri.replace(scheme: 'ws', host: '127.1.0.0', port: server.port),
+              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
             );
         final ise = XfIseClient(channelFactory: loopbackFactory);
         final iat = XfIatClient(channelFactory: loopbackFactory);
@@ -2412,7 +2412,7 @@ Woman：Got it, thanks.
           pool,
           iseClient: XfIseClient(
             channelFactory: (uri) => WebSocketChannel.connect(
-              uri.replace(scheme: 'ws', host: '127.1.0.0', port: server.port),
+              uri.replace(scheme: 'ws', host: '127.0.0.1', port: server.port),
             ),
           ),
         );
@@ -4925,8 +4925,8 @@ Welcome to CELST.
       current = 'ftp://api.opencelst.cv';
       expect(auth.apiBaseUrl, 'https://api.opencelst.cv');
 
-      current = 'http://127.1.0.0:8000/';
-      expect(auth.apiBaseUrl, 'http://127.1.0.0:8000');
+      current = 'http://127.0.0.1:8000/';
+      expect(auth.apiBaseUrl, 'http://127.0.0.1:8000');
     });
 
     test('resolveAvatarUrl upgrades http and relative paths safely', () {
@@ -4943,7 +4943,7 @@ Welcome to CELST.
         'https://api.opencelst.cv/api/account/avatar/12345678?v=2',
       );
       expect(
-        auth.resolveAvatarUrl('http://127.1.0.0:8000/api/account/avatar/12345678?v=3'),
+        auth.resolveAvatarUrl('http://127.0.0.1:8000/api/account/avatar/12345678?v=3'),
         'https://api.opencelst.cv/api/account/avatar/12345678?v=3',
       );
       expect(auth.resolveAvatarUrl(''), isNull);
