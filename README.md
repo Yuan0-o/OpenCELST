@@ -14,7 +14,7 @@
   <a href="https://opencelst.cv/download">下载客户端</a>
 </p>
 
-**OpenCELST**是一个面向广东高考英语听说考试考生的，开源的人机对话模拟与日常听说训练项目，基于 **MIT License** 开源。本项目为独立运作的**非公益项目**，不属于免费公益服务：云端服务器、语音评测与大模型 API 调用、带宽及持续维护均存在实际运行成本，OpenCELST Premium 服务用于支持系统稳定运转与长期维护（官方亦会不定时发放兑换码活动）。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / MacOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
+**OpenCELST**是一个面向广东高考英语听说考试考生的，开源的人机对话模拟与日常听说训练项目，接入与高考同源科大讯飞语音评测,提供模 拟评分参考。基于 **MIT License** 开源。本项目为独立运作的**非公益项目**，不属于免费公益服务：云端服务器、语音评测与大模型 API 调用、带宽及持续维护均存在实际运行成本，OpenCELST Premium 服务用于支持系统稳定运转与长期维护（官方亦会不定时发放兑换码活动）。项目采用 **Flutter** 单代码库构建，跨 **Web / Android / iOS / Windows / MacOS / Linux** 全平台运行，配合 **GitHub Actions** 云端自动构建发布与 **Python AI 出卷配音工具链**，无需在本地安装重型编译器。
 
 ---
 
