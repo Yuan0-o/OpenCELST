@@ -374,6 +374,12 @@ server {
         self.assertIn("auth_request off;", snip)
         self.assertIn('Cloudflare-CDN-Cache-Control "no-store" always;', snip)
         self.assertIn("proxy_pass http://127.0.0.1:8000/internal/ip-blacklist-check;", snip)
+        self.assertIn('proxy_set_header X-Forwarded-For "";', snip)
+        self.assertIn('proxy_set_header Forwarded "";', snip)
+        self.assertIn("proxy_set_header X-Client-CF-IP $http_cf_connecting_ip;", snip)
+        self.assertIn("proxy_set_header X-Client-XFF $http_x_forwarded_for;", snip)
+        self.assertIn("proxy_set_header X-Client-Real-IP $remote_addr;", snip)
+        self.assertNotIn("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;", snip)
         self.assertIn("support@opencelst.cv", snip)
         # Ensure single-quoted return 403 payload contains no stray single quotes inside HTML
         ret_start = snip.index("return 403 '") + len("return 403 '")

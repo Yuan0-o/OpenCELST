@@ -112,9 +112,14 @@ location = /_opencelst_ip_check {
     proxy_pass http://127.0.0.1:8000/internal/ip-blacklist-check;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
+    # Clear forwarding headers so Uvicorn ProxyHeadersMiddleware keeps client.host == 127.0.0.1
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header Forwarded "";
     proxy_set_header X-Original-URI $request_uri;
+    proxy_set_header X-Client-CF-IP $http_cf_connecting_ip;
+    proxy_set_header X-Client-XFF $http_x_forwarded_for;
+    proxy_set_header X-Client-Real-IP $remote_addr;
     proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_connect_timeout 500ms;
     proxy_read_timeout 1s;

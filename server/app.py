@@ -290,8 +290,11 @@ async def _internal_ip_blacklist_check(request: Request):
         return Response(status_code=204, headers=_NO_CACHE_HEADERS)
     h = request.headers
     target_ip = (
-        (h.get("cf-connecting-ip") or "").strip()
+        (h.get("x-client-cf-ip") or "").strip()
+        or (h.get("cf-connecting-ip") or "").strip()
+        or (h.get("x-client-xff") or "").split(",")[0].strip()
         or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (h.get("x-client-real-ip") or "").strip()
         or (h.get("x-real-ip") or "").strip()
     )
     if not target_ip or target_ip in ("127.0.0.1", "::1", "localhost"):
