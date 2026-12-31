@@ -169,7 +169,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   HomeTab _activeTab = HomeTab.home;
   bool _returnToAssistantOnRootBack = false;
-  ExamSection _trainingSection = ExamSection.partA;
   int _historyActivationSeq = 0;
   DateTime? _lastBackPressAt;
   final Map<ExamSection, List<OnlinePaperEntry>> _sectionAiEntries = {
@@ -1832,7 +1831,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     final target =
         section.isSectionTraining ? section : ExamSection.partA;
-    _trainingSection = target;
     widget.onTrackReturnTab?.call(returnTab);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
