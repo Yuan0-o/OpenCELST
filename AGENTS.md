@@ -19,7 +19,7 @@
 - Maintain a **single** rolling `preview` GitHub Release (`tag: preview`, `--prerelease`) for all Alpha builds, where new builds replace old builds and update the `preview` tag ref. Pushing to `main` automatically deploys Web/VPS and updates `preview`.
 - Client in-app auto-update is locked to the **single** `preview` channel (no in-app channel switcher; no `Alpha 版` badge in AboutScreen).
 - All installer download entry points (website `opencelst.cv/download`, `/api/community/release`, and client in-app auto-update) use China mirror acceleration first (R2 public mirror or VPS `/releases/` / `/api/community/release/download/`) with GitHub Releases as automatic fallback.
-- Each stable version gets its own dedicated official GitHub Release (`tag: vX.Y.Z`, non-prerelease, marked `--latest`), triggered via `workflow_dispatch` (`channel=stable`, `version=X.Y.Z`) or pushing tag `vX.Y.Z`. Website downloads (`opencelst.cv/download`) only pull the latest stable release.
+- Each stable version gets its own dedicated official GitHub Release (`tag: vX.Y.Z`, non-prerelease, marked `--latest`), triggered via `workflow_dispatch` (`channel=stable`, `version=X.Y.Z`) or pushing tag `vX.Y.Z`. Website downloads (`opencelst.cv/download`) pull whichever channel has the newer build (preview/alpha while ahead; stable only once a stable release overtakes it).
 - Keep the existing `0.0.1` (`latest`) GitHub Release untouched until the user confirms `1.0.0` is released and requests deleting it.
 - `README.md` 严禁写入任何 `v` 字头版本或具体应用/格式版本号（如 Schema 版本号、发布标签模板或具体版本数字）；仅保留必要的上游接口路径与运行环境要求。
 - Standardized paper package extension is plain `.zip` — never reintroduce legacy double-extension filenames or references anywhere in the repo.

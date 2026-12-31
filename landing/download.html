@@ -788,7 +788,7 @@ function pickLatestStableRelease(list){
   if (!stable.length) return null;
   return stable.filter(hasPlatformAsset)[0] || stable[0];
 }
-var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 4;
+var RELEASE_CACHE_KEY = 'oc-release', RELEASE_CACHE_VER = 5;
 var MIRROR_API_BASE = 'https://api.opencelst.cv';
 async function loadRelease(){
   if (Q.get('offline') === '1') return { fallback:true };
@@ -796,22 +796,33 @@ async function loadRelease(){
   if (!nocache) {
     try {
       var raw = JSON.parse(localStorage.getItem(RELEASE_CACHE_KEY) || 'null');
-      if (raw && raw.v === RELEASE_CACHE_VER && raw.data && isStableRelease(raw.data)) cache = raw;
+      if (raw && raw.v === RELEASE_CACHE_VER && raw.data) cache = raw;
     } catch (e) {}
   }
   if (cache && cache.data && Date.now() - cache.t < 600000) return { data:cache.data };
   var ctl = new AbortController(), to = setTimeout(function(){ ctl.abort(); }, 8000);
   try {
     // 1) Primary: China mirror API (R2 / VPS mirror URLs + GitHub fallback URLs)
+    // Serve whichever channel has the newer build: preview (alpha) while it
+    // is ahead, stable once a stable release overtakes it.
     try {
-      var mr = await fetch(MIRROR_API_BASE + '/api/community/release?channel=stable' + (nocache ? '&force=1' : ''), {
-        headers:{ Accept:'application/json' }, signal:ctl.signal
-      });
-      if (mr.ok) {
+      var fetchChannel = async function(channel){
+        var mr = await fetch(MIRROR_API_BASE + '/api/community/release?channel=' + channel + (nocache ? '&force=1' : ''), {
+          headers:{ Accept:'application/json' }, signal:ctl.signal
+        });
+        if (!mr.ok) return null;
         var md = await mr.json();
-        if (md && md.ok && Array.isArray(md.assets_list) && md.assets_list.length && isStableRelease({
-          tag_name: md.tag_name, name: md.name, draft: false, prerelease: false
-        })) {
+        return (md && md.ok && Array.isArray(md.assets_list) && md.assets_list.length) ? md : null;
+      };
+      var channels = await Promise.all([
+        fetchChannel('stable').catch(function(){ return null; }),
+        fetchChannel('preview').catch(function(){ return null; })
+      ]);
+      var md = channels.filter(Boolean).sort(function(a, b){
+        return (Number(b.build_number) || 0) - (Number(a.build_number) || 0);
+      })[0] || null;
+      if (md) {
+        {
           var mData = {
             name: md.name || '', tag_name: md.tag_name || '', html_url: md.release_url || ('https://github.com/' + REPO + '/releases/latest'),
             draft: false, prerelease: false, published_at: md.published_at || '',
@@ -833,21 +844,18 @@ async function loadRelease(){
     // 2) Fallback: GitHub API directly
     var h = { Accept:'application/vnd.github+json' };
     if (cache && cache.etag) h['If-None-Match'] = cache.etag;
-    var r = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', { headers:h, signal:ctl.signal });
+    var r = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=30', { headers:h, signal:ctl.signal });
     if (r.status === 304 && cache) { cache.t = Date.now(); try { localStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cache)); } catch (e) {} return { data:cache.data }; }
-    var j = null, etag = null;
-    if (r.ok) {
-      var cand = await r.json();
-      if (isStableRelease(cand)) { j = cand; etag = r.headers.get('ETag'); }
-    } else if (r.status !== 404) {
-      throw new Error('HTTP ' + r.status);
-    }
-    if (!j) {
-      var r2 = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=30', { headers:{ Accept:'application/vnd.github+json' }, signal:ctl.signal });
-      if (!r2.ok) throw new Error('HTTP ' + r2.status);
-      j = pickLatestStableRelease(await r2.json());
-      if (!j) throw new Error('No stable release');
-    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var etag = r.headers.get('ETag');
+    // Newest app release by publish time (preview while ahead, stable after),
+    // excluding the media archive prerelease.
+    var j = (await r.json()).filter(function(rel){
+      return rel && !rel.draft && !/^media-/.test(String(rel.tag_name || '')) && hasPlatformAsset(rel);
+    }).sort(function(a, b){
+      return String(b.published_at || '').localeCompare(String(a.published_at || ''));
+    })[0] || null;
+    if (!j) throw new Error('No release');
     var data = { name:j.name, tag_name:j.tag_name, html_url:j.html_url, draft:false, prerelease:false, published_at:j.published_at,
       updated_at:j.updated_at || '', created_at:j.created_at || '', released_at:effectiveReleaseTime(j),
       assets:(j.assets || []).map(function(a){
