@@ -1114,7 +1114,7 @@ jobs:
 
           python3 tools/verify_upgrade_compat.py linux \
             --appdir "$WORK/new-work/squashfs-root" \
-            "${PREV_ARGS[@]}" \
+            ${PREV_ARGS[@]+"${PREV_ARGS[@]}"} \
             --expected-app-id "${{ env.APP_ID }}" \
             --expected-version "${{ needs.lint-and-test.outputs.app_version }}" \
             --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
@@ -1207,7 +1207,7 @@ jobs:
 
           python3 tools/verify_upgrade_compat.py ios \
             --ipa build/ios/ipa/OpenCELST-iOS-unsigned.ipa \
-            "${PREV_ARGS[@]}" \
+            ${PREV_ARGS[@]+"${PREV_ARGS[@]}"} \
             --expected-app-id "${{ env.APP_ID }}" \
             --expected-version "${{ needs.lint-and-test.outputs.app_version }}" \
             --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
@@ -1308,7 +1308,7 @@ jobs:
 
           python3 tools/verify_upgrade_compat.py macos \
             --app "$UPGRADE_DIR/OpenCELST.app" \
-            "${PREV_ARGS[@]}" \
+            ${PREV_ARGS[@]+"${PREV_ARGS[@]}"} \
             --expected-app-id "${{ env.APP_ID }}" \
             --expected-version "${{ needs.lint-and-test.outputs.app_version }}" \
             --expected-build-number "${{ needs.lint-and-test.outputs.build_number }}"
