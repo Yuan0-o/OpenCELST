@@ -3919,10 +3919,10 @@ void main() {
             jsonEncode({
               'ok': true,
               'channel': 'preview',
-              'version': hasUpdate ? '0.0.2' : '1.0.0',
+              'version': hasUpdate ? '1.0.1' : '1.0.0',
               'build_number': hasUpdate ? 12 : 1,
               'tag_name': 'preview',
-              'name': hasUpdate ? 'OpenCELST v0.0.2' : 'OpenCELST v1.0.0',
+              'name': hasUpdate ? 'OpenCELST v1.0.1' : 'OpenCELST v1.0.0',
               'published_at': '2026-12-27T08:00:00Z',
               'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/preview',
               'download_page_url': 'https://opencelst.cv/download',
