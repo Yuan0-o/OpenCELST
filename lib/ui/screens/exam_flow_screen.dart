@@ -574,8 +574,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
     final audibleMs =
         now.difference(mark.$2).inMilliseconds - pausedOverlapMs;
-    final cappedMs = audibleMs.clamp(0, math.max(0, graceMs));
-    return (exactMs - cappedMs).clamp(math.min(1000, exactMs), exactMs);
+    final cappedMs = audibleMs.clamp(0, math.max(0, graceMs)).toInt();
+    return (exactMs - cappedMs)
+        .clamp(math.min(1000, exactMs), exactMs)
+        .toInt();
   }
 
   void _setPaused(bool nextPaused, {bool force = false}) {
