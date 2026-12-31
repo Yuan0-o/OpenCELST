@@ -92,6 +92,10 @@ class ExamStartConfig {
 class HomeScreen extends StatefulWidget {
   static const Key mobilePaperCardKey = Key('home-mobile-paper-card');
   static const Key difficultyDescriptionKey = Key('ai-difficulty-description');
+  static const Key desktopLeftColumnKey = Key('home-desktop-left-column');
+  static const Key desktopRightCardKey = Key('home-desktop-right-card');
+  static const Key desktopSelectedOverviewCardKey =
+      Key('home-desktop-selected-overview-card');
 
   final XfKeyPool keyPool;
   final PaperRepository paperRepository;
@@ -2095,12 +2099,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildDesktopBody() {
     final p = CelstColors.of(context);
-    const items = [
-      ('Part A', '模仿朗读', '20分'),
-      ('Part B', '角色扮演', '16分'),
-      ('Part C', '故事复述', '24分'),
-    ];
-    final listHeight = (MediaQuery.sizeOf(context).height - 460.0).clamp(160.0, 300.0);
+    final listHeight =
+        (MediaQuery.sizeOf(context).height - 460.0).clamp(246.0, 300.0);
 
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -2139,121 +2139,32 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: IosSpacing.s16),
               _buildBackgroundJobsBanner(),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: GlassSurface(
-                      material: GlassMaterial.regular,
-                      shape: CelstShape.squircle(
-                        IosRadius.lg,
-                        side: BorderSide(color: p.borderSubtle, width: 0.7),
-                      ),
-                      backdrop: false,
-                      sheen: false,
-                      elevated: false,
-                      padding: const EdgeInsets.all(IosSpacing.s24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '考试结构',
-                            style: IosText.headline(color: p.label),
-                          ),
-                          const SizedBox(height: IosSpacing.s12),
-                          ...List.generate(items.length, (i) {
-                            final (code, name, score) = items[i];
-                            return Column(
-                              children: [
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 11),
-                                  child: Row(
-                                    children: [
-                                      CelstPillBadge(
-                                        label: code,
-                                        color: p.accentDark,
-                                        backgroundColor: p.accentSoft,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 9,
-                                          vertical: 4,
-                                        ),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                      const SizedBox(width: 14),
-                                      Expanded(
-                                        child: Text(
-                                          name,
-                                          style: IosText.subheadline(
-                                                  color: p.label)
-                                              .copyWith(
-                                                  fontWeight: FontWeight.w600),
-                                        ),
-                                      ),
-                                      Text(
-                                        score,
-                                        style: IosText.subheadline(
-                                                color: p.secondaryLabel)
-                                            .copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          fontFeatures: IosText.tabular,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (i < items.length - 1)
-                                  Divider(
-                                    height: 0.5,
-                                    thickness: 0.5,
-                                    color: p.separator,
-                                  ),
-                              ],
-                            );
-                          }),
-                          const SizedBox(height: 18),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: IosSpacing.s12,
-                              vertical: 10,
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: KeyedSubtree(
+                        key: HomeScreen.desktopLeftColumnKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildDesktopStructureCard(p),
+                            const SizedBox(height: IosSpacing.s16),
+                            Expanded(
+                              child: _buildDesktopSelectedOverviewCard(p),
                             ),
-                            decoration: CelstShape.squircleDecoration(
-                              radius: IosRadius.sm,
-                              color: p.tertiaryFill,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '卷面 60 分',
-                                  style: IosText.footnote(color: p.textBody)
-                                      .copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    fontFeatures: IosText.tabular,
-                                  ),
-                                ),
-                                Text(
-                                  '折算 20 分',
-                                  style: IosText.footnote(color: p.accentDark)
-                                      .copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    fontFeatures: IosText.tabular,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: IosSpacing.s24),
-                  Expanded(
-                    flex: 7,
-                    child: GlassSurface(
+                    const SizedBox(width: IosSpacing.s24),
+                    Expanded(
+                      flex: 7,
+                      child: KeyedSubtree(
+                        key: HomeScreen.desktopRightCardKey,
+                        child: GlassSurface(
                       material: GlassMaterial.regular,
                       shape: CelstShape.squircle(
                         IosRadius.lg,
@@ -2409,7 +2320,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     final entries = _filteredOnlinePapers;
                                     if (entries.isEmpty) {
                                       return SizedBox(
-                                        height: 120,
+                                        height: listHeight,
                                         child: Center(
                                           child: Text(
                                             '正在加载真题题库...',
@@ -2492,8 +2403,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                       ),
                     ),
+                    ),
                   ),
                 ],
+                ),
               ),
               SectionTrainingEmbeddedSection(
                 catalogPapers: _onlinePapers
@@ -2513,6 +2426,370 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
       ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopStructureCard(CelstPalette p) {
+    final items = <(String, String, String, Color, Color)>[
+      ('Part A', '模仿朗读', '20分', p.greenText, p.greenBg),
+      (
+        'Part B',
+        '角色扮演',
+        '16分',
+        p.indigo,
+        p.indigo.withValues(alpha: p.isDark ? 0.22 : 0.12),
+      ),
+      ('Part C', '故事复述', '24分', p.orangeText, p.orangeBg),
+    ];
+    return GlassSurface(
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.7),
+      ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.all(IosSpacing.s20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '考试结构',
+                  style: IosText.headline(color: p.label),
+                ),
+              ),
+              CelstPillBadge(
+                label: '全程约 20 分钟',
+                color: p.secondaryLabel,
+                backgroundColor: p.tertiaryFill,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ],
+          ),
+          const SizedBox(height: IosSpacing.s12),
+          Row(
+            children: [
+              Expanded(
+                flex: 20,
+                child: Container(
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: p.green,
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                  ),
+                ),
+              ),
+              const SizedBox(width: IosSpacing.s4),
+              Expanded(
+                flex: 16,
+                child: Container(
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: p.indigo,
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                  ),
+                ),
+              ),
+              const SizedBox(width: IosSpacing.s4),
+              Expanded(
+                flex: 24,
+                child: Container(
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: p.orange,
+                    borderRadius: BorderRadius.circular(IosRadius.capsule),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: IosSpacing.s8),
+          ...List.generate(items.length, (i) {
+            final (code, name, score, badgeFg, badgeBg) = items[i];
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      CelstPillBadge(
+                        label: code,
+                        color: badgeFg,
+                        backgroundColor: badgeBg,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          name,
+                          style: IosText.subheadline(color: p.label)
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        score,
+                        style: IosText.subheadline(color: p.secondaryLabel)
+                            .copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: IosText.tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (i < items.length - 1)
+                  Divider(
+                    height: 0.5,
+                    thickness: 0.5,
+                    color: p.separator,
+                  ),
+              ],
+            );
+          }),
+          const SizedBox(height: IosSpacing.s12),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: IosSpacing.s12,
+              vertical: 10,
+            ),
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.sm,
+              color: p.tertiaryFill,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '卷面 60 分',
+                  style: IosText.footnote(color: p.textBody).copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: IosText.tabular,
+                  ),
+                ),
+                Text(
+                  '折算 20 分',
+                  style: IosText.footnote(color: p.accentDark).copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: IosText.tabular,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopSelectedOverviewCard(CelstPalette p) {
+    final ready = _selectedPaper != null && !_loadingPaper;
+    final online = _selectedOnline;
+    final paperTitle =
+        _selectedPaper?.title ?? online?.title ?? '正在加载内置真题...';
+    final isLocal = online != null && online.url.startsWith('local://');
+    final isReal = online != null && _isRealPaper(online);
+    final sourceIcon = isLocal
+        ? Icons.auto_awesome_outlined
+        : (isReal || online == null
+            ? Icons.menu_book_outlined
+            : Icons.cloud_outlined);
+    final badgeLabel = online != null ? _badgeLabelFor(online) : '真题';
+    final topicText = (online?.topic?.trim().isNotEmpty == true)
+        ? online!.topic!.trim()
+        : (_selectedPaper?.sourceLabel?.trim().isNotEmpty == true
+            ? _selectedPaper!.sourceLabel!.trim()
+            : '广东高考英语听说标准卷');
+    final bankCountValue =
+        _onlinePapers.isNotEmpty ? '${_onlinePapers.length} 套' : '--';
+    final hasYears = _availableYears.isNotEmpty;
+    final spanValue = hasYears ? '${_availableYears.length} 年' : '3 大项';
+    final spanLabel = hasYears ? '真题年份' : '考试板块';
+
+    return GlassSurface(
+      key: HomeScreen.desktopSelectedOverviewCardKey,
+      material: GlassMaterial.regular,
+      shape: CelstShape.squircle(
+        IosRadius.lg,
+        side: BorderSide(color: p.borderSubtle, width: 0.7),
+      ),
+      backdrop: false,
+      sheen: false,
+      elevated: false,
+      padding: const EdgeInsets.all(IosSpacing.s20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '当前试卷',
+                  style: IosText.headline(color: p.label),
+                ),
+              ),
+              CelstPillBadge(
+                label: ready ? '已就绪' : '加载中',
+                color: ready ? p.greenText : p.accentDark,
+                backgroundColor: ready ? p.greenBg : p.accentSoft,
+                borderColor: ready ? p.greenBorder : p.accentBorder,
+                leading: ready
+                    ? Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: p.green,
+                          shape: BoxShape.circle,
+                        ),
+                      )
+                    : null,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ],
+          ),
+          const SizedBox(height: IosSpacing.s12),
+          const Spacer(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: CelstShape.squircleDecoration(
+              radius: IosRadius.sm,
+              color: p.secondaryFill,
+              side: BorderSide(color: p.borderSubtle, width: 0.5),
+            ),
+            child: Row(
+              children: [
+                Icon(sourceIcon, size: 18, color: p.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        paperTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.subheadline(color: p.label)
+                            .copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: IosSpacing.s4),
+                      Row(
+                        children: [
+                          CelstPillBadge(
+                            label: badgeLabel,
+                            color: isReal || online == null
+                                ? p.accentDark
+                                : p.secondaryLabel,
+                            backgroundColor:
+                                isReal || online == null ? p.accentSoft : p.fill,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              topicText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: IosText.caption1(color: p.secondaryLabel),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: IosSpacing.s12),
+          const Spacer(),
+          Row(
+            children: [
+              _buildDesktopOverviewMetricTile(
+                p,
+                value: bankCountValue,
+                label: '题库收录',
+              ),
+              const SizedBox(width: IosSpacing.s8),
+              _buildDesktopOverviewMetricTile(
+                p,
+                value: spanValue,
+                label: spanLabel,
+              ),
+              const SizedBox(width: IosSpacing.s8),
+              _buildDesktopOverviewMetricTile(
+                p,
+                value: '实时评分',
+                label: '听说评测',
+                valueColor: p.accentDark,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopOverviewMetricTile(
+    CelstPalette p, {
+    required String value,
+    required String label,
+    Color? valueColor,
+  }) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: IosSpacing.s8,
+          vertical: 10,
+        ),
+        decoration: CelstShape.squircleDecoration(
+          radius: IosRadius.sm,
+          color: p.tertiaryFill,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: IosText.subheadline(color: valueColor ?? p.label)
+                    .copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: IosText.tabular,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: IosText.caption2(color: p.secondaryLabel)
+                  .copyWith(fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
       ),
     );
   }
