@@ -51,7 +51,15 @@ void main() {
       expect(find.text('同意协议，进入首页'), findsOneWidget);
 
       // Must NOT leak risk-control thresholds or internals
-      for (final forbidden in ('白名单', '黑名单', '风控', '4 个', '4 台', '7 个', '8 个')) {
+      for (final forbidden in const [
+        '白名单',
+        '黑名单',
+        '风控',
+        '4 个',
+        '4 台',
+        '7 个',
+        '8 个',
+      ]) {
         expect(
           find.textContaining(forbidden),
           findsNothing,
