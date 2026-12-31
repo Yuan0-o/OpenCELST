@@ -604,7 +604,7 @@ async def _fetch_vimeo_candidates(
                         headers = {
                             "Authorization": f"Bearer {token}",
                             "Accept": "application/vnd.vimeo.*+json;version=3.4",
-                            "User-Agent": "OpenCELST/0.0.1 (+https://opencelst.cv)",
+                            "User-Agent": "OpenCELST/1.0.0 (+https://opencelst.cv)",
                         }
                         try:
                             r = await client.get(
@@ -2579,7 +2579,7 @@ async def _fetch_wikimedia_video_candidates(
     """免 Key 兜底：仅检索 Wikimedia Commons 横屏高清 WebM/MP4 视频，绝不使用静态图片。"""
     if httpx is None:
         return []
-    headers = {"User-Agent": "OpenCELST/0.0.1 (https://opencelst.cv)"}
+    headers = {"User-Agent": "OpenCELST/1.0.0 (https://opencelst.cv)"}
     cleaned_query = (query or "").strip()
     if not cleaned_query:
         return []
