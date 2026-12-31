@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Protocol
@@ -955,6 +956,35 @@ def _configured_risk_asns(env: Mapping[str, str]) -> frozenset[str]:
     return frozenset(p.strip().lstrip("ASas") for p in re.split(r"[,;\s]+", raw) if p.strip())
 
 
+def _configured_allow_asns(env: Mapping[str, str]) -> frozenset[str]:
+    raw = str(env.get("AUTH_RISK_ALLOW_ASN_LIST", "") or "").strip()
+    if not raw or raw.lower() in ("none", "off", "0", "false"):
+        return frozenset()
+    return frozenset(p.strip().lstrip("ASas") for p in re.split(r"[,;\s]+", raw) if p.strip())
+
+
+def _normalize_asn_items(items: Optional[Iterable[str]]) -> set[str]:
+    if not items:
+        return set()
+    out: set[str] = set()
+    for raw in items:
+        s = str(raw or "").strip().lstrip("ASas").strip()
+        if s and s.isdigit():
+            out.add(s)
+    return out
+
+
+def _merge_csv(base_raw: str, extra: Optional[Iterable[str]]) -> str:
+    parts = [p.strip() for p in re.split(r"[,;\s]+", str(base_raw or "").strip()) if p.strip()]
+    seen = set(parts)
+    for item in extra or ():
+        s = str(item or "").strip()
+        if s and s not in seen:
+            parts.append(s)
+            seen.add(s)
+    return ",".join(parts)
+
+
 def _safe_int(raw: Any, default: int) -> int:
     try:
         return int(str(raw).strip())
@@ -1186,8 +1216,58 @@ class AuthRiskEngine:
         now: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         external_risk: Optional[bool] = None,
+        ip_whitelisted: bool = False,
+        user_whitelisted: bool = False,
+        extra_allow_ips: Optional[Iterable[str]] = None,
+        extra_block_ips: Optional[Iterable[str]] = None,
+        extra_allow_asns: Optional[Iterable[str]] = None,
+        extra_block_asns: Optional[Iterable[str]] = None,
     ) -> RiskAssessment:
-        cfg = os.environ if env is None else env
+        base_cfg = os.environ if env is None else env
+        norm_scene = _normalize_purpose(scene)
+        ip_obj = _parse_ip(ip)
+
+        if ip_whitelisted or user_whitelisted:
+            req_hv = norm_scene == "register"
+            return RiskAssessment(
+                score=0,
+                level="low",
+                require_human_verify=req_hv,
+                reasons=(),
+                is_risk_ip=False,
+                is_behavioral_anomaly=False,
+                summary="注册前请完成人机验证和 4 位图形验证码" if req_hv else "",
+            )
+
+        eff_cfg: dict[str, str] = dict(base_cfg)
+        allow_cidr_file = str(eff_cfg.get("AUTH_RISK_ALLOW_CIDR_FILE", "") or "").strip()
+        allow_cidr_hit = bool(
+            allow_cidr_file
+            and ip_obj is not None
+            and _ip_in_networks(ip_obj, self._load_cidr_file(allow_cidr_file))
+        )
+        allow_extras: list[str] = [str(x).strip() for x in (extra_allow_ips or ()) if str(x).strip()]
+        if allow_cidr_hit and ip_obj is not None:
+            allow_extras.append(str(ip_obj))
+        if allow_extras:
+            eff_cfg["AUTH_RISK_IP_ALLOWLIST"] = _merge_csv(
+                eff_cfg.get("AUTH_RISK_IP_ALLOWLIST", ""),
+                allow_extras,
+            )
+        if extra_block_ips:
+            eff_cfg["AUTH_RISK_IP_BLOCKLIST"] = _merge_csv(
+                eff_cfg.get("AUTH_RISK_IP_BLOCKLIST", ""),
+                extra_block_ips,
+            )
+
+        eff_risk_asns = (
+            set(_configured_risk_asns(eff_cfg)) | _normalize_asn_items(extra_block_asns)
+        ) - (
+            set(_configured_allow_asns(eff_cfg)) | _normalize_asn_items(extra_allow_asns)
+        )
+        eff_cfg["AUTH_RISK_ASN_LIST"] = ",".join(sorted(eff_risk_asns)) if eff_risk_asns else "none"
+        cfg = eff_cfg
+
         if self._rust is not None:
             hdr_pairs = [(str(k), str(v or "")) for k, v in (headers or {}).items()]
             env_pairs = [

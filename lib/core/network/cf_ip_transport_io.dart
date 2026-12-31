@@ -101,10 +101,13 @@ ConnectionTask<Socket> _connectViaPreferredIp({
 
   unawaited(() async {
     try {
+      // A preferred IP that cannot connect quickly is not preferred:
+      // fail over to system DNS fast instead of making the click that
+      // triggered this request wait out long connect/TLS timeouts.
       final raw = await Socket.connect(
         InternetAddress(preferredIp),
         port,
-        timeout: const Duration(milliseconds: 2200),
+        timeout: const Duration(milliseconds: 1200),
       );
       if (cancelled) {
         raw.destroy();
@@ -115,7 +118,7 @@ ConnectionTask<Socket> _connectViaPreferredIp({
         raw,
         host: sniHost,
         context: context,
-      ).timeout(const Duration(milliseconds: 2800));
+      ).timeout(const Duration(milliseconds: 1600));
       activeRaw = null;
       if (cancelled) {
         secure.destroy();

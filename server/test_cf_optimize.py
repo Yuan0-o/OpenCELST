@@ -130,5 +130,38 @@ class CfOptimizeTests(unittest.TestCase):
         self.assertEqual(hd["cf_acceleration"]["candidate_ip_count"], len(data["ips"]))
 
 
+    def test_cf_ip_override_save_load_and_clear(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "cf_ips.json"
+            saved = cf_optimize.save_cf_ip_override(
+                {
+                    "enabled": False,
+                    "ips": "104.16.132.229,172.64.80.1",
+                    "domains": ["cf.example.com"],
+                    "hosts": ["api.opencelst.cv"],
+                    "ttl_sec": 300,
+                },
+                config_path=cfg_path,
+            )
+            self.assertFalse(saved["enabled"])
+            cfg = cf_optimize.build_cf_ip_config(env={}, config_path=cfg_path)
+            self.assertFalse(cfg["enabled"])
+            self.assertEqual(cfg["ips"][:2], ["104.16.132.229", "172.64.80.1"])
+            self.assertEqual(cfg["domains"][0], "cf.example.com")
+            self.assertEqual(cfg["hosts"], ["api.opencelst.cv"])
+            self.assertEqual(cfg["ttl_sec"], 300)
+
+            with self.assertRaises(ValueError):
+                cf_optimize.save_cf_ip_override({"ips": ["8.8.8.8"]}, config_path=cfg_path)
+
+            # Explicit env without config_path ignores default on-disk file
+            self.assertTrue(cf_optimize.build_cf_ip_config(env={})["enabled"])
+            self.assertTrue(cf_optimize.clear_cf_ip_override(config_path=cfg_path))
+            self.assertFalse(cf_optimize.clear_cf_ip_override(config_path=cfg_path))
+
+
 if __name__ == "__main__":
     unittest.main()

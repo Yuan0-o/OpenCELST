@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import datetime
 import ipaddress
+import json
 import os
 import re
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 # Official Cloudflare IPv4 Anycast ranges (https://www.cloudflare.com/ips-v4)
@@ -150,22 +152,157 @@ def _parse_ttl(raw: Optional[str]) -> int:
     return max(_MIN_TTL_SEC, min(_MAX_TTL_SEC, val))
 
 
-def build_cf_ip_config(env: Optional[Mapping[str, str]] = None) -> dict[str, Any]:
+def cf_ip_config_path() -> Path:
+    raw = os.environ.get("CF_IPS_CONFIG_FILE", "").strip()
+    if raw:
+        return Path(raw)
+    return Path(__file__).resolve().parent / "data" / "cf_ips.json"
+
+
+def load_cf_ip_override(config_path: Optional[Path] = None) -> Optional[dict[str, Any]]:
+    path = Path(config_path) if config_path is not None else cf_ip_config_path()
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def save_cf_ip_override(
+    patch: Mapping[str, Any],
+    config_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    if not isinstance(patch, Mapping):
+        raise ValueError("CF IP 配置必须为 JSON 对象")
+    unknown = sorted(str(k) for k in patch if k not in ("enabled", "ips", "domains", "hosts", "ttl_sec"))
+    if unknown:
+        raise ValueError(f"不支持的 CF IP 配置字段：{', '.join(unknown)}")
+    if not patch:
+        raise ValueError("请至少提供一个 CF IP 配置字段（enabled/ips/domains/hosts/ttl_sec）")
+    path = Path(config_path) if config_path is not None else cf_ip_config_path()
+    current = load_cf_ip_override(path) or {}
+    merged: dict[str, Any] = dict(current)
+
+    if "enabled" in patch:
+        val = patch["enabled"]
+        if not isinstance(val, bool):
+            raise ValueError("enabled 必须是布尔值")
+        merged["enabled"] = val
+
+    if "ips" in patch:
+        raw_ips = patch["ips"]
+        if isinstance(raw_ips, str):
+            tokens = _parse_tokens(raw_ips)
+        elif isinstance(raw_ips, list):
+            tokens = [str(x).strip() for x in raw_ips if str(x).strip()]
+        else:
+            raise ValueError("ips 必须是 IP 字符串数组或逗号分隔字符串")
+        valid_ips: list[str] = []
+        for tok in tokens:
+            if not is_cloudflare_ipv4(tok):
+                raise ValueError(f"非法 Cloudflare IPv4 地址：{tok}")
+            valid_ips.append(tok)
+        merged["ips"] = _dedupe(valid_ips)
+
+    if "domains" in patch:
+        raw_domains = patch["domains"]
+        if isinstance(raw_domains, str):
+            tokens = _parse_tokens(raw_domains)
+        elif isinstance(raw_domains, list):
+            tokens = [str(x).strip() for x in raw_domains if str(x).strip()]
+        else:
+            raise ValueError("domains 必须是域名数组或逗号分隔字符串")
+        valid_domains: list[str] = []
+        for tok in tokens:
+            h = tok.strip().rstrip(".").lower()
+            if not _is_valid_hostname(h):
+                raise ValueError(f"非法优选域名：{tok}")
+            valid_domains.append(h)
+        merged["domains"] = _dedupe(valid_domains)
+
+    if "hosts" in patch:
+        raw_hosts = patch["hosts"]
+        if isinstance(raw_hosts, str):
+            tokens = _parse_tokens(raw_hosts)
+        elif isinstance(raw_hosts, list):
+            tokens = [str(x).strip() for x in raw_hosts if str(x).strip()]
+        else:
+            raise ValueError("hosts 必须是域名数组或逗号分隔字符串")
+        valid_hosts: list[str] = []
+        for tok in tokens:
+            h = tok.strip().rstrip(".").lower()
+            if not _is_valid_hostname(h):
+                raise ValueError(f"非法加速域名：{tok}")
+            valid_hosts.append(h)
+        merged["hosts"] = _dedupe(valid_hosts)
+
+    if "ttl_sec" in patch:
+        raw_ttl = patch["ttl_sec"]
+        if isinstance(raw_ttl, bool):
+            raise ValueError("ttl_sec 必须是整数")
+        try:
+            ttl_val = int(raw_ttl)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("ttl_sec 必须是整数") from exc
+        merged["ttl_sec"] = max(_MIN_TTL_SEC, min(_MAX_TTL_SEC, ttl_val))
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    return merged
+
+
+def clear_cf_ip_override(config_path: Optional[Path] = None) -> bool:
+    path = Path(config_path) if config_path is not None else cf_ip_config_path()
+    if not path.is_file():
+        return False
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def build_cf_ip_config(
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    config_path: Optional[Path] = None,
+) -> dict[str, Any]:
     """Build the public JSON payload for ``GET /api/network/cf-ips``."""
     cfg = os.environ if env is None else env
+    override = (
+        load_cf_ip_override(config_path)
+        if (config_path is not None or env is None)
+        else None
+    )
     enabled = _parse_bool(cfg.get("CF_ACCELERATION_ENABLED"), default=True)
+    if override and isinstance(override.get("enabled"), bool):
+        enabled = bool(override["enabled"])
 
     custom_ips = [
         tok for tok in _parse_tokens(cfg.get("CF_PREFERRED_IPS")) if is_cloudflare_ipv4(tok)
     ]
-    ips = _dedupe(custom_ips + list(DEFAULT_CF_PREFERRED_IPS))
+    override_ips = [
+        str(tok).strip()
+        for tok in (override.get("ips") or [])
+        if is_cloudflare_ipv4(str(tok).strip())
+    ] if (override and isinstance(override.get("ips"), list)) else []
+    ips = _dedupe(override_ips + custom_ips + list(DEFAULT_CF_PREFERRED_IPS))
 
     custom_domains = [
         tok.strip().rstrip(".").lower()
         for tok in _parse_tokens(cfg.get("CF_PREFERRED_DOMAINS"))
         if _is_valid_hostname(tok)
     ]
-    domains = _dedupe(custom_domains + list(DEFAULT_CF_PREFERRED_DOMAINS))
+    override_domains = [
+        str(tok).strip().rstrip(".").lower()
+        for tok in (override.get("domains") or [])
+        if _is_valid_hostname(str(tok).strip())
+    ] if (override and isinstance(override.get("domains"), list)) else []
+    domains = _dedupe(override_domains + custom_domains + list(DEFAULT_CF_PREFERRED_DOMAINS))
 
     override_hosts = _dedupe(
         [
@@ -174,9 +311,18 @@ def build_cf_ip_config(env: Optional[Mapping[str, str]] = None) -> dict[str, Any
             if _is_valid_hostname(tok)
         ]
     )
-    hosts = override_hosts if override_hosts else list(DEFAULT_ACCELERATED_HOSTS)
+    file_hosts = _dedupe(
+        [
+            str(tok).strip().rstrip(".").lower()
+            for tok in (override.get("hosts") or [])
+            if _is_valid_hostname(str(tok).strip())
+        ]
+    ) if (override and isinstance(override.get("hosts"), list)) else []
+    hosts = file_hosts or override_hosts or list(DEFAULT_ACCELERATED_HOSTS)
 
     ttl_sec = _parse_ttl(cfg.get("CF_IP_TTL_SEC"))
+    if override and override.get("ttl_sec") is not None and not isinstance(override.get("ttl_sec"), bool):
+        ttl_sec = _parse_ttl(str(override.get("ttl_sec")))
     updated_at = (
         datetime.datetime.now(datetime.timezone.utc)
         .replace(microsecond=0)

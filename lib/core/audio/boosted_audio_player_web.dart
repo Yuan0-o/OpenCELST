@@ -104,6 +104,18 @@ class BoostedAudioPlayer {
   int _playGen = 0;
   Duration? _lastDuration;
 
+  /// Pause/resume single-flight state. Every pause/resume/stop bumps
+  /// [_pauseResumeGen]; operations run serialized on [_pauseResumeChain]
+  /// and a superseded operation drops out instead of landing late.
+  /// Without this, two concurrent resume() calls both passed the
+  /// `_isPaused` check while awaiting `AudioContext.resume()` and each
+  /// started its own AudioBufferSourceNode — two overlapping copies of
+  /// the same audio, the first one orphaned and unstoppable.
+  int _pauseResumeGen = 0;
+  Future<void> _pauseResumeChain = Future<void>.value();
+  Future<void>? _resumeInFlight;
+  bool _webAudioSourceActive = false;
+
   BoostedAudioPlayer() {
     _fallbackCompleteSub = _fallbackPlayer.onPlayerComplete.listen((_) {
       if (_disposed || _isPaused) return;
@@ -228,6 +240,8 @@ class BoostedAudioPlayer {
     required int gen,
     double? volumeOverride,
   }) {
+    // Never let a previous source keep sounding underneath the new one.
+    _disconnectNodes();
     final source = ctx.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = _playbackRate;
@@ -290,6 +304,7 @@ class BoostedAudioPlayer {
     _usingWebAudio = true;
     _suppressEndEvent = false;
     _isPaused = false;
+    _webAudioSourceActive = true;
     _startedCtxTime = ctx.currentTime;
 
     source.start(0, startOffsetSec, durationSec);
@@ -349,7 +364,20 @@ class BoostedAudioPlayer {
     }
   }
 
-  Future<void> pause() async {
+  Future<void> _enqueuePauseResume(
+    int gen,
+    Future<void> Function() op,
+  ) {
+    final run = _pauseResumeChain.then((_) async {
+      if (_disposed || gen != _pauseResumeGen) return;
+      await op();
+    });
+    _pauseResumeChain = run.catchError((_) {});
+    return run;
+  }
+
+  Future<void> pause() {
+    final gen = ++_pauseResumeGen;
     final wasPaused = _isPaused;
     _isPaused = true;
     _completeDrainTimer?.cancel();
@@ -357,7 +385,7 @@ class BoostedAudioPlayer {
     _lastCheckedPosMs = null;
     _stalePosChecks = 0;
     if (_usingWebAudio) {
-      if (!wasPaused) {
+      if (!wasPaused && _webAudioSourceActive) {
         final ctx = _sharedCtx;
         if (ctx != null && _source != null) {
           final elapsed = (ctx.currentTime - _startedCtxTime).clamp(0.0, 3600.0);
@@ -367,30 +395,59 @@ class BoostedAudioPlayer {
       }
       _suppressEndEvent = true;
       _disconnectNodes();
-      return;
+      return Future<void>.value();
     }
     if (!wasPaused && _segmentTimer != null) {
       _snapshotFallbackRemaining();
     }
     _segmentTimer?.cancel();
     _segmentTimer = null;
-    try {
-      await _fallbackPlayer
-          .pause()
-          .timeout(const Duration(milliseconds: 800), onTimeout: () {});
-    } catch (_) {}
+    // Serialized with resume() so the element pause can never land
+    // after a later resume and freeze a running timeline (or vice
+    // versa). A superseded pause is dropped by the generation check.
+    return _enqueuePauseResume(gen, () async {
+      try {
+        await _fallbackPlayer
+            .pause()
+            .timeout(const Duration(milliseconds: 800), onTimeout: () {});
+      } catch (_) {}
+    });
   }
 
-  Future<void> resume() async {
-    if (_disposed || !_isPaused) return;
-    final deferred = _deferredStart;
-    if (deferred != null) {
-      _deferredStart = null;
-      _isPaused = false;
-      await deferred();
-      return;
+  Future<void> resume() {
+    if (_disposed) return Future<void>.value();
+    final inFlight = _resumeInFlight;
+    if (inFlight != null && !_isPaused) {
+      // Single-flight: join the resume already in progress instead of
+      // starting a second copy of the audio.
+      return inFlight;
     }
+    if (!_isPaused) return Future<void>.value();
+    final gen = ++_pauseResumeGen;
+    _isPaused = false;
+    late final Future<void> run;
+    run = _enqueuePauseResume(gen, () => _resumeNow(gen)).whenComplete(() {
+      if (identical(_resumeInFlight, run)) {
+        _resumeInFlight = null;
+      }
+    });
+    _resumeInFlight = run;
+    return run;
+  }
+
+  Future<void> _resumeNow(int gen) async {
+    // A new deferred start may be registered while the previous one is
+    // starting; start that too instead of leaving audio deferred under
+    // an unpaused exam.
+    while (!_disposed && gen == _pauseResumeGen && !_isPaused) {
+      final deferred = _deferredStart;
+      if (deferred == null) break;
+      _deferredStart = null;
+      await deferred();
+    }
+    if (_disposed || gen != _pauseResumeGen || _isPaused) return;
     if (_usingWebAudio && _activeBuffer != null) {
+      if (_webAudioSourceActive) return;
       final ctx = _ensureContext();
       if (ctx != null) {
         if (ctx.state != 'running') {
@@ -398,16 +455,17 @@ class BoostedAudioPlayer {
             await ctx.resume().toDart.timeout(const Duration(milliseconds: 400));
           } catch (_) {}
         }
-        if (_disposed || !_isPaused) return;
+        if (_disposed || gen != _pauseResumeGen || _isPaused) return;
+        if (_webAudioSourceActive) return;
         if (ctx.state == 'running') {
           final remaining = (_segDurationSec - _playedMediaSec).clamp(0.0, _segDurationSec);
           if (remaining <= 0.02) {
-            _isPaused = false;
             _usingWebAudio = false;
             _activeBuffer = null;
             if (!_completeCtrl.isClosed) _completeCtrl.add(null);
             return;
           }
+          // Continue from the paused position; never restart the stage.
           _startWebAudioBuffer(
             ctx: ctx,
             buffer: _activeBuffer!,
@@ -420,12 +478,16 @@ class BoostedAudioPlayer {
         }
       }
     }
-    _isPaused = false;
+    if (_segmentTimer != null) return;
     try {
       await _fallbackPlayer.setPlaybackRate(_playbackRate);
       await _fallbackPlayer.resume();
     } catch (_) {}
-    if (!_disposed && !_isPaused && _segmentRemainingMs != null && _segmentRemainingMs! > 0) {
+    if (!_disposed &&
+        gen == _pauseResumeGen &&
+        !_isPaused &&
+        _segmentRemainingMs != null &&
+        _segmentRemainingMs! > 0) {
       _scheduleFallbackTimer(_playGen, _segmentRemainingMs!);
     }
   }
@@ -954,6 +1016,7 @@ class BoostedAudioPlayer {
   Future<Duration?> getDuration() async => _lastDuration;
 
   void _disconnectNodes() {
+    _webAudioSourceActive = false;
     final src = _source;
     final boost = _boostNode;
     final comp = _compressor;
@@ -1019,6 +1082,7 @@ class BoostedAudioPlayer {
 
   Future<void> stop() async {
     _playGen += 1;
+    _pauseResumeGen += 1;
     await _stopUnderlyingPlayer(keepPaused: false);
   }
 

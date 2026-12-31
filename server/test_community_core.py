@@ -810,5 +810,34 @@ class ReleaseSummaryTests(unittest.TestCase):
             )
 
 
+    def test_thread_view_includes_and_deduplicates_admin_replies(self) -> None:
+        rec = {
+            "ticket": "OC-TEST123",
+            "category": "bug",
+            "title": "测试工单",
+            "body": "复现步骤",
+            "created_at": "2026-12-31T01:00:00Z",
+            "sync": "local_only",
+            "admin_replies": [
+                {"text": "已定位问题，正在修复", "at": "2026-12-31T02:00:00Z", "author": "维护者"},
+                {"text": "已同步到 GitHub 的回复", "at": "2026-12-31T03:00:00Z", "author": "维护者"},
+            ],
+        }
+        comments = [
+            {
+                "body": "已同步到 GitHub 的回复",
+                "author_association": "OWNER",
+                "created_at": "2026-12-31T03:00:05Z",
+                "user": {"type": "User"},
+            }
+        ]
+        view = core.thread_view(rec, {"state": "open"}, comments)
+        self.assertEqual(view["status"], "replied")
+        maintainer_msgs = [m for m in view["messages"] if m["role"] == "maintainer"]
+        self.assertEqual(len(maintainer_msgs), 2)
+        self.assertEqual(maintainer_msgs[0]["text"], "已定位问题，正在修复")
+        self.assertEqual(maintainer_msgs[1]["text"], "已同步到 GitHub 的回复")
+
+
 if __name__ == "__main__":
     unittest.main()

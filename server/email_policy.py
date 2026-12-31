@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, Optional
 
 EMAIL_SYNTAX_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,180}\.[A-Za-z]{2,24}$")
 _QQ_NUMERIC_RE = re.compile(r"^[1-9]\d{4,10}$")
@@ -835,8 +836,42 @@ class EmailPolicyError(ValueError):
         self.field = field
 
 
+def _normalize_domain_set(domains: Optional[Iterable[str]]) -> set[str]:
+    if not domains:
+        return set()
+    out: set[str] = set()
+    for raw in domains:
+        clean = str(raw or "").strip().lower().strip(".")
+        if clean:
+            out.add(clean)
+    return out
+
+
+def _domain_matches_set(domain: str, domain_set: set[str]) -> bool:
+    d = str(domain or "").strip().lower().strip(".")
+    if not d or not domain_set:
+        return False
+    parts = d.split(".")
+    for i in range(len(parts) - 1):
+        candidate = ".".join(parts[i:])
+        if candidate in domain_set:
+            return True
+    return d in domain_set
+
+
 def _extra_disposable_domains() -> set[str]:
     raw = os.environ.get("EXTRA_DISPOSABLE_EMAIL_DOMAINS", "")
+    if not raw.strip():
+        return set()
+    return {
+        part.strip().lower().lstrip(".")
+        for part in re.split(r"[\s,;]+", raw)
+        if part.strip()
+    }
+
+
+def _extra_allowed_email_domains() -> set[str]:
+    raw = os.environ.get("EXTRA_ALLOWED_EMAIL_DOMAINS", "")
     if not raw.strip():
         return set()
     return {
@@ -856,12 +891,20 @@ def _extract_registrable_sld(domain: str) -> str:
     return labels[-2]
 
 
-def is_disposable_email_domain(domain: str) -> bool:
-    """判断域名是否为一次性/临时/隐私转发中继邮箱域名（支持父后缀与 SLD 关键词）。"""
+def is_disposable_email_domain(
+    domain: str,
+    *,
+    allowed_domains: Optional[Iterable[str]] = None,
+    extra_blocked_domains: Optional[Iterable[str]] = None,
+) -> bool:
+    """判断域名是否为一次性/临时/隐私转发中继邮箱域名（支持白名单优先、父后缀与 SLD 关键词）。"""
     d = str(domain or "").strip().lower().strip(".")
     if not d:
         return False
-    extra = _extra_disposable_domains()
+    allow_set = _extra_allowed_email_domains() | _normalize_domain_set(allowed_domains)
+    if _domain_matches_set(d, allow_set):
+        return False
+    extra = _extra_disposable_domains() | _normalize_domain_set(extra_blocked_domains)
     # 精确匹配与父后缀匹配（覆盖 sub.mailinator.com / 24mail.chacuo.net 等）
     parts = d.split(".")
     for i in range(len(parts) - 1):
@@ -947,84 +990,104 @@ def canonicalize_email(raw: Any) -> str:
     return f"{local}@{domain}"
 
 
-def check_email_policy(raw: Any) -> tuple[str, str]:
-    """严格校验注册/绑定邮箱，返回 (小写投递邮箱, 归一化主邮箱)。"""
+def check_email_policy(
+    raw: Any,
+    *,
+    whitelisted_email: bool = False,
+    allowed_domains: Optional[Iterable[str]] = None,
+    blocked_domains: Optional[Iterable[str]] = None,
+) -> tuple[str, str]:
+    """严格校验注册/绑定邮箱，返回 (小写投递邮箱, 归一化主邮箱)。支持邮箱/域名白名单优先放行。"""
     em = validate_email_syntax(raw)
+    if whitelisted_email:
+        return em, canonicalize_email(em)
     local, domain = em.rsplit("@", 1)
 
-    # 1. 全局禁止 + 与 % 别名
-    if "+" in local or "%" in local:
-        raise EmailPolicyError(
-            "不支持使用带 + 或 % 别名的批量/衍生邮箱，请使用个人主邮箱",
-            code="unsupported_email_alias",
-            field="email",
-        )
+    allow_set = _extra_allowed_email_domains() | _normalize_domain_set(allowed_domains)
+    block_set = _normalize_domain_set(blocked_domains)
+    domain_whitelisted = _domain_matches_set(domain, allow_set)
 
-    # 2. 一次性/临时/隐私转发中继邮箱
-    if is_disposable_email_domain(domain):
-        raise EmailPolicyError(
-            "不支持使用临时、一次性或转发别名邮箱，请更换常用个人主邮箱",
-            code="disposable_email",
-            field="email",
-        )
+    if not domain_whitelisted:
+        # 1. 全局禁止 + 与 % 别名（邮箱级白名单已在上方放行，域名白名单同样优先）
+        if "+" in local or "%" in local:
+            raise EmailPolicyError(
+                "不支持使用带 + 或 % 别名的批量/衍生邮箱，请使用个人主邮箱",
+                code="unsupported_email_alias",
+                field="email",
+            )
+        # 1.5 自定义邮箱域名黑名单
+        if _domain_matches_set(domain, block_set):
+            raise EmailPolicyError(
+                "该邮箱域名已被限制使用，请更换常用个人主邮箱",
+                code="email_domain_blacklisted",
+                field="email",
+            )
 
-    # 3. 运营商专项别名拦截
-    if domain in QQ_BLOCKED_ALIAS_DOMAINS:
-        raise EmailPolicyError(
-            "QQ 邮箱请使用纯数字 QQ 号主邮箱（如 123456789@qq.com），不支持英文、手机号、Foxmail 或 VIP 别名邮箱",
-            code="unsupported_email_alias",
-            field="email",
-        )
-    if domain == "qq.com":
-        if not _QQ_NUMERIC_RE.match(local) or _CN_MOBILE_RE.match(local):
+        # 2. 一次性/临时/隐私转发中继邮箱
+        if is_disposable_email_domain(domain, allowed_domains=allow_set, extra_blocked_domains=block_set):
+            raise EmailPolicyError(
+                "不支持使用临时、一次性或转发别名邮箱，请更换常用个人主邮箱",
+                code="disposable_email",
+                field="email",
+            )
+
+        # 3. 运营商专项别名拦截
+        if domain in QQ_BLOCKED_ALIAS_DOMAINS:
             raise EmailPolicyError(
                 "QQ 邮箱请使用纯数字 QQ 号主邮箱（如 123456789@qq.com），不支持英文、手机号、Foxmail 或 VIP 别名邮箱",
                 code="unsupported_email_alias",
                 field="email",
             )
-    if domain in NETEASE_BLOCKED_ALIAS_DOMAINS:
-        raise EmailPolicyError(
-            "网易邮箱请使用主域名邮箱（如 163.com、126.com、yeah.net），不支持 VIP 别名邮箱",
-            code="unsupported_email_alias",
-            field="email",
-        )
-    if domain in SINA_BLOCKED_ALIAS_DOMAINS:
-        raise EmailPolicyError(
-            "新浪邮箱请使用主域名邮箱（如 sina.com、sina.cn），不支持 VIP 别名邮箱",
-            code="unsupported_email_alias",
-            field="email",
-        )
-    if domain in OUTLOOK_DOMAINS and _OUTLOOK_PROXY_LOCAL_RE.match(local):
-        raise EmailPolicyError(
-            "不支持使用 Outlook 自动生成的代理别名邮箱，请使用个人主邮箱",
-            code="unsupported_email_alias",
-            field="email",
-        )
-    if domain in YAHOO_DOMAINS and "-" in local:
-        raise EmailPolicyError(
-            "不支持使用带 - 别名的 Yahoo 一次性衍生邮箱，请使用个人主邮箱",
-            code="unsupported_email_alias",
-            field="email",
-        )
+        if domain == "qq.com":
+            if not _QQ_NUMERIC_RE.match(local) or _CN_MOBILE_RE.match(local):
+                raise EmailPolicyError(
+                    "QQ 邮箱请使用纯数字 QQ 号主邮箱（如 123456789@qq.com），不支持英文、手机号、Foxmail 或 VIP 别名邮箱",
+                    code="unsupported_email_alias",
+                    field="email",
+                )
+        if domain in NETEASE_BLOCKED_ALIAS_DOMAINS:
+            raise EmailPolicyError(
+                "网易邮箱请使用主域名邮箱（如 163.com、126.com、yeah.net），不支持 VIP 别名邮箱",
+                code="unsupported_email_alias",
+                field="email",
+            )
+        if domain in SINA_BLOCKED_ALIAS_DOMAINS:
+            raise EmailPolicyError(
+                "新浪邮箱请使用主域名邮箱（如 sina.com、sina.cn），不支持 VIP 别名邮箱",
+                code="unsupported_email_alias",
+                field="email",
+            )
+        if domain in OUTLOOK_DOMAINS and _OUTLOOK_PROXY_LOCAL_RE.match(local):
+            raise EmailPolicyError(
+                "不支持使用 Outlook 自动生成的代理别名邮箱，请使用个人主邮箱",
+                code="unsupported_email_alias",
+                field="email",
+            )
+        if domain in YAHOO_DOMAINS and "-" in local:
+            raise EmailPolicyError(
+                "不支持使用带 - 别名的 Yahoo 一次性衍生邮箱，请使用个人主邮箱",
+                code="unsupported_email_alias",
+                field="email",
+            )
 
-    # 4. 免费公共二级/动态子域名后缀
-    for blocked_suffix in BLOCKED_FREE_SUBDOMAIN_SUFFIXES:
-        if domain == blocked_suffix or domain.endswith("." + blocked_suffix):
+        # 4. 免费公共二级/动态子域名后缀
+        for blocked_suffix in BLOCKED_FREE_SUBDOMAIN_SUFFIXES:
+            if domain == blocked_suffix or domain.endswith("." + blocked_suffix):
+                raise EmailPolicyError(
+                    "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
+                    code="unsupported_email_domain",
+                    field="email",
+                )
+
+        # 5. 通用子域名段数限制
+        labels = domain.split(".")
+        last_two = ".".join(labels[-2:]) if len(labels) >= 2 else ""
+        max_labels = 3 if last_two in PUBLIC_TWO_LEVEL_TLDS else 2
+        if len(labels) > max_labels:
             raise EmailPolicyError(
                 "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
                 code="unsupported_email_domain",
                 field="email",
             )
-
-    # 5. 通用子域名段数限制
-    labels = domain.split(".")
-    last_two = ".".join(labels[-2:]) if len(labels) >= 2 else ""
-    max_labels = 3 if last_two in PUBLIC_TWO_LEVEL_TLDS else 2
-    if len(labels) > max_labels:
-        raise EmailPolicyError(
-            "不支持子域名/二级域名邮箱及批量邮箱，请使用个人常用主域名邮箱",
-            code="unsupported_email_domain",
-            field="email",
-        )
 
     return em, canonicalize_email(em)

@@ -57,11 +57,19 @@ class CelstAmbientBackground extends StatefulWidget {
 /// Warm-start offset so a firework is already blooming the moment the app opens.
 const double _kWarmStartSec = 2.4;
 
+/// Ambient repaint cap. The mesh/fireworks layer is full-window and every
+/// repaint also re-runs the backdrop blurs above it; at display refresh rate
+/// that saturates the raster thread on large desktop windows (Windows/Linux
+/// especially), queueing mouse clicks behind frames. The ambient motion is
+/// slow, so 30 fps is visually identical while halving that work.
+const double _kAmbientMinFrameIntervalSec = 1.0 / 30.0;
+
 class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   final ValueNotifier<double> _elapsed = ValueNotifier<double>(0.0);
   Duration _lastTick = Duration.zero;
+  double _pendingDt = 0.0;
   bool _running = false;
 
   @override
@@ -78,7 +86,11 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     final dt = (elapsed - _lastTick).inMicroseconds / 1000000.0;
     _lastTick = elapsed;
     if (dt > 0 && dt < 0.5) {
-      _elapsed.value += dt;
+      _pendingDt += dt;
+      if (_pendingDt >= _kAmbientMinFrameIntervalSec) {
+        _elapsed.value += _pendingDt;
+        _pendingDt = 0.0;
+      }
     }
   }
 
@@ -102,6 +114,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     if (shouldRun && !_running) {
       _running = true;
       _lastTick = Duration.zero;
+      _pendingDt = 0.0;
       if (_elapsed.value == 0.0) {
         _elapsed.value = _kWarmStartSec;
       }
@@ -110,6 +123,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
       _running = false;
       _ticker.stop();
       _lastTick = Duration.zero;
+      _pendingDt = 0.0;
     }
   }
 

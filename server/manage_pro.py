@@ -224,7 +224,7 @@ def _cmd_revoke_code(store: core.AccountStore, args: argparse.Namespace) -> int:
     return 1
 
 
-def _format_user_summary(pub: dict) -> str:
+def _format_user_summary(pub: dict, *, store: Optional[core.AccountStore] = None) -> str:
     status = pub["pro_status"]
     if status == "permanent":
         pro_desc = "永久 Premium"
@@ -247,7 +247,20 @@ def _format_user_summary(pub: dict) -> str:
         spark_desc = "允许（默认开放）"
     else:
         spark_desc = "禁止（全局仅限白名单）"
-    return (
+    extra_lines: list[str] = []
+    if store is not None:
+        uid = str(pub["user_id"])
+        row = store.get_user_row(uid)
+        if row is not None:
+            ban_desc = (
+                f"已封禁（原因：{row['ban_reason'] or '-'}，操作方：{row['banned_by'] or '-'}）"
+                if row["banned_at"] is not None
+                else "正常"
+            )
+            wl_desc = "是（免检多 IP / 多设备自动封禁）" if store.is_user_whitelisted(uid) else "否"
+            extra_lines.append(f"账号状态：{ban_desc}")
+            extra_lines.append(f"用户白名单：{wl_desc}")
+    base = (
         f"用户：{pub['username']} (ID: {pub['user_id']})\n"
         f"邮箱：{pub['email'] or '未绑定'}\n"
         f"邮箱换绑次数：{pub.get('email_change_count', 0)}（剩余免费：{pub.get('email_free_changes_remaining', 0)}，最近解绑：{pub.get('last_unbound_email') or '无'}）\n"
@@ -257,6 +270,7 @@ def _format_user_summary(pub: dict) -> str:
         f"今日模考（{q['daily_exam_day']}）：{exam_desc}\n"
         f"已生成 AI 卷：{', '.join(q['allowed_ai_paper_ids']) or '无'}"
     )
+    return base + ("\n" + "\n".join(extra_lines) if extra_lines else "")
 
 
 def _cmd_grant(store: core.AccountStore, args: argparse.Namespace) -> int:
@@ -280,7 +294,7 @@ def _cmd_show_user(store: core.AccountStore, args: argparse.Namespace) -> int:
     if not row:
         print(f"未找到用户：{args.user}", file=sys.stderr)
         return 1
-    print(_format_user_summary(store.public_user_dict(row)))
+    print(_format_user_summary(store.public_user_dict(row), store=store))
     return 0
 
 
@@ -430,9 +444,10 @@ def _cmd_unban(store: core.AccountStore, args: argparse.Namespace) -> int:
 
 def _cmd_blacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
     res = store.blacklist_ip(args.ip, reason=args.reason)
-    print(f"已拉黑 IP（立即禁止登录、注册与访问官网）：{res['ip_masked'] or res['ip_hash']} (hash={res['ip_hash']}) 原因：{res['reason']}")
+    wl_note = "（注意：该 IP 当前在白名单中，白名单优先生效，未实际拦截）" if res.get("whitelisted") else ""
+    print(f"已拉黑 IP（立即禁止登录、注册与访问官网）：{res['ip_masked'] or res['ip_hash']} (hash={res['ip_hash']}) 原因：{res['reason']}{wl_note}")
     notify_email = str(getattr(args, "notify_email", "") or "").strip()
-    if notify_email:
+    if notify_email and not res.get("whitelisted"):
         subject, html_body, text_body = core.render_abuse_blacklisted_email(
             notify_email,
             reason=str(res["reason"]),
@@ -466,8 +481,9 @@ def _cmd_unblacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> i
 
 def _cmd_blacklist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
     res = store.blacklist_email(args.email, reason=args.reason)
-    print(f"已拉黑邮箱（禁止注册与绑定）：{res['email_lower']} 原因：{res['reason']}")
-    if getattr(args, "send_email", False):
+    wl_note = "（注意：该邮箱当前在白名单中，白名单优先生效，未实际拦截）" if res.get("whitelisted") else ""
+    print(f"已拉黑邮箱（禁止注册与绑定）：{res['email_lower']} 原因：{res['reason']}{wl_note}")
+    if getattr(args, "send_email", False) and not res.get("whitelisted"):
         subject, html_body, text_body = core.render_abuse_blacklisted_email(
             str(res["email_lower"]),
             reason=str(res["reason"]),
@@ -509,6 +525,12 @@ def _cmd_list_bans(store: core.AccountStore, args: argparse.Namespace) -> int:
     print(f"=== 邮箱黑名单 ({len(data['email_blacklist'])}) ===")
     for e in data["email_blacklist"]:
         print(f"  {e['email_lower']}  原ID={e['source_user_id'] or '-'}  原因={e['reason']}")
+    print(f"=== 邮箱域名黑名单 ({len(data.get('email_domain_blacklist', []))}) ===")
+    for d in data.get("email_domain_blacklist", []):
+        print(f"  {d['domain']}  原因={d['reason']}")
+    print(f"=== ASN 黑名单 ({len(data.get('asn_blacklist', []))}) ===")
+    for a in data.get("asn_blacklist", []):
+        print(f"  AS{a['asn']}  原因={a['reason']}")
     return 0
 
 
@@ -543,8 +565,9 @@ def _cmd_unwhitelist_email(store: core.AccountStore, args: argparse.Namespace) -
 
 
 def _cmd_whitelist_user(store: core.AccountStore, args: argparse.Namespace) -> int:
-    res = store.whitelist_user(args.user, note=args.note)
-    print(f"已加入用户白名单（免检多 IP / 多设备限制）：{res['username']} (ID: {res['user_id']}) 备注：{res['note']}")
+    res = store.whitelist_user(args.user, note=args.note, unban=bool(getattr(args, "unban", False)))
+    extra = "（并已同步解封账号）" if res.get("unbanned") else ""
+    print(f"已加入用户白名单（免检多 IP / 多设备限制）{extra}：{res['username']} (ID: {res['user_id']}) 备注：{res['note']}")
     return 0
 
 
@@ -568,6 +591,265 @@ def _cmd_list_whitelist(store: core.AccountStore, args: argparse.Namespace) -> i
     print(f"=== 邮箱白名单 ({len(data['email_whitelist'])}) ===")
     for e in data["email_whitelist"]:
         print(f"  {e['email_lower']}  备注={e['note']}")
+    print(f"=== 邮箱域名白名单 ({len(data.get('email_domain_whitelist', []))}) ===")
+    for d in data.get("email_domain_whitelist", []):
+        print(f"  {d['domain']}  备注={d['note']}")
+    print(f"=== ASN 白名单 ({len(data.get('asn_whitelist', []))}) ===")
+    for a in data.get("asn_whitelist", []):
+        print(f"  AS{a['asn']}  备注={a['note']}")
+    return 0
+
+
+def _cmd_list_users(store: core.AccountStore, args: argparse.Namespace) -> int:
+    data = store.list_users(
+        query=args.q or "",
+        limit=args.limit,
+        pro_only=bool(args.pro_only),
+        banned_only=bool(args.banned_only),
+    )
+    print(f"共 {data['total']} 位用户（当前显示 {len(data['users'])}）：")
+    for u in data["users"]:
+        flags = []
+        if u.get("pro_status") in ("permanent", "active"):
+            flags.append(f"Pro:{u['pro_status']}")
+        if u.get("is_banned"):
+            flags.append("已封禁")
+        if u.get("is_whitelisted"):
+            flags.append("白名单")
+        flag_str = f"  [{', '.join(flags)}]" if flags else ""
+        print(f"  {u['username']} (ID: {u['user_id']})  邮箱={u['email'] or '未绑'}{flag_str}")
+    return 0
+
+
+def _cmd_revoke_sessions(store: core.AccountStore, args: argparse.Namespace) -> int:
+    row = store.find_user_by_identifier(args.user)
+    if not row:
+        print(f"未找到用户：{args.user}", file=sys.stderr)
+        return 1
+    count = store.revoke_user_sessions(str(row["user_id"]), reason=args.reason or None)
+    print(f"已吊销用户 {row['username']} (ID: {row['user_id']}) 的 {count} 个会话")
+    return 0
+
+
+def _cmd_blacklist_email_domain(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.blacklist_email_domain(args.domain, reason=args.reason)
+    note = "（注意：该域名当前在白名单中，白名单优先生效）" if res.get("whitelisted") else ""
+    print(f"已拉黑邮箱域名：{res['domain']} 原因：{res['reason']}{note}")
+    return 0
+
+
+def _cmd_unblacklist_email_domain(store: core.AccountStore, args: argparse.Namespace) -> int:
+    if store.unblacklist_email_domain(args.domain):
+        print(f"已从邮箱域名黑名单移除：{args.domain}")
+        return 0
+    print("未找到该邮箱域名黑名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_whitelist_email_domain(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.whitelist_email_domain(args.domain, note=args.note)
+    print(f"已加入邮箱域名白名单（优先于黑名单与别名/子域名限制）：{res['domain']} 备注：{res['note']}")
+    return 0
+
+
+def _cmd_unwhitelist_email_domain(store: core.AccountStore, args: argparse.Namespace) -> int:
+    if store.unwhitelist_email_domain(args.domain):
+        print(f"已从邮箱域名白名单移除：{args.domain}")
+        return 0
+    print("未找到该邮箱域名白名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_blacklist_asn(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.blacklist_asn(args.asn, reason=args.reason)
+    note = "（注意：该 ASN 当前在白名单中，白名单优先生效）" if res.get("whitelisted") else ""
+    print(f"已拉黑 ASN：AS{res['asn']} 原因：{res['reason']}{note}")
+    return 0
+
+
+def _cmd_unblacklist_asn(store: core.AccountStore, args: argparse.Namespace) -> int:
+    if store.unblacklist_asn(args.asn):
+        print(f"已从 ASN 黑名单移除：{args.asn}")
+        return 0
+    print("未找到该 ASN 黑名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_whitelist_asn(store: core.AccountStore, args: argparse.Namespace) -> int:
+    res = store.whitelist_asn(args.asn, note=args.note)
+    print(f"已加入 ASN 白名单（优先于黑名单）：AS{res['asn']} 备注：{res['note']}")
+    return 0
+
+
+def _cmd_unwhitelist_asn(store: core.AccountStore, args: argparse.Namespace) -> int:
+    if store.unwhitelist_asn(args.asn):
+        print(f"已从 ASN 白名单移除：{args.asn}")
+        return 0
+    print("未找到该 ASN 白名单记录", file=sys.stderr)
+    return 1
+
+
+def _cmd_security_policy(store: core.AccountStore, args: argparse.Namespace) -> int:
+    import json
+
+    if args.reset:
+        policy = store.reset_security_policy(actor="admin:cli")
+    else:
+        patch: dict = {}
+        if args.ip_jump_enabled is not None:
+            patch["ip_jump_ban_enabled"] = args.ip_jump_enabled == "on"
+        if args.device_share_enabled is not None:
+            patch["device_share_ban_enabled"] = args.device_share_enabled == "on"
+        if args.ip_jump_limit is not None:
+            patch["ip_jump_ban_distinct_buckets"] = args.ip_jump_limit
+        if args.ip_daily_limit is not None:
+            patch["ip_daily_ban_distinct_buckets"] = args.ip_daily_limit
+        if args.device_share_limit is not None:
+            patch["device_share_ban_distinct"] = args.device_share_limit
+        if args.churn_window_sec is not None:
+            patch["account_churn_window_sec"] = args.churn_window_sec
+        policy = store.set_security_policy(patch, actor="admin:cli") if patch else store.get_security_policy()
+    print(json.dumps(policy, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_audit_log(store: core.AccountStore, args: argparse.Namespace) -> int:
+    logs = store.list_security_audit_logs(
+        limit=args.limit,
+        action=args.action or "",
+        user_id=args.user or "",
+    )
+    if not logs:
+        print("暂无匹配的审计日志")
+        return 0
+    for item in logs:
+        print(
+            f"[{core.format_shanghai_time(item['created_at'])}] {item['event_type']}"
+            f"  user={item['user_id'] or '-'}  ip={item['ip_hash'] or '-'}  {item['detail']}"
+        )
+    return 0
+
+
+def _cmd_purge_orphans(store: core.AccountStore) -> int:
+    import json
+
+    assets_dir: Optional[Path] = None
+    feedback_dir: Optional[Path] = None
+    try:
+        from server import assistant_assets as _aa
+
+        assets_dir = _aa.ASSET_STORE.base_dir
+    except Exception:
+        assets_dir = None
+    try:
+        from server import community as _cm
+
+        feedback_dir = _cm.FEEDBACK_DIR
+    except Exception:
+        feedback_dir = None
+    counts = store.purge_orphaned_account_data(
+        assistant_assets_dir=assets_dir,
+        feedback_dir=feedback_dir,
+    )
+    print(json.dumps(counts, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_delete_exercise(args: argparse.Namespace) -> int:
+    import json
+
+    from server import exercise_catalog, online_bank
+
+    if args.data_dir:
+        data_dir = Path(args.data_dir)
+        cat = exercise_catalog.ExerciseCatalog(data_dir)
+        bank = online_bank.OnlineBankManager(data_dir / "online_bank")
+    else:
+        cat = exercise_catalog.ExerciseCatalog(
+            Path(os.environ.get("EXERCISE_DATA_DIR") or (SERVER_DIR / "data"))
+        )
+        bank = online_bank.OnlineBankManager(
+            Path(os.environ.get("ONLINE_BANK_DIR") or (SERVER_DIR / "data" / "online_bank"))
+        )
+    cat_res = cat.remove_item(args.id, delete_r2=bool(args.delete_r2), delete_local=True)
+    bank_removed = bank.remove_item(args.id)
+    if not cat_res["removed"] and not bank_removed:
+        print(f"未找到试卷资源：{args.id}", file=sys.stderr)
+        return 1
+    print(json.dumps({**cat_res, "removed_from_bank": bool(bank_removed)}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_sync_exercises(args: argparse.Namespace) -> int:
+    from server import exercise_catalog, online_bank, online_feed
+
+    if args.data_dir:
+        data_dir = Path(args.data_dir)
+        cat = exercise_catalog.ExerciseCatalog(data_dir)
+        bank = online_bank.OnlineBankManager(data_dir / "online_bank")
+        feed = online_feed.OnlineFeedManager(data_dir / "online_feed")
+    else:
+        cat = exercise_catalog.ExerciseCatalog(
+            Path(os.environ.get("EXERCISE_DATA_DIR") or (SERVER_DIR / "data"))
+        )
+        bank = online_bank.OnlineBankManager(
+            Path(os.environ.get("ONLINE_BANK_DIR") or (SERVER_DIR / "data" / "online_bank"))
+        )
+        feed = online_feed.OnlineFeedManager(
+            Path(os.environ.get("ONLINE_FEED_DIR") or (SERVER_DIR / "data" / "online_feed"))
+        )
+    added = cat.sync_from_online_bank_and_feed(bank, feed)
+    print(f"已同步在线题库目录，新增 {added} 条")
+    return 0
+
+
+def _cmd_show_cf_ips(args: argparse.Namespace) -> int:
+    import json
+
+    from server import cf_optimize
+
+    cfg_path = Path(args.file) if args.file else None
+    print(json.dumps(cf_optimize.build_cf_ip_config(config_path=cfg_path), ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_set_cf_ips(args: argparse.Namespace) -> int:
+    import json
+
+    from server import cf_optimize
+
+    patch: dict = {}
+    if args.enable:
+        patch["enabled"] = True
+    elif args.disable:
+        patch["enabled"] = False
+    if args.ips is not None:
+        patch["ips"] = args.ips
+    if args.domains is not None:
+        patch["domains"] = args.domains
+    if args.hosts is not None:
+        patch["hosts"] = args.hosts
+    if args.ttl is not None:
+        patch["ttl_sec"] = args.ttl
+    if not patch:
+        print("请至少指定一个配置项（--enable/--disable/--ips/--domains/--hosts/--ttl）", file=sys.stderr)
+        return 1
+    cfg_path = Path(args.file) if args.file else None
+    try:
+        saved = cf_optimize.save_cf_ip_override(patch, config_path=cfg_path)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(saved, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_reset_cf_ips(args: argparse.Namespace) -> int:
+    from server import cf_optimize
+
+    cfg_path = Path(args.file) if args.file else None
+    cleared = cf_optimize.clear_cf_ip_override(config_path=cfg_path)
+    print("已恢复默认 CF 优选 IP 配置" if cleared else "当前无覆盖文件")
     return 0
 
 
@@ -988,12 +1270,92 @@ def build_parser() -> argparse.ArgumentParser:
     p_wl_u = sub.add_parser("whitelist-user", help="将用户加入白名单（免检多 IP/多设备自动封禁）")
     p_wl_u.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
     p_wl_u.add_argument("--note", default="manual_whitelist", help="备注")
+    p_wl_u.add_argument("--unban", action="store_true", help="若该用户当前处于封禁状态，同时解除封禁")
 
     p_uwl_u = sub.add_parser("unwhitelist-user", help="将用户移出白名单")
     p_uwl_u.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
 
-    p_lwl = sub.add_parser("list-whitelist", help="列出用户、IP 与邮箱白名单")
+    p_lwl = sub.add_parser("list-whitelist", help="列出用户、IP、邮箱、邮箱域名与 ASN 白名单")
     p_lwl.add_argument("--limit", type=int, default=100)
+
+    p_lu = sub.add_parser("list-users", help="查询或搜索用户列表")
+    p_lu.add_argument("--q", default="", help="按用户名、8 位 ID 或邮箱模糊搜索")
+    p_lu.add_argument("--limit", type=int, default=50)
+    p_lu.add_argument("--pro-only", action="store_true", help="仅显示有效 Pro 会员")
+    p_lu.add_argument("--banned-only", action="store_true", help="仅显示已封禁账号")
+
+    p_rs = sub.add_parser("revoke-sessions", help="强制吊销指定用户的全部登录会话")
+    p_rs.add_argument("--user", required=True, help="用户名、8 位 ID 或邮箱")
+    p_rs.add_argument("--reason", default="", help="可选吊销原因")
+
+    p_bl_dom = sub.add_parser("blacklist-email-domain", help="将邮箱域名加入黑名单")
+    p_bl_dom.add_argument("--domain", required=True, help="邮箱域名（如 spam.example.com）")
+    p_bl_dom.add_argument("--reason", default="manual_blacklist", help="拉黑原因")
+
+    p_ubl_dom = sub.add_parser("unblacklist-email-domain", help="将邮箱域名移出黑名单")
+    p_ubl_dom.add_argument("--domain", required=True, help="邮箱域名")
+
+    p_wl_dom = sub.add_parser("whitelist-email-domain", help="将邮箱域名加入白名单（优先于黑名单与别名/子域名限制）")
+    p_wl_dom.add_argument("--domain", required=True, help="邮箱域名（如 mail.sysu.edu.cn）")
+    p_wl_dom.add_argument("--note", default="manual_whitelist", help="备注")
+
+    p_uwl_dom = sub.add_parser("unwhitelist-email-domain", help="将邮箱域名移出白名单")
+    p_uwl_dom.add_argument("--domain", required=True, help="邮箱域名")
+
+    p_bl_asn = sub.add_parser("blacklist-asn", help="将 ASN 加入风控黑名单")
+    p_bl_asn.add_argument("--asn", required=True, help="ASN 编号（如 13335 或 AS13335）")
+    p_bl_asn.add_argument("--reason", default="manual_blacklist", help="拉黑原因")
+
+    p_ubl_asn = sub.add_parser("unblacklist-asn", help="将 ASN 移出风控黑名单")
+    p_ubl_asn.add_argument("--asn", required=True, help="ASN 编号")
+
+    p_wl_asn = sub.add_parser("whitelist-asn", help="将 ASN 加入风控白名单（优先于黑名单）")
+    p_wl_asn.add_argument("--asn", required=True, help="ASN 编号（如 13335 或 AS13335）")
+    p_wl_asn.add_argument("--note", default="manual_whitelist", help="备注")
+
+    p_uwl_asn = sub.add_parser("unwhitelist-asn", help="将 ASN 移出风控白名单")
+    p_uwl_asn.add_argument("--asn", required=True, help="ASN 编号")
+
+    p_spol = sub.add_parser("security-policy", help="查看或热修改安全风控阈值与开关（无需重启）")
+    p_spol.add_argument("--show", action="store_true", help="仅查看当前生效策略")
+    p_spol.add_argument("--ip-jump-enabled", choices=["on", "off"], default=None)
+    p_spol.add_argument("--device-share-enabled", choices=["on", "off"], default=None)
+    p_spol.add_argument("--ip-jump-limit", type=int, default=None, help="30 分钟不同网络段封禁阈值（>=2）")
+    p_spol.add_argument("--ip-daily-limit", type=int, default=None, help="24 小时不同网络段封禁阈值（>=3）")
+    p_spol.add_argument("--device-share-limit", type=int, default=None, help="24 小时不同设备封禁阈值（>=2）")
+    p_spol.add_argument("--churn-window-sec", type=int, default=None, help="注册-注销-再注册检测窗口秒数")
+    p_spol.add_argument("--reset", action="store_true", help="清除数据库覆盖，恢复环境变量默认值")
+
+    p_aud = sub.add_parser("audit-log", help="查看安全审计日志")
+    p_aud.add_argument("--limit", type=int, default=100)
+    p_aud.add_argument("--action", default="", help="按事件类型筛选")
+    p_aud.add_argument("--user", default="", help="按用户 ID 筛选")
+
+    sub.add_parser("purge-orphans", help="清理已注销账号残留的孤立数据与过期记录")
+
+    p_del_ex = sub.add_parser("delete-exercise", help="删除练习资源站与在线题库中的指定试卷")
+    p_del_ex.add_argument("--id", required=True, help="paper_id")
+    p_del_ex.add_argument("--delete-r2", action="store_true", help="同时删除 R2 对象")
+    p_del_ex.add_argument("--data-dir", default=None, help="server/data 路径覆盖")
+
+    p_sync_ex = sub.add_parser("sync-exercises", help="同步在线题库与每小时流到练习资源站目录")
+    p_sync_ex.add_argument("--data-dir", default=None, help="server/data 路径覆盖")
+
+    p_show_cf = sub.add_parser("show-cf-ips", help="查看当前 Cloudflare 优选 IP 配置")
+    p_show_cf.add_argument("--file", default=None, help="cf_ips.json 路径覆盖")
+
+    p_set_cf = sub.add_parser("set-cf-ips", help="热修改 Cloudflare 优选 IP 与加速域名配置")
+    p_set_cf.add_argument("--file", default=None, help="cf_ips.json 路径覆盖")
+    cf_en = p_set_cf.add_mutually_exclusive_group()
+    cf_en.add_argument("--enable", action="store_true")
+    cf_en.add_argument("--disable", action="store_true")
+    p_set_cf.add_argument("--ips", default=None, help="逗号分隔的 Cloudflare IPv4 列表")
+    p_set_cf.add_argument("--domains", default=None, help="逗号分隔的优选域名列表")
+    p_set_cf.add_argument("--hosts", default=None, help="逗号分隔的加速目标域名列表")
+    p_set_cf.add_argument("--ttl", type=int, default=None, help="客户端缓存 TTL（60–86400 秒）")
+
+    p_reset_cf = sub.add_parser("reset-cf-ips", help="清除 CF 优选 IP 覆盖文件，恢复默认")
+    p_reset_cf.add_argument("--file", default=None, help="cf_ips.json 路径覆盖")
 
     p_set_theme = sub.add_parser("set-theme", help="更新服务端下发的限定主题 JSON")
     p_set_theme.add_argument("--preset", default=None, help="切换到内置主题预设（见 list-themes），无需跑 CI")
@@ -1128,6 +1490,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_delete_plan(args)
     if args.command == "reset-plans":
         return _cmd_reset_plans(args)
+    if args.command == "delete-exercise":
+        return _cmd_delete_exercise(args)
+    if args.command == "sync-exercises":
+        return _cmd_sync_exercises(args)
+    if args.command == "show-cf-ips":
+        return _cmd_show_cf_ips(args)
+    if args.command == "set-cf-ips":
+        return _cmd_set_cf_ips(args)
+    if args.command == "reset-cf-ips":
+        return _cmd_reset_cf_ips(args)
     db_path = _resolve_db_path(args.db)
     store = _open_store(db_path)
     try:
@@ -1181,6 +1553,32 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_unwhitelist_user(store, args)
         if args.command == "list-whitelist":
             return _cmd_list_whitelist(store, args)
+        if args.command == "list-users":
+            return _cmd_list_users(store, args)
+        if args.command == "revoke-sessions":
+            return _cmd_revoke_sessions(store, args)
+        if args.command == "blacklist-email-domain":
+            return _cmd_blacklist_email_domain(store, args)
+        if args.command == "unblacklist-email-domain":
+            return _cmd_unblacklist_email_domain(store, args)
+        if args.command == "whitelist-email-domain":
+            return _cmd_whitelist_email_domain(store, args)
+        if args.command == "unwhitelist-email-domain":
+            return _cmd_unwhitelist_email_domain(store, args)
+        if args.command == "blacklist-asn":
+            return _cmd_blacklist_asn(store, args)
+        if args.command == "unblacklist-asn":
+            return _cmd_unblacklist_asn(store, args)
+        if args.command == "whitelist-asn":
+            return _cmd_whitelist_asn(store, args)
+        if args.command == "unwhitelist-asn":
+            return _cmd_unwhitelist_asn(store, args)
+        if args.command == "security-policy":
+            return _cmd_security_policy(store, args)
+        if args.command == "audit-log":
+            return _cmd_audit_log(store, args)
+        if args.command == "purge-orphans":
+            return _cmd_purge_orphans(store)
         return 2
     except core.AuthError as exc:
         print(f"错误：{exc}", file=sys.stderr)

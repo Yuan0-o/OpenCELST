@@ -588,6 +588,75 @@ class ExerciseCatalog:
             added += 1
         return added
 
+    def remove_item(
+        self,
+        paper_id: str,
+        *,
+        delete_r2: bool = False,
+        delete_local: bool = True,
+        r2_client: Optional[r2_storage.R2StorageClient] = None,
+    ) -> dict[str, Any]:
+        pid = str(paper_id or "").strip()
+        if not pid or not _SAFE_ID_RE.match(pid):
+            return {"removed": False, "paper_id": pid, "deleted_local": False, "deleted_r2": False}
+        removed_item: Optional[dict[str, Any]] = None
+        with self._lock:
+            items = list(self._load_items_locked())
+            kept: list[dict[str, Any]] = []
+            for it in items:
+                if str(it.get("id") or "").strip() == pid and removed_item is None:
+                    removed_item = dict(it)
+                else:
+                    kept.append(it)
+            if removed_item is not None:
+                self._save_items_locked(kept)
+        if removed_item is None:
+            return {"removed": False, "paper_id": pid, "deleted_local": False, "deleted_r2": False}
+        deleted_local = False
+        if delete_local:
+            fn = str(removed_item.get("filename") or f"{pid}.zip").strip()
+            local_path = str(removed_item.get("localPath") or "").strip()
+            candidates: list[Path] = []
+            if local_path:
+                candidates.append(Path(local_path))
+            if fn and "/" not in fn and "\\" not in fn and ".." not in fn:
+                candidates.append(self.zips_dir / fn)
+            try:
+                base_resolved = self.base_dir.resolve()
+            except OSError:
+                base_resolved = self.base_dir
+            for cand in candidates:
+                try:
+                    resolved = cand.resolve()
+                except OSError:
+                    continue
+                # Catalog data must never steer deletion outside the catalog tree.
+                if resolved != base_resolved and base_resolved not in resolved.parents:
+                    continue
+                if resolved.is_file():
+                    try:
+                        resolved.unlink()
+                        deleted_local = True
+                    except OSError:
+                        pass
+        deleted_r2 = False
+        if delete_r2:
+            r2_key = str(removed_item.get("r2Key") or "").strip().lstrip("/")
+            if r2_key.startswith("exercises/") and ".." not in r2_key and "\\" not in r2_key:
+                r2 = r2_client if r2_client is not None else r2_storage.get_r2_client()
+                if r2.is_configured() and hasattr(r2, "delete_object"):
+                    try:
+                        res = r2.delete_object(r2_key)
+                        deleted_r2 = bool(res.get("ok") if isinstance(res, dict) else res)
+                    except Exception:
+                        deleted_r2 = False
+        return {
+            "removed": True,
+            "paper_id": pid,
+            "deleted_local": deleted_local,
+            "deleted_r2": deleted_r2,
+        }
+
     def migrate_local_items_to_r2(
         self,
         *,

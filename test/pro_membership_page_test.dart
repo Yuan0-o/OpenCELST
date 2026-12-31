@@ -1257,6 +1257,18 @@ void main() {
       expect(find.text('最划算'), findsOneWidget);
       expect(find.byKey(const ValueKey('pro-plan-radio-monthly')), findsNothing);
       expect(find.byKey(const ValueKey('pro-plan-radio-yearly')), findsNothing);
+      // Display-only: every plan card carries the gold gradient, not just
+      // the recommended one.
+      for (final id in ['monthly', 'yearly']) {
+        final card = tester.widget<DecoratedBox>(
+          find.byKey(ValueKey('pro-plan-card-$id')),
+        );
+        expect(
+          (card.decoration as ShapeDecoration).gradient,
+          isNotNull,
+          reason: 'display-only $id card should be gold',
+        );
+      }
       expect(find.textContaining('选择'), findsNothing);
       expect(find.byIcon(Icons.check_rounded), findsNothing);
 
@@ -1389,6 +1401,20 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('pro-plan-card-monthly')));
     await tester.pumpAndSettle();
+
+    // Selectable: only the selected card is gold; the other stays plain.
+    ShapeDecoration cardDecoration(String id) {
+      final boxes = tester.widgetList<DecoratedBox>(
+        find.descendant(
+          of: find.byKey(ValueKey('pro-plan-card-$id')),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      return boxes.first.decoration as ShapeDecoration;
+    }
+
+    expect(cardDecoration('monthly').gradient, isNotNull);
+    expect(cardDecoration('yearly').gradient, isNull);
 
     await tester.scrollUntilVisible(
       find.text('输入兑换码开通 Premium'),

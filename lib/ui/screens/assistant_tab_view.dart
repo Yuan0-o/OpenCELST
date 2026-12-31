@@ -37,6 +37,15 @@ class AssistantTabView extends StatefulWidget {
   static const Key settingsButtonKey = Key('assistant-settings');
   static const Key jumpToBottomKey = Key('assistant-jump-bottom');
 
+  /// Mobile platforms (both mobile Web and native Android/iOS) insert a newline
+  /// on Enter; desktop platforms (both desktop Web and native Windows/macOS/Linux)
+  /// send on Enter and insert a newline on Shift+Enter.
+  @visibleForTesting
+  static bool isMobileEnterPlatform([TargetPlatform? platform]) {
+    final p = platform ?? defaultTargetPlatform;
+    return p == TargetPlatform.android || p == TargetPlatform.iOS;
+  }
+
   final AuthController? authController;
   final ExamHistoryStore? historyStore;
   final AssistantStore? store;
@@ -114,10 +123,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   AuthController? get _auth => widget.authController;
 
-  bool get _isTouchPlatform =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+  bool get _isMobileEnterPlatform => AssistantTabView.isMobileEnterPlatform();
 
   @override
   void initState() {
@@ -1218,25 +1224,24 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    if (e is! KeyDownEvent || _isTouchPlatform) return KeyEventResult.ignored;
+    if (_isMobileEnterPlatform) return KeyEventResult.ignored;
     if (e.logicalKey != LogicalKeyboardKey.enter &&
         e.logicalKey != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
     }
-    // Web (Item #20): Enter ALWAYS inserts a newline; only Ctrl/Meta+Enter sends!
-    if (kIsWeb) {
-      if (HardwareKeyboard.instance.isControlPressed ||
-          HardwareKeyboard.instance.isMetaPressed) {
-        final comp = _input.value.composing;
-        if (comp.isValid && !comp.isCollapsed) return KeyEventResult.ignored;
-        unawaited(_send(_input.text));
-        return KeyEventResult.handled;
-      }
+    if (HardwareKeyboard.instance.isShiftPressed) {
       return KeyEventResult.ignored;
     }
-    if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
     final comp = _input.value.composing;
-    if (comp.isValid && !comp.isCollapsed) return KeyEventResult.ignored;
+    if (comp.isValid && !comp.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (e is KeyRepeatEvent) {
+      return KeyEventResult.handled;
+    }
+    if (e is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
     unawaited(_send(_input.text));
     return KeyEventResult.handled;
   }

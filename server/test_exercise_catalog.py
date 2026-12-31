@@ -635,5 +635,42 @@ class ExerciseCatalogTests(unittest.TestCase):
         self.assertLess(stats_idx, detail_idx)
 
 
+    def test_remove_item_deletes_local_and_r2(self) -> None:
+        class _FakeR2:
+            def __init__(self) -> None:
+                self.deleted: list[str] = []
+
+            def is_configured(self) -> bool:
+                return True
+
+            def upload_bytes(self, key: str, _data: bytes, content_type: str = "") -> dict:
+                return {"ok": True, "key": key, "publicUrl": f"https://cdn.example.com/{key}"}
+
+            def delete_object(self, key: str) -> dict:
+                self.deleted.append(key)
+                return {"ok": True}
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            cat = ec.ExerciseCatalog(data_dir)
+            r2 = _FakeR2()
+            local_zip = cat.zips_dir / "rm-01.zip"
+            local_zip.write_bytes(b"zip-bytes")
+            cat.register_paper(
+                paper_id="rm-01",
+                title="To Remove",
+                section="all",
+                zip_path=local_zip,
+                r2_client=r2,
+            )
+            res = cat.remove_item("rm-01", delete_r2=True, delete_local=True, r2_client=r2)
+            self.assertTrue(res["removed"])
+            self.assertTrue(res["deleted_r2"])
+            self.assertEqual(len(r2.deleted), 1)
+            self.assertIsNone(cat.get_item("rm-01"))
+            res_missing = cat.remove_item("rm-01")
+            self.assertFalse(res_missing["removed"])
+
+
 if __name__ == "__main__":
     unittest.main()

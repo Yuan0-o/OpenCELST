@@ -97,6 +97,7 @@ def _extract_theme_admin_token(request: Request) -> str:
 def _require_theme_admin(request: Request) -> None:
     expected = (
         os.environ.get("THEME_ADMIN_TOKEN")
+        or os.environ.get("ACCOUNT_ADMIN_TOKEN")
         or os.environ.get("ANNOUNCEMENT_ADMIN_TOKEN")
         or os.environ.get("ADMIN_TOKEN")
         or ""
@@ -104,7 +105,7 @@ def _require_theme_admin(request: Request) -> None:
     if not expected:
         raise HTTPException(
             status_code=503,
-            detail="未配置主题管理密钥（THEME_ADMIN_TOKEN / ANNOUNCEMENT_ADMIN_TOKEN / ADMIN_TOKEN），请通过服务端 CLI 管理主题或配置密钥",
+            detail="未配置主题管理密钥（THEME_ADMIN_TOKEN / ACCOUNT_ADMIN_TOKEN / ANNOUNCEMENT_ADMIN_TOKEN / ADMIN_TOKEN），请通过服务端 CLI 管理主题或配置密钥",
         )
     provided = _extract_theme_admin_token(request)
     if not provided or not hmac.compare_digest(provided, expected):
@@ -347,10 +348,12 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 
 app.include_router(auth.router)
 app.include_router(community.router)
+app.include_router(community.admin_router)
 app.include_router(assistant.router)
 app.include_router(announcement.router)
 app.include_router(pro_plans.router)
 app.include_router(secret_vault.router)
+secret_vault.set_ip_whitelist_checker(lambda ip: auth.get_store().is_ip_whitelisted(ip))
 
 MAX_CONCURRENT_PAPER_JOBS = max(1, int(os.environ.get("MAX_CONCURRENT_PAPER_JOBS", "1")))
 MAX_QUEUED_PAPER_JOBS = max(1, int(os.environ.get("MAX_QUEUED_PAPER_JOBS", "50")))
@@ -1240,6 +1243,60 @@ async def get_cf_preferred_ips():
     return JSONResponse(cf_optimize.build_cf_ip_config(), headers=_NO_CACHE_HEADERS)
 
 
+@app.get("/api/admin/network/cf-ips")
+def get_admin_cf_ips(request: Request):
+    _require_theme_admin(request)
+    path = cf_optimize.cf_ip_config_path()
+    return JSONResponse(
+        {
+            "ok": True,
+            "config": cf_optimize.build_cf_ip_config(),
+            "override": cf_optimize.load_cf_ip_override(path),
+            "override_file": str(path),
+            "has_override_file": path.is_file(),
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+async def _upsert_admin_cf_ips(request: Request) -> JSONResponse:
+    _require_theme_admin(request)
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="请求体必须是有效的 JSON 对象") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    try:
+        override = cf_optimize.save_cf_ip_override(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(
+        {"ok": True, "override": override, "config": cf_optimize.build_cf_ip_config()},
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.put("/api/admin/network/cf-ips")
+async def put_admin_cf_ips(request: Request):
+    return await _upsert_admin_cf_ips(request)
+
+
+@app.post("/api/admin/network/cf-ips")
+async def post_admin_cf_ips(request: Request):
+    return await _upsert_admin_cf_ips(request)
+
+
+@app.delete("/api/admin/network/cf-ips")
+def delete_admin_cf_ips(request: Request):
+    _require_theme_admin(request)
+    cleared = cf_optimize.clear_cf_ip_override()
+    return JSONResponse(
+        {"ok": True, "cleared": cleared, "config": cf_optimize.build_cf_ip_config()},
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
 @app.get("/api/llm/probe")
 async def probe_llm_providers(
     live_ping: bool = Query(default=False),
@@ -1440,6 +1497,34 @@ def get_exercise_stats():
         },
         headers=_NO_CACHE_HEADERS,
     )
+
+
+@app.delete("/api/admin/exercises/{paper_id}")
+def admin_delete_exercise(
+    paper_id: str,
+    request: Request,
+    delete_r2: bool = Query(default=False),
+):
+    _require_theme_admin(request)
+    cat_res = EXERCISE_CATALOG.remove_item(paper_id, delete_r2=delete_r2, delete_local=True)
+    bank_removed = BANK_MANAGER.remove_item(paper_id)
+    if not cat_res["removed"] and not bank_removed:
+        raise HTTPException(status_code=404, detail=f"未找到试卷资源：{paper_id}")
+    return JSONResponse(
+        {
+            "ok": True,
+            **cat_res,
+            "removed_from_bank": bool(bank_removed),
+        },
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.post("/api/admin/exercises/sync")
+def admin_sync_exercises(request: Request):
+    _require_theme_admin(request)
+    added = EXERCISE_CATALOG.sync_from_online_bank_and_feed(BANK_MANAGER, FEED_MANAGER)
+    return JSONResponse({"ok": True, "added": added}, headers=_NO_CACHE_HEADERS)
 
 
 @app.get("/api/exercises/{paper_id}")

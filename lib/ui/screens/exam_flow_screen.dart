@@ -258,6 +258,31 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   bool _resumeDialogScheduled = false;
   BuildContext? _resumeDialogContext;
 
+  /// Brief focus loss (closing a desktop ad/notification popup, pulling
+  /// down the phone notification shade, a transient `inactive`) must not
+  /// pause the exam. Only if focus is still gone after this grace period
+  /// — or the app/document is really backgrounded (hidden/paused) — does
+  /// the exam auto-pause.
+  static const Duration _transientFocusLossGrace =
+      Duration(milliseconds: 2500);
+  Timer? _transientFocusLossTimer;
+
+  /// Incremented on every pause/resume transition. Async continuations
+  /// (in-flight audio starts, queued player/recorder ops) capture it so a
+  /// superseded pause/resume can never restart or re-pause the single
+  /// exam timeline after a newer transition has taken over.
+  int _pauseGeneration = 0;
+
+  /// Serializes player/recorder pause and resume operations so a resume
+  /// can never interleave with a still-landing pause (which previously
+  /// let two audio timelines overlap after closing an ad popup).
+  Future<void> _mediaOpChain = Future<void>.value();
+
+  /// Wall-clock time spent paused, for correcting a countdown whose audio
+  /// start was still in flight across a pause/resume cycle.
+  DateTime? _pausedSince;
+  int _accumulatedPausedMs = 0;
+
   // Local audio buffers: uploaded in one batch after the entire exam ends.
   RecordedAudio? _partAAudio;
   final List<RecordedOpenItem> _partBItems = [];
@@ -351,14 +376,27 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     );
     _webFocusGuard = installWebFocusGuard(
       onFocusLost: () => _handleExamFocusLost(fromInactiveOnly: false),
+      onTransientFocusLost: _handleTransientFocusLost,
       onFocusRegained: _handleExamFocusRegained,
     );
     final initLifecycle = WidgetsBinding.instance.lifecycleState;
-    if ((initLifecycle != null && initLifecycle != AppLifecycleState.resumed) ||
-        isWebDocumentHiddenOrUnfocused()) {
+    final reallyBackgrounded =
+        initLifecycle == AppLifecycleState.hidden ||
+            initLifecycle == AppLifecycleState.paused ||
+            initLifecycle == AppLifecycleState.detached ||
+            isWebDocumentHidden();
+    if (reallyBackgrounded) {
       _isPaused = true;
       _pausedNotifier.value = true;
       _leftExamForeground = true;
+      _pausedSince = DateTime.now();
+    } else if ((initLifecycle != null &&
+            initLifecycle != AppLifecycleState.resumed) ||
+        isWebDocumentHiddenOrUnfocused()) {
+      // Merely inactive/unfocused at start (e.g. an ad popup still holds
+      // focus): run the exam and only auto-pause if focus does not come
+      // back within the grace period.
+      _scheduleTransientFocusLossPause();
     }
     _levelSub = _recorder.levelStream.listen((lvl) {
       if (!mounted || _isPaused) return;
@@ -438,6 +476,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   void dispose() {
     unawaited(ScreenWakelock.release());
     _stageEpoch += 1;
+    _pauseGeneration += 1;
+    _transientFocusLossTimer?.cancel();
+    _transientFocusLossTimer = null;
     final resumeWaiter = _resumeCompleter;
     _resumeCompleter = null;
     if (resumeWaiter != null && !resumeWaiter.isCompleted) {
@@ -474,16 +515,94 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     return mounted && epoch == _stageEpoch && !_isPaused;
   }
 
+  /// Runs [op] after every previously queued pause/resume operation.
+  /// [generation] must still be the latest pause generation when the op
+  /// actually runs; a superseded op is dropped instead of landing late
+  /// on top of the newer transition (the overlapping-audio bug).
+  void _enqueueMediaOp(int generation, Future<void> Function() op) {
+    final run = _mediaOpChain.then((_) async {
+      if (!mounted || _exiting || generation != _pauseGeneration) return;
+      await op();
+    });
+    _mediaOpChain = run.catchError((_) {});
+  }
+
+  /// Pauses the player from an in-flight audio-start continuation, but
+  /// only if the exam is still paused when the operation runs. A pause
+  /// that lands after the user already resumed would otherwise freeze
+  /// the player underneath a running exam timeline.
+  void _pausePlayerIfStillPaused() {
+    if (!_isPaused) return;
+    final generation = _pauseGeneration;
+    _enqueueMediaOp(generation, () async {
+      if (_isPaused) await _player.pause();
+    });
+  }
+
+  void _pauseRecorderIfStillPaused() {
+    if (!_isPaused) return;
+    final generation = _pauseGeneration;
+    _enqueueMediaOp(generation, () async {
+      if (_isPaused) await _recorder.pause();
+    });
+  }
+
+  /// Marks an audio start that is about to be issued to the player.
+  (int, DateTime, int) _markAudioStart() =>
+      (_pauseGeneration, DateTime.now(), _accumulatedPausedMs);
+
+  /// Remaining countdown for audio whose start call has just returned.
+  ///
+  /// Normally the full duration. But if a pause/resume cycle happened
+  /// while the start was in flight, the audio may already be part-way
+  /// through (it started, was paused, then resumed) — resetting the
+  /// countdown to full would create a second, from-the-head progress
+  /// line running against the original audio. Subtract the non-paused
+  /// time since the start was issued, capped at [graceMs] so the
+  /// countdown plus its grace can never expire before the audio ends.
+  int _remainAfterAudioStart(
+    (int, DateTime, int) mark,
+    int exactMs, {
+    required int graceMs,
+  }) {
+    if (mark.$1 == _pauseGeneration || exactMs <= 0) return exactMs;
+    final now = DateTime.now();
+    var pausedOverlapMs = _accumulatedPausedMs - mark.$3;
+    final since = _pausedSince;
+    if (since != null) {
+      pausedOverlapMs += now.difference(since).inMilliseconds;
+    }
+    final audibleMs =
+        now.difference(mark.$2).inMilliseconds - pausedOverlapMs;
+    final cappedMs = audibleMs.clamp(0, math.max(0, graceMs));
+    return (exactMs - cappedMs).clamp(math.min(1000, exactMs), exactMs);
+  }
+
   void _setPaused(bool nextPaused, {bool force = false}) {
     if ((!force && widget.config.strictExamMode) ||
         _stage == _Stage.grading ||
         _isPaused == nextPaused) {
       return;
     }
+    // Re-entrant / duplicate resume (or pause) is a no-op above; each
+    // real transition gets a fresh generation so stale async work from
+    // the previous transition cannot restart anything.
+    final generation = ++_pauseGeneration;
     _isPaused = nextPaused;
     _pausedNotifier.value = nextPaused;
-    if (!nextPaused) {
+    if (nextPaused) {
+      _pausedSince = DateTime.now();
+    } else {
+      final since = _pausedSince;
+      if (since != null) {
+        _accumulatedPausedMs +=
+            DateTime.now().difference(since).inMilliseconds;
+        _pausedSince = null;
+      }
       _reassertWakelock(force: true);
+      // The existing countdown/subtitle timers are the single timeline:
+      // they froze while paused and simply continue from the remaining
+      // time. No new timer is started and the stage is not restarted.
       _lastClockTick = DateTime.now();
       _lastSubtitleTick = DateTime.now();
       final waiter = _resumeCompleter;
@@ -495,23 +614,24 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     if (mounted) {
       setState(() {});
     }
-    if (nextPaused) {
-      unawaited(_player.pause());
-      if (_isRecordingStage && _recorder.isRecording) {
-        unawaited(_recorder.pause());
+    final recording = _isRecordingStage && _recorder.isRecording;
+    _enqueueMediaOp(generation, () async {
+      if (nextPaused) {
+        await _player.pause();
+        if (recording) await _recorder.pause();
+      } else {
+        await _player.resume();
+        if (recording) await _recorder.resume();
       }
-    } else {
-      unawaited(_player.resume());
-      if (_isRecordingStage && _recorder.isRecording) {
-        unawaited(_recorder.resume());
-      }
-    }
+    });
   }
 
   void _handleAppLifecycleStateChanged(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.inactive:
-        _handleExamFocusLost(fromInactiveOnly: true);
+        // Notification shade, incoming-call banner, desktop focus steal:
+        // transient until proven sustained.
+        _handleTransientFocusLost();
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
@@ -521,6 +641,47 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     }
   }
 
+  /// Brief focus loss: do not pause yet. If focus returns within the
+  /// grace period nothing ever happened; if it is still gone afterwards
+  /// this was a genuine switch-away and the exam auto-pauses then.
+  void _handleTransientFocusLost() {
+    if (!mounted || _exiting || _stage == _Stage.grading) return;
+    if (_requestingMicPermission && !isWebDocumentHidden()) return;
+    if (isWebFocusInsideIframe()) return;
+    if (_leftExamForeground || _resumeDialogOpen || _exitDialogOpen) return;
+    _scheduleTransientFocusLossPause();
+  }
+
+  void _scheduleTransientFocusLossPause() {
+    if (_transientFocusLossTimer != null) return;
+    _transientFocusLossTimer = Timer(_transientFocusLossGrace, () {
+      _transientFocusLossTimer = null;
+      if (!mounted || _exiting || _stage == _Stage.grading) return;
+      if (_leftExamForeground || _resumeDialogOpen || _exitDialogOpen) {
+        return;
+      }
+      if (_requestingMicPermission && !isWebDocumentHidden()) return;
+      // Focus may have come back through a path that fired no regain
+      // callback; never pause a foreground, focused exam.
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle == AppLifecycleState.resumed &&
+          !isWebDocumentHiddenOrUnfocused()) {
+        return;
+      }
+      if (!_isPaused) {
+        _setPaused(true, force: true);
+      }
+      _leftExamForeground = true;
+    });
+  }
+
+  void _cancelTransientFocusLossPause() {
+    _transientFocusLossTimer?.cancel();
+    _transientFocusLossTimer = null;
+  }
+
+  /// Real backgrounding (hidden/paused/detached, document hidden,
+  /// pagehide/freeze): pause immediately, no grace period.
   void _handleExamFocusLost({required bool fromInactiveOnly}) {
     if (!mounted || _exiting || _stage == _Stage.grading) return;
     if (_requestingMicPermission && !isWebDocumentHidden()) {
@@ -529,6 +690,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     if (fromInactiveOnly && isWebFocusInsideIframe()) {
       return;
     }
+    _cancelTransientFocusLossPause();
     if (!_isPaused) {
       _setPaused(true, force: true);
     }
@@ -538,6 +700,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   void _handleExamFocusRegained() {
     if (!mounted || _exiting || _stage == _Stage.grading) return;
+    // Focus came back: any pending transient-loss pause is cancelled, so
+    // closing an ad popup or the notification shade never pauses.
+    _cancelTransientFocusLossPause();
     _reassertWakelock(force: true);
     if (!_leftExamForeground) return;
     if (_resumeDialogOpen || _resumeDialogScheduled || _exitDialogOpen) return;
@@ -632,8 +797,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     int durationMs, {
     bool advanceOnZero = true,
     int graceMs = 0,
+    int? initialRemainMs,
   }) {
     if (!mounted) return;
+    // Exactly one countdown timer ever drives the exam: starting a new
+    // one always cancels the previous instead of running in parallel.
     _stopClock();
     _videoClockActive = false;
     final safeTotal = math.max(100, durationMs);
@@ -643,7 +811,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     setState(() {
       _waitingForMedia = false;
       _totalMs = safeTotal;
-      _remainMs = safeTotal;
+      _remainMs = (initialRemainMs ?? safeTotal).clamp(0, safeTotal);
     });
     _clockTimer = Timer.periodic(const Duration(milliseconds: 50), (t) {
       if (!mounted || epoch != _stageEpoch) {
@@ -940,16 +1108,20 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       );
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused && !(await _waitUntilResumed(epoch))) return;
+      final mark = _markAudioStart();
       final dur = await _player.playBytes(bytes, mimeType: 'audio/mpeg');
       if (!mounted || epoch != _stageEpoch) return;
-      if (_isPaused) {
-        await _player.pause();
-      }
+      _pausePlayerIfStillPaused();
       final rawMs = (dur != null && dur.inMilliseconds >= 500)
           ? dur.inMilliseconds
           : fallbackMs;
       final exactMs = (rawMs / speedFactor).round();
-      _startVirtualCountdown(exactMs, graceMs: 1500);
+      _startVirtualCountdown(
+        exactMs,
+        graceMs: 1500,
+        initialRemainMs:
+            _remainAfterAudioStart(mark, exactMs, graceMs: 1500),
+      );
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(scaledFallbackMs);
@@ -1015,6 +1187,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       await _player.setPlaybackRate(_playbackSpeed);
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused && !(await _waitUntilResumed(epoch))) return;
+      final mark = _markAudioStart();
       final dur = await _player.playUrlSegment(
         effectiveUrls,
         startSec: startSec ?? 0,
@@ -1029,28 +1202,37 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         final retryUrls = effectiveUrls.length > 1
             ? [...effectiveUrls.sublist(1), effectiveUrls.first]
             : effectiveUrls;
+        final retryMark = _markAudioStart();
         final retryDur = await _player.playUrlSegment(
           retryUrls,
           startSec: startSec ?? 0,
           endSec: endSec,
         );
         if (!mounted || epoch != _stageEpoch) return;
-        if (_isPaused) await _player.pause();
+        _pausePlayerIfStillPaused();
         final exactMs = (endSec != null && startSec != null && endSec > startSec)
             ? expectedMs
             : ((retryDur != null && retryDur.inMilliseconds >= 500)
                 ? retryDur.inMilliseconds
                 : expectedMs);
-        _startVirtualCountdown(exactMs, graceMs: 6500);
+        _startVirtualCountdown(
+          exactMs,
+          graceMs: 6500,
+          initialRemainMs:
+              _remainAfterAudioStart(retryMark, exactMs, graceMs: 6500),
+        );
         return;
       }
-      if (_isPaused) {
-        await _player.pause();
-      }
+      _pausePlayerIfStillPaused();
       final exactMs = (endSec != null && startSec != null && endSec > startSec)
           ? expectedMs
           : ((dur.inMilliseconds >= 500) ? dur.inMilliseconds : expectedMs);
-      _startVirtualCountdown(exactMs, graceMs: 6500);
+      _startVirtualCountdown(
+        exactMs,
+        graceMs: 6500,
+        initialRemainMs:
+            _remainAfterAudioStart(mark, exactMs, graceMs: 6500),
+      );
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(expectedMs);
@@ -1080,15 +1262,19 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       if (!mounted || epoch != _stageEpoch) return;
       if (_isPaused && !(await _waitUntilResumed(epoch))) return;
       final mime = key.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg';
+      final mark = _markAudioStart();
       final dur = await _player.playBytes(bytes, mimeType: mime);
       if (!mounted || epoch != _stageEpoch) return;
-      if (_isPaused) {
-        await _player.pause();
-      }
+      _pausePlayerIfStillPaused();
       final exactMs = (dur != null && dur.inMilliseconds >= 500)
           ? dur.inMilliseconds
           : fallbackMs;
-      _startVirtualCountdown(exactMs, graceMs: 3000);
+      _startVirtualCountdown(
+        exactMs,
+        graceMs: 3000,
+        initialRemainMs:
+            _remainAfterAudioStart(mark, exactMs, graceMs: 3000),
+      );
     } catch (_) {
       if (!mounted || epoch != _stageEpoch) return;
       _startVirtualCountdown(fallbackMs);
@@ -1116,9 +1302,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       });
       final dur = await _player.playBeep(_beepWav, volume: beepVol);
       if (!mounted || epoch != _stageEpoch) return;
-      if (_isPaused) {
-        await _player.pause();
-      }
+      _pausePlayerIfStillPaused();
       final beepDurMs =
           (dur != null && dur.inMilliseconds >= 100) ? dur.inMilliseconds : 460;
       final maxMs = dur != null ? math.max(beepDurMs + 540, 1000) : 480;
@@ -1166,7 +1350,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       return;
     }
     if (_isPaused && started) {
-      await _recorder.pause();
+      _pauseRecorderIfStillPaused();
     }
     if (useVideoClock) {
       _prepareVideoDrivenCountdown(fallbackMs: recordMs);
@@ -1707,6 +1891,10 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
 
   Future<void> _stopAllExamMedia() async {
     _stageEpoch += 1;
+    // Invalidate any queued pause/resume so it cannot land after the
+    // stop and resurrect audio on the way out.
+    _pauseGeneration += 1;
+    _cancelTransientFocusLossPause();
     _stopClock();
     _stopSubtitleTicker();
     try {

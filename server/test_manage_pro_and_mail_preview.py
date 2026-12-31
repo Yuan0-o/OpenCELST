@@ -558,6 +558,73 @@ class PreviewEmailsTests(unittest.TestCase):
                 srv_auth._STORE.close()
                 srv_auth._STORE = prev_store
 
+    def test_new_manage_pro_cli_subcommands(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "cli_ext.db"
+            s = ac.AccountStore(db_path, secret="cli-ext-sec")
+            u = s.register_user(username="CliExtUser", password="password1")
+            uid = str(u["user_id"])
+            s.create_session(uid)
+            s.close()
+
+            def run_cli(*args: str) -> tuple[int, str, str]:
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = mp.main(["--db", str(db_path), *args])
+                return rc, out.getvalue(), err.getvalue()
+
+            rc, out, _ = run_cli("list-users", "--q", "CliExt")
+            self.assertEqual(rc, 0)
+            self.assertIn("CliExtUser", out)
+
+            rc, out, _ = run_cli("revoke-sessions", "--user", uid, "--reason", "admin_reset")
+            self.assertEqual(rc, 0)
+            self.assertIn("1 个会话", out)
+
+            rc, out, _ = run_cli("blacklist-email-domain", "--domain", "spam.example", "--reason", "bad")
+            self.assertEqual(rc, 0)
+            rc, out, _ = run_cli("whitelist-email-domain", "--domain", "spam.example", "--note", "ok")
+            self.assertEqual(rc, 0)
+            rc, out, _ = run_cli("blacklist-asn", "--asn", "AS64512", "--reason", "proxy")
+            self.assertEqual(rc, 0)
+            rc, out, _ = run_cli("whitelist-asn", "--asn", "64512", "--note", "ok")
+            self.assertEqual(rc, 0)
+            rc, out, _ = run_cli("list-whitelist")
+            self.assertEqual(rc, 0)
+            self.assertIn("spam.example", out)
+            self.assertIn("AS64512", out)
+
+            rc, out, _ = run_cli("ban", "--user", uid, "--reason", "test", "--no-email")
+            self.assertEqual(rc, 0)
+            rc, out, _ = run_cli("whitelist-user", "--user", uid, "--note", "restore", "--unban")
+            self.assertEqual(rc, 0)
+            self.assertIn("并已同步解封", out)
+
+            rc, out, _ = run_cli("security-policy", "--ip-jump-enabled", "off", "--ip-jump-limit", "9")
+            self.assertEqual(rc, 0)
+            self.assertIn('"ip_jump_ban_enabled": false', out)
+            rc, out, _ = run_cli("security-policy", "--reset")
+            self.assertEqual(rc, 0)
+            self.assertIn('"has_overrides": false', out)
+
+            rc, out, _ = run_cli("audit-log", "--limit", "10")
+            self.assertEqual(rc, 0)
+            self.assertIn("security_policy_reset", out)
+
+            rc, out, _ = run_cli("purge-orphans")
+            self.assertEqual(rc, 0)
+            self.assertIn("sessions_expired", out)
+
+            cf_file = Path(td) / "cf_ips.json"
+            rc, out, _ = run_cli("set-cf-ips", "--file", str(cf_file), "--disable", "--ips", "104.16.132.229")
+            self.assertEqual(rc, 0)
+            self.assertIn('"enabled": false', out)
+            rc, out, _ = run_cli("show-cf-ips", "--file", str(cf_file))
+            self.assertEqual(rc, 0)
+            self.assertIn('"enabled": false', out)
+            rc, out, _ = run_cli("reset-cf-ips", "--file", str(cf_file))
+            self.assertEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

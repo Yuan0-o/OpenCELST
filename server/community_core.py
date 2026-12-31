@@ -1030,6 +1030,21 @@ def thread_view(rec: dict, issue: Optional[dict], comments: Optional[list]) -> d
             text = str(c.get("body_text") or body).strip()
             if text:
                 replies.append({"role": "maintainer", "text": text, "at": c.get("created_at", "")})
+    for r in rec.get("admin_replies") or []:
+        if not isinstance(r, dict):
+            continue
+        txt = str(r.get("text") or "").strip()
+        at = str(r.get("at") or "")
+        if not txt:
+            continue
+        # Deduplicate against already-synced GitHub maintainer comments with same text
+        if any(m.get("role") == "maintainer" and m.get("text", "").strip() == txt for m in replies):
+            continue
+        msg_obj: dict = {"role": "maintainer", "text": txt, "at": at}
+        author = str(r.get("author") or "").strip()
+        if author:
+            msg_obj["author"] = author
+        replies.append(msg_obj)
     for r in rec.get("local_replies") or []:
         replies.append(
             {"role": "user", "text": r.get("text", ""), "at": r.get("at", ""), "pending": rec.get("sync") != "local_only"}
@@ -1087,6 +1102,12 @@ class SlidingWindowLimiter:
                 if not self._hits[k] or t - self._hits[k][-1] >= self.window:
                     self._hits.pop(k, None)
         return True
+
+    def clear(self) -> None:
+        if self._rust is not None and hasattr(self._rust, "clear"):
+            self._rust.clear()
+            return
+        self._hits.clear()
 
 
 def hash_ip(ip: str, pepper: str = "") -> str:

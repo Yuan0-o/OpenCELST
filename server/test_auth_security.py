@@ -464,6 +464,41 @@ class RiskEngineTests(unittest.TestCase):
         self.assertIn("frequent_logout", r_allow.reasons)
         self.assertTrue(r_allow.require_human_verify)
 
+        # ASN allowlist & extra_block_asns/extra_allow_asns
+        r_asn_blk = self.engine.evaluate(
+            "203.0.113.50",
+            "h-asn1",
+            {"user-agent": self.browser_ua, "CF-IPAsn": "AS64500"},
+            env={},
+            extra_block_asns=["64500"],
+            now=130.0,
+        )
+        self.assertIn("datacenter_asn", r_asn_blk.reasons)
+        r_asn_allow = self.engine.evaluate(
+            "203.0.113.50",
+            "h-asn2",
+            {"user-agent": self.browser_ua, "CF-IPAsn": "AS64500"},
+            env={"AUTH_RISK_ALLOW_ASN_LIST": "AS64500"},
+            extra_block_asns=["64500"],
+            now=135.0,
+        )
+        self.assertNotIn("datacenter_asn", r_asn_allow.reasons)
+
+        # Explicit DB ip_whitelisted=True skips both IP risk and behavioral anomalies (except register)
+        self.engine.record_logout("h-dbwl", user_id="10000009", now=140.0)
+        self.engine.record_logout("h-dbwl", user_id="10000009", now=145.0)
+        r_dbwl = self.engine.evaluate(
+            "198.51.100.99",
+            "h-dbwl",
+            {"user-agent": "python-requests/2.31.0", "CF-IPCountry": "T1"},
+            user_id="10000009",
+            env={"AUTH_RISK_IP_BLOCKLIST": "198.51.100.0/24"},
+            ip_whitelisted=True,
+            now=150.0,
+        )
+        self.assertFalse(r_dbwl.require_human_verify)
+        self.assertEqual(r_dbwl.score, 0)
+
     def test_behavioral_anomalies_and_reset_after_verified_login(self) -> None:
         # 3 logouts from same IP triggers frequent_logout
         for i in range(3):
@@ -536,7 +571,7 @@ class SecurityRouteAndStaticContractsTests(unittest.TestCase):
             start = src.index(fn_name)
             end = src.index("\n\n@router.", start)
             body = src[start:end]
-            self.assertIn("_check_graphic_captcha(payload, iph)", body, fn_name)
+            self.assertIn("_check_graphic_captcha(payload, iph, ip=ip)", body, fn_name)
 
     def test_login_and_signup_html_include_security_ui_and_valid_js(self) -> None:
         login_html = (ROOT_DIR / "landing" / "login" / "index.html").read_text(encoding="utf-8")

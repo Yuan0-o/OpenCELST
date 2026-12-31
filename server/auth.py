@@ -97,28 +97,58 @@ def reset_store_for_tests(store: Optional[core.AccountStore]) -> None:
     _STORE = store
 
 
-def reset_security_state_for_tests() -> None:
+_ALL_RATE_LIMITERS = (
+    LIMIT_CAPTCHA_IP_1M,
+    LIMIT_CAPTCHA_VERIFY_IP_10M,
+    LIMIT_HV_IP_1M,
+    LIMIT_REG_IP_10M,
+    LIMIT_REG_IP_1H,
+    LIMIT_REG_IP_24H,
+    LIMIT_REG_GLOBAL_1H,
+    LIMIT_INVITE_APPLY_USER_10M,
+    LIMIT_LOGIN_FAIL_ACCT,
+    LIMIT_LOGIN_FAIL_IP,
+    LIMIT_PW_CHANGE_FAIL_USER,
+    LIMIT_PW_CHANGE_FAIL_IP,
+    LIMIT_RESET_FAIL_IP,
+    LIMIT_OTP_EMAIL_60S,
+    LIMIT_OTP_EMAIL_1H,
+    LIMIT_OTP_IP_1H,
+    LIMIT_ABUSE_NOTIFY_EMAIL_1H,
+    LIMIT_REDEEM_USER_10M,
+    LIMIT_REDEEM_IP_10M,
+    LIMIT_USERNAME_USER_10M,
+    LIMIT_DELETE_FAIL_USER,
+    LIMIT_DELETE_FAIL_IP,
+)
+
+
+def reset_rate_limiters() -> None:
+    """Clear risk state and every rate limiter. Replay guards stay intact."""
     RISK_ENGINE.clear()
-    LIMIT_CAPTCHA_IP_1M.clear()
-    LIMIT_CAPTCHA_VERIFY_IP_10M.clear()
-    LIMIT_HV_IP_1M.clear()
-    LIMIT_REG_IP_10M.clear()
-    LIMIT_REG_IP_1H.clear()
-    LIMIT_REG_IP_24H.clear()
-    LIMIT_REG_GLOBAL_1H.clear()
-    LIMIT_INVITE_APPLY_USER_10M.clear()
-    LIMIT_LOGIN_FAIL_ACCT.clear()
-    LIMIT_LOGIN_FAIL_IP.clear()
-    LIMIT_PW_CHANGE_FAIL_USER.clear()
-    LIMIT_PW_CHANGE_FAIL_IP.clear()
-    LIMIT_RESET_FAIL_IP.clear()
-    LIMIT_OTP_EMAIL_60S.clear()
-    LIMIT_OTP_EMAIL_1H.clear()
-    LIMIT_OTP_IP_1H.clear()
-    LIMIT_ABUSE_NOTIFY_EMAIL_1H.clear()
+    for limiter in _ALL_RATE_LIMITERS:
+        limiter.clear()
+    try:
+        from server import community as _community
+
+        for limiter in (
+            _community.LIMIT_CREATE_IP,
+            _community.LIMIT_CREATE_GLOBAL,
+            _community.LIMIT_REPLY_IP,
+            _community.LIMIT_LOOKUP_IP,
+            _community.LIMIT_BADKEY_IP,
+        ):
+            limiter.clear()
+    except Exception:
+        pass
+
+
+def reset_security_state_for_tests() -> None:
+    reset_rate_limiters()
     CAPTCHA_REPLAY_GUARD._used.clear()
     HUMAN_CHALLENGE_REPLAY_GUARD._used.clear()
     HUMAN_TOKEN_REPLAY_GUARD._used.clear()
+    REPLAY_GUARD._used.clear()
 
 
 def mail_configured() -> bool:
@@ -306,14 +336,33 @@ async def _verify_human_proof(
     return False
 
 
-def _check_graphic_captcha(payload: dict[str, Any], iph: str, *, proof_purpose: str = "register") -> Optional[JSONResponse]:
+def _is_ip_whitelisted(ip: str) -> bool:
+    try:
+        return bool(get_store().is_ip_whitelisted(ip))
+    except Exception:
+        return False
+
+
+def _ip_limiter_hit(limiter: core.SlidingWindowLimiter, ip: str, iph: str) -> bool:
+    if _is_ip_whitelisted(ip):
+        return True
+    return limiter.hit(iph)
+
+
+def _ip_limiter_retry_after(limiter: core.SlidingWindowLimiter, ip: str, iph: str) -> int:
+    if _is_ip_whitelisted(ip):
+        return 0
+    return limiter.retry_after(iph)
+
+
+def _check_graphic_captcha(payload: dict[str, Any], iph: str, *, proof_purpose: str = "register", ip: str = "") -> Optional[JSONResponse]:
     """校验四位图形数字字母验证码（始终启用；错码立即销毁防爆破，正确则延迟至业务成功后消费；也接受同目的签名 proof）。"""
     captcha_proof = str(payload.get("captcha_proof") or "").strip()
     if captcha_proof and sec.verify_captcha_proof(
         _auth_secret(), iph, captcha_proof, expected_purpose=proof_purpose
     ):
         return None
-    if not LIMIT_CAPTCHA_VERIFY_IP_10M.hit(iph):
+    if not _ip_limiter_hit(LIMIT_CAPTCHA_VERIFY_IP_10M, ip, iph):
         return _err("图形验证码尝试过于频繁，请稍后再试", 429)
     captcha_ok, captcha_err = sec.verify_graphic_captcha(
         _auth_secret(),
@@ -360,6 +409,17 @@ async def _evaluate_request_risk(
             api_url=intel_url,
             timeout_sec=timeout_sec,
         )
+    store = get_store()
+    ip_wl = False
+    user_wl = False
+    risk_overrides: dict[str, list[str]] = {}
+    try:
+        ip_wl = store.is_ip_whitelisted(ip)
+        if user_id:
+            user_wl = store.is_user_whitelisted(user_id)
+        risk_overrides = store.get_risk_policy_overrides()
+    except Exception:
+        pass
     return RISK_ENGINE.evaluate(
         ip,
         iph,
@@ -368,6 +428,12 @@ async def _evaluate_request_risk(
         user_id=user_id,
         account_key=account_key,
         external_risk=ext_risk,
+        ip_whitelisted=ip_wl,
+        user_whitelisted=user_wl,
+        extra_allow_ips=risk_overrides.get("ip_allow_cidrs"),
+        extra_block_ips=risk_overrides.get("ip_block_cidrs"),
+        extra_allow_asns=risk_overrides.get("asn_allow"),
+        extra_block_asns=risk_overrides.get("asn_block"),
     )
 
 
@@ -937,7 +1003,7 @@ async def auth_config():
 async def auth_graphic_captcha(request: Request, theme: str = Query("light")):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    if not LIMIT_CAPTCHA_IP_1M.hit(iph):
+    if not _ip_limiter_hit(LIMIT_CAPTCHA_IP_1M, ip, iph):
         return _err("图形验证码刷新过于频繁，请稍后再试", 429)
     dark = str(theme or "").strip().lower() == "dark"
     cap = sec.issue_graphic_captcha(_auth_secret(), dark=dark)
@@ -957,7 +1023,7 @@ async def auth_graphic_captcha_verify(request: Request):
     purpose = str(payload.get("purpose") or "register").strip()
     if purpose not in sec.VALID_HUMAN_PURPOSES:
         purpose = "register"
-    err = _check_graphic_captcha(payload, iph, proof_purpose=purpose)
+    err = _check_graphic_captcha(payload, iph, proof_purpose=purpose, ip=ip)
     if err is not None:
         return err
     _consume_graphic_captcha(payload)
@@ -969,7 +1035,7 @@ async def auth_graphic_captcha_verify(request: Request):
 async def auth_human_verify_challenge(request: Request, purpose: str = Query("login")):
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    if not LIMIT_HV_IP_1M.hit(iph):
+    if not _ip_limiter_hit(LIMIT_HV_IP_1M, ip, iph):
         return _err("人机验证请求过于频繁，请稍后再试", 429)
     ch = sec.issue_human_challenge(_auth_secret(), iph, purpose=purpose)
     return _json({"ok": True, **ch})
@@ -986,7 +1052,7 @@ async def auth_human_verify_submit(request: Request):
 
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    if not LIMIT_HV_IP_1M.hit(iph):
+    if not _ip_limiter_hit(LIMIT_HV_IP_1M, ip, iph):
         return _err("人机验证尝试过于频繁，请稍后再试", 429)
 
     hv_token = str(payload.get("hv_token") or "").strip()
@@ -1132,7 +1198,7 @@ async def send_email_code(request: Request):
                 target_uid = str(found["user_id"])
                 nickname = str(found["username"])
             else:
-                email = core.validate_email(payload.get("email"))
+                email = store.validate_email_for_policy(payload.get("email"))
                 rate_key = core.canonicalize_email(email)
                 if purpose in ("bind_account", "change_email"):
                     if not current_user:
@@ -1178,7 +1244,7 @@ async def send_email_code(request: Request):
                 400,
                 {"code": "captcha_required", "field": "captcha"},
             )
-        cap_err = _check_graphic_captcha(payload, iph, proof_purpose="register")
+        cap_err = _check_graphic_captcha(payload, iph, proof_purpose="register", ip=ip)
         if cap_err is not None:
             return cap_err
         issued_captcha_proof = cap_proof or sec.issue_captcha_proof(
@@ -1212,7 +1278,7 @@ async def send_email_code(request: Request):
         return _err(f"发送太频繁，请 {wait_sec} 秒后再试", 429, {"retry_after": wait_sec})
     if not LIMIT_OTP_EMAIL_1H.hit(limit_key):
         return _err("该邮箱本小时验证码发送次数已达上限", 429)
-    if not LIMIT_OTP_IP_1H.hit(iph):
+    if not _ip_limiter_hit(LIMIT_OTP_IP_1H, ip, iph):
         return _err("当前网络请求验证码过于频繁，请稍后再试", 429)
 
     try:
@@ -1282,30 +1348,34 @@ async def register(request: Request):
             return _handle_churn_blacklist_error(exc)
         return _err(str(exc), exc.status_code, exc.extra)
     iph = core.hash_ip(ip, _auth_secret())
-    if not LIMIT_REG_IP_1H.hit(iph):
+    if not _ip_limiter_hit(LIMIT_REG_IP_1H, ip, iph):
         return _err("同一 IP 每小时最多注册 2 个账号，请稍后再试", 429, {"code": "register_ip_hourly_limit"})
-    if not LIMIT_REG_IP_10M.hit(iph):
-        LIMIT_REG_IP_1H.release_last(iph)
+    if not _ip_limiter_hit(LIMIT_REG_IP_10M, ip, iph):
+        if not _is_ip_whitelisted(ip):
+            LIMIT_REG_IP_1H.release_last(iph)
         return _err("注册过于频繁，请 10 分钟后再试", 429)
-    if not LIMIT_REG_IP_24H.hit(iph):
-        LIMIT_REG_IP_1H.release_last(iph)
-        LIMIT_REG_IP_10M.release_last(iph)
+    if not _ip_limiter_hit(LIMIT_REG_IP_24H, ip, iph):
+        if not _is_ip_whitelisted(ip):
+            LIMIT_REG_IP_1H.release_last(iph)
+            LIMIT_REG_IP_10M.release_last(iph)
         return _err("当前网络今日注册次数已达上限", 429)
     if not LIMIT_REG_GLOBAL_1H.hit("global"):
-        LIMIT_REG_IP_1H.release_last(iph)
-        LIMIT_REG_IP_10M.release_last(iph)
-        LIMIT_REG_IP_24H.release_last(iph)
+        if not _is_ip_whitelisted(ip):
+            LIMIT_REG_IP_1H.release_last(iph)
+            LIMIT_REG_IP_10M.release_last(iph)
+            LIMIT_REG_IP_24H.release_last(iph)
         return _err("当前注册人数较多，请稍后再试", 429)
 
     def _release_reg_limiters(*, include_10m: bool = False) -> None:
-        if include_10m:
-            LIMIT_REG_IP_10M.release_last(iph)
-            LIMIT_REG_IP_1H.release_last(iph)
-        LIMIT_REG_IP_24H.release_last(iph)
+        if not _is_ip_whitelisted(ip):
+            if include_10m:
+                LIMIT_REG_IP_10M.release_last(iph)
+                LIMIT_REG_IP_1H.release_last(iph)
+            LIMIT_REG_IP_24H.release_last(iph)
         LIMIT_REG_GLOBAL_1H.release_last("global")
 
     # 注册必做：四位图形数字字母验证码
-    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    captcha_err_resp = _check_graphic_captcha(payload, iph, ip=ip)
     if captcha_err_resp is not None:
         _release_reg_limiters(include_10m=True)
         return captcha_err_resp
@@ -1417,7 +1487,7 @@ async def login(request: Request):
         human_verified = True
 
     # 登录必做：四位图形数字字母验证码（置于风险人机验证之后，避免触发滑块弹窗时提前消耗图形码）
-    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    captcha_err_resp = _check_graphic_captcha(payload, iph, ip=ip)
     if captcha_err_resp is not None:
         return captcha_err_resp
 
@@ -1428,10 +1498,10 @@ async def login(request: Request):
         row = await asyncio.to_thread(store.verify_login, identifier, password)
     except core.UnauthorizedError as exc:
         RISK_ENGINE.record_login_failure(iph, acct_key)
-        if not LIMIT_LOGIN_FAIL_ACCT.hit(acct_key) or not LIMIT_LOGIN_FAIL_IP.hit(iph):
+        if not LIMIT_LOGIN_FAIL_ACCT.hit(acct_key) or not _ip_limiter_hit(LIMIT_LOGIN_FAIL_IP, ip, iph):
             return _err("登录失败次数过多，请 15 分钟后再试", 429)
-        next_risk = RISK_ENGINE.evaluate(
-            ip, iph, request.headers, scene="login", account_key=acct_key
+        next_risk = await _evaluate_request_risk(
+            request, ip, iph, scene="login", account_key=acct_key
         )
         extra = (
             {
@@ -1536,7 +1606,7 @@ async def login_with_email_code(request: Request):
             )
         human_verified = True
 
-    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    captcha_err_resp = _check_graphic_captcha(payload, iph, ip=ip)
     if captcha_err_resp is not None:
         return captcha_err_resp
 
@@ -1608,7 +1678,7 @@ async def logout(request: Request):
     iph = core.hash_ip(ip, _auth_secret())
     RISK_ENGINE.record_logout(iph, user_id=uid)
     store.revoke_session(tok)
-    risk = RISK_ENGINE.evaluate(ip, iph, request.headers, scene="login", user_id=uid)
+    risk = await _evaluate_request_risk(request, ip, iph, scene="login", user_id=uid)
     resp = _json(
         {
             "ok": True,
@@ -1662,7 +1732,7 @@ async def password_reset(request: Request):
         return bl_resp
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    if LIMIT_RESET_FAIL_IP.retry_after(iph) > 0:
+    if _ip_limiter_retry_after(LIMIT_RESET_FAIL_IP, ip, iph) > 0:
         return _err("密码重置失败次数过多，请 15 分钟后再试", 429)
     email = str(payload.get("email") or "").strip().lower()
     acct_key = core.canonicalize_email(email)[:64]
@@ -1685,7 +1755,7 @@ async def password_reset(request: Request):
                 },
             )
     # 重置密码必做：四位图形数字字母验证码（置于风险人机验证之后，避免触发滑块弹窗时提前消耗图形码）
-    captcha_err_resp = _check_graphic_captcha(payload, iph)
+    captcha_err_resp = _check_graphic_captcha(payload, iph, ip=ip)
     if captcha_err_resp is not None:
         return captcha_err_resp
 
@@ -1698,8 +1768,9 @@ async def password_reset(request: Request):
             new_password=str(payload.get("new_password") or ""),
         )
     except core.AuthError as exc:
-        LIMIT_RESET_FAIL_IP.hit(iph)
-        RISK_ENGINE.record_reset_failure(iph)
+        if not _is_ip_whitelisted(ip):
+            LIMIT_RESET_FAIL_IP.hit(iph)
+            RISK_ENGINE.record_reset_failure(iph)
         return _err(str(exc), exc.status_code, exc.extra)
     _consume_graphic_captcha(payload)
     row_email = str((row["email"] if row is not None else "") or email or "").strip().lower()
@@ -1813,7 +1884,7 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
     uid = str(user["user_id"])
     ip = _client_ip(request)
     iph = core.hash_ip(ip, _auth_secret())
-    if LIMIT_PW_CHANGE_FAIL_USER.retry_after(uid) > 0 or LIMIT_PW_CHANGE_FAIL_IP.retry_after(iph) > 0:
+    if LIMIT_PW_CHANGE_FAIL_USER.retry_after(uid) > 0 or _ip_limiter_retry_after(LIMIT_PW_CHANGE_FAIL_IP, ip, iph) > 0:
         return _err("密码验证失败次数过多，请 15 分钟后再试", 429)
     human_verified = False
     if store.requires_password_change_human_verify(uid):
@@ -1841,7 +1912,8 @@ async def account_change_password(request: Request, user: dict[str, Any] = Depen
         )
     except core.AuthError as exc:
         LIMIT_PW_CHANGE_FAIL_USER.hit(uid)
-        LIMIT_PW_CHANGE_FAIL_IP.hit(iph)
+        if not _is_ip_whitelisted(ip):
+            LIMIT_PW_CHANGE_FAIL_IP.hit(iph)
         return _err(str(exc), exc.status_code, exc.extra)
 
     token = store.create_session(
@@ -1883,8 +1955,9 @@ async def account_delete(request: Request, user: dict[str, Any] = Depends(requir
         return _err("请求格式错误", 400)
 
     uid = str(user["user_id"])
-    iph = core.hash_ip(_client_ip(request), _auth_secret())
-    if LIMIT_DELETE_FAIL_USER.retry_after(uid) > 0 or LIMIT_DELETE_FAIL_IP.retry_after(iph) > 0:
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    if LIMIT_DELETE_FAIL_USER.retry_after(uid) > 0 or _ip_limiter_retry_after(LIMIT_DELETE_FAIL_IP, ip, iph) > 0:
         return _err("验证失败次数过多，请 15 分钟后再试", 429)
 
     try:
@@ -1892,11 +1965,12 @@ async def account_delete(request: Request, user: dict[str, Any] = Depends(requir
             user_id=uid,
             password=str(payload.get("password") or ""),
             email_code=payload.get("email_code"),
-            ip=_client_ip(request),
+            ip=ip,
         )
     except core.AuthError as exc:
         LIMIT_DELETE_FAIL_USER.hit(uid)
-        LIMIT_DELETE_FAIL_IP.hit(iph)
+        if not _is_ip_whitelisted(ip):
+            LIMIT_DELETE_FAIL_IP.hit(iph)
         return _err(str(exc), exc.status_code, exc.extra)
 
     try:
@@ -2057,8 +2131,9 @@ async def account_redeem_pro_code(request: Request, user: dict[str, Any] = Depen
         return _err("请求格式错误", 400)
 
     uid = str(user["user_id"])
-    iph = core.hash_ip(_client_ip(request), _auth_secret())
-    if not LIMIT_REDEEM_USER_10M.hit(uid) or not LIMIT_REDEEM_IP_10M.hit(iph):
+    ip = _client_ip(request)
+    iph = core.hash_ip(ip, _auth_secret())
+    if not LIMIT_REDEEM_USER_10M.hit(uid) or not _ip_limiter_hit(LIMIT_REDEEM_IP_10M, ip, iph):
         return _err("兑换尝试过于频繁，请 10 分钟后再试", 429)
 
     store = get_store()
@@ -2256,7 +2331,7 @@ async def admin_blacklist_ip(request: Request):
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
     email_scheduled = False
-    if notify_email:
+    if notify_email and not res.get("whitelisted"):
         email_scheduled = _schedule_abuse_blacklisted_email(
             notify_email,
             reason=str(res.get("reason") or reason),
@@ -2315,7 +2390,7 @@ async def admin_blacklist_email(request: Request):
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
     email_scheduled = False
-    if should_send_email:
+    if should_send_email and not res.get("whitelisted"):
         email_scheduled = _schedule_abuse_blacklisted_email(
             str(res["email_lower"]),
             reason=str(res.get("reason") or reason),
@@ -2476,8 +2551,9 @@ async def admin_whitelist_user(request: Request):
         return _err("请求格式错误", 400)
     identifier = str(payload.get("user") or payload.get("user_id") or "").strip()
     note = str(payload.get("note") or "manual_whitelist").strip()
+    unban = bool(payload.get("unban", False))
     try:
-        res = get_store().whitelist_user(identifier, note=note)
+        res = get_store().whitelist_user(identifier, note=note, unban=unban)
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
     return _json({"ok": True, **res}, cache="private, no-store")
@@ -2767,3 +2843,490 @@ async def admin_revoke_pro_code(request: Request):
     if not ok:
         return _err("未找到可用的未使用兑换码（可能不存在、已兑换或已作废）", 404)
     return _json({"ok": True, "revoked": True}, cache="private, no-store")
+
+
+# ---------------------------------------------------------------------------
+# 扩展后台管理 API（域名/ASN 黑白名单、用户查询、会员管理、安全策略、审计日志、维护）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/admin/users")
+async def admin_list_users(
+    request: Request,
+    q: str = Query(""),
+    limit: int = Query(50),
+    offset: int = Query(0),
+    pro_only: bool = Query(False),
+    banned_only: bool = Query(False),
+):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    parsed_limit, err = _parse_admin_int(limit, "limit")
+    if err is not None:
+        return err
+    parsed_offset, err = _parse_admin_int(offset, "offset")
+    if err is not None:
+        return err
+    assert parsed_limit is not None and parsed_offset is not None
+    data = get_store().list_users(
+        query=q,
+        limit=parsed_limit,
+        offset=parsed_offset,
+        pro_only=bool(pro_only),
+        banned_only=bool(banned_only),
+        avatar_base_url=_public_api_base(request),
+    )
+    return _json({"ok": True, **data}, cache="private, no-store")
+
+
+@router.get("/api/admin/account")
+async def admin_get_account(request: Request, user: str = Query("")):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    identifier = str(user or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    try:
+        detail = get_store().get_admin_user_detail(
+            identifier,
+            avatar_base_url=_public_api_base(request),
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "user": detail}, cache="private, no-store")
+
+
+async def _admin_set_account_pro_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    clear = bool(payload.get("clear", False))
+    permanent = True if payload.get("permanent") is True else None
+    add_days: Optional[int] = None
+    if "days" in payload and payload.get("days") is not None:
+        parsed_days, err = _parse_admin_int(payload.get("days"), "days")
+        if err is not None:
+            return err
+        add_days = parsed_days
+    if not clear and permanent is None and add_days is None:
+        return _err("请至少指定 days、permanent 或 clear 之一", 400)
+    stack = payload.get("stack", True)
+    if not isinstance(stack, bool):
+        return _err("字段 stack 必须是布尔值", 400)
+    store = get_store()
+    try:
+        row = store.set_user_pro(
+            identifier=identifier,
+            permanent=permanent,
+            add_days=add_days,
+            clear=clear,
+            stack=stack,
+        )
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json(
+        {"ok": True, "user": store.public_user_dict(row, avatar_base_url=_public_api_base(request))},
+        cache="private, no-store",
+    )
+
+
+@router.post("/api/admin/account/pro")
+async def admin_post_account_pro(request: Request):
+    return await _admin_set_account_pro_impl(request)
+
+
+@router.put("/api/admin/account/pro")
+async def admin_put_account_pro(request: Request):
+    return await _admin_set_account_pro_impl(request)
+
+
+@router.post("/api/admin/account/reset-email-bind")
+async def admin_reset_email_bind(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    count = 0
+    if "count" in payload and payload.get("count") is not None:
+        parsed_count, err = _parse_admin_int(payload.get("count"), "count")
+        if err is not None:
+            return err
+        assert parsed_count is not None
+        count = parsed_count
+    store = get_store()
+    row = store.find_user_by_identifier(identifier)
+    if not row:
+        return _err(f"未找到用户：{identifier}", 404)
+    try:
+        updated = store.reset_email_bind_quota(str(row["user_id"]), count=count)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json(
+        {"ok": True, "user": store.public_user_dict(updated, avatar_base_url=_public_api_base(request))},
+        cache="private, no-store",
+    )
+
+
+@router.post("/api/admin/account/revoke-sessions")
+async def admin_revoke_sessions(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    identifier = str(payload.get("user") or "").strip()
+    if not identifier:
+        return _err("请提供 user（用户名、8 位 ID 或邮箱）", 400)
+    reason_raw = payload.get("reason")
+    reason = str(reason_raw).strip() if reason_raw is not None and str(reason_raw).strip() else None
+    store = get_store()
+    row = store.find_user_by_identifier(identifier)
+    if not row:
+        return _err(f"未找到用户：{identifier}", 404)
+    uid = str(row["user_id"])
+    revoked_count = store.revoke_user_sessions(uid, reason=reason)
+    return _json(
+        {"ok": True, "user_id": uid, "username": str(row["username"]), "revoked_count": revoked_count},
+        cache="private, no-store",
+    )
+
+
+@router.post("/api/admin/blacklist/email-domain")
+async def admin_blacklist_email_domain(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    domain = str(payload.get("domain") or "").strip()
+    reason = str(payload.get("reason") or "manual_blacklist").strip()
+    try:
+        res = get_store().blacklist_email_domain(domain, reason=reason)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unblacklist_email_domain_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    domain = str(payload.get("domain") or "").strip()
+    try:
+        removed = get_store().unblacklist_email_domain(domain)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/blacklist/email-domain")
+async def admin_delete_blacklist_email_domain(request: Request):
+    return await _admin_unblacklist_email_domain_impl(request)
+
+
+@router.post("/api/admin/blacklist/email-domain/remove")
+async def admin_remove_blacklist_email_domain(request: Request):
+    return await _admin_unblacklist_email_domain_impl(request)
+
+
+@router.post("/api/admin/whitelist/email-domain")
+async def admin_whitelist_email_domain(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    domain = str(payload.get("domain") or "").strip()
+    note = str(payload.get("note") or "manual_whitelist").strip()
+    try:
+        res = get_store().whitelist_email_domain(domain, note=note)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unwhitelist_email_domain_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    domain = str(payload.get("domain") or "").strip()
+    try:
+        removed = get_store().unwhitelist_email_domain(domain)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/whitelist/email-domain")
+async def admin_delete_whitelist_email_domain(request: Request):
+    return await _admin_unwhitelist_email_domain_impl(request)
+
+
+@router.post("/api/admin/whitelist/email-domain/remove")
+async def admin_remove_whitelist_email_domain(request: Request):
+    return await _admin_unwhitelist_email_domain_impl(request)
+
+
+@router.post("/api/admin/blacklist/asn")
+async def admin_blacklist_asn(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    asn = payload.get("asn")
+    reason = str(payload.get("reason") or "manual_blacklist").strip()
+    try:
+        res = get_store().blacklist_asn(asn, reason=reason)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unblacklist_asn_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        removed = get_store().unblacklist_asn(payload.get("asn"))
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/blacklist/asn")
+async def admin_delete_blacklist_asn(request: Request):
+    return await _admin_unblacklist_asn_impl(request)
+
+
+@router.post("/api/admin/blacklist/asn/remove")
+async def admin_remove_blacklist_asn(request: Request):
+    return await _admin_unblacklist_asn_impl(request)
+
+
+@router.post("/api/admin/whitelist/asn")
+async def admin_whitelist_asn(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    asn = payload.get("asn")
+    note = str(payload.get("note") or "manual_whitelist").strip()
+    try:
+        res = get_store().whitelist_asn(asn, note=note)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, **res}, cache="private, no-store")
+
+
+async def _admin_unwhitelist_asn_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        removed = get_store().unwhitelist_asn(payload.get("asn"))
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/whitelist/asn")
+async def admin_delete_whitelist_asn(request: Request):
+    return await _admin_unwhitelist_asn_impl(request)
+
+
+@router.post("/api/admin/whitelist/asn/remove")
+async def admin_remove_whitelist_asn(request: Request):
+    return await _admin_unwhitelist_asn_impl(request)
+
+
+@router.get("/api/admin/security/policy")
+async def admin_get_security_policy(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    from server import secret_vault as _sv
+
+    return _json(
+        {
+            "ok": True,
+            "policy": get_store().get_security_policy(),
+            "vault_banned_ips": _sv.list_vault_banned_ips(),
+        },
+        cache="private, no-store",
+    )
+
+
+async def _admin_set_security_policy_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        updated = get_store().set_security_policy(payload, actor="admin:api")
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "policy": updated}, cache="private, no-store")
+
+
+@router.put("/api/admin/security/policy")
+async def admin_put_security_policy(request: Request):
+    return await _admin_set_security_policy_impl(request)
+
+
+@router.post("/api/admin/security/policy")
+async def admin_post_security_policy(request: Request):
+    return await _admin_set_security_policy_impl(request)
+
+
+@router.delete("/api/admin/security/policy")
+async def admin_delete_security_policy(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    policy = get_store().reset_security_policy(actor="admin:api")
+    return _json({"ok": True, "policy": policy, "reset": True}, cache="private, no-store")
+
+
+@router.post("/api/admin/security/reset-rate-limits")
+async def admin_reset_rate_limits(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    ip = ""
+    try:
+        payload = await request.json()
+        if isinstance(payload, dict):
+            ip = str(payload.get("ip") or "").strip()
+    except ValueError:
+        pass
+    from server import secret_vault as _sv
+
+    reset_rate_limiters()
+    vault_unbanned = _sv.unban_vault_ip(ip)
+    return _json(
+        {
+            "ok": True,
+            "rate_limits_cleared": True,
+            "vault_unbanned_count": vault_unbanned,
+            "ip": ip or None,
+        },
+        cache="private, no-store",
+    )
+
+
+@router.get("/api/admin/audit-log")
+async def admin_audit_log(
+    request: Request,
+    limit: int = Query(100),
+    action: str = Query(""),
+    user: str = Query(""),
+):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    parsed_limit, err = _parse_admin_int(limit, "limit")
+    if err is not None:
+        return err
+    assert parsed_limit is not None
+    logs = get_store().list_security_audit_logs(
+        limit=parsed_limit,
+        action=action,
+        user_id=user,
+    )
+    return _json({"ok": True, "logs": logs}, cache="private, no-store")
+
+
+@router.post("/api/admin/maintenance/purge-orphans")
+async def admin_purge_orphans(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    assets_dir: Optional[Path] = None
+    feedback_dir: Optional[Path] = None
+    try:
+        from server import assistant_assets as _aa
+
+        assets_dir = _aa.ASSET_STORE.base_dir
+    except Exception:
+        assets_dir = None
+    try:
+        from server import community as _cm
+
+        feedback_dir = _cm.FEEDBACK_DIR
+    except Exception:
+        feedback_dir = None
+    counts = get_store().purge_orphaned_account_data(
+        assistant_assets_dir=assets_dir,
+        feedback_dir=feedback_dir,
+    )
+    return _json({"ok": True, "purged": counts}, cache="private, no-store")

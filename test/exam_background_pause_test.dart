@@ -204,7 +204,7 @@ void main() {
   }
 
   testWidgets(
-      'Practice mode auto-pauses on inactive, prompts resume, continues, and exits',
+      'Practice mode ignores brief inactive, auto-pauses on sustained inactive, prompts resume, continues, and exits',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     var exitCalls = 0;
@@ -226,16 +226,40 @@ void main() {
     expect(find.text('已暂停'), findsNothing);
     expect(find.text('00:15'), findsOneWidget);
 
-    // Switch away (e.g. desktop Alt+Tab / inactive)
+    // Brief focus loss (closing a desktop ad popup, pulling down the
+    // notification shade): inactive for 1s must NOT pause the exam.
     _transitionLifecycle(tester, [AppLifecycleState.inactive]);
-    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('已暂停'), findsNothing);
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    expect(find.text('00:14'), findsOneWidget);
+
+    // Focus returns within the grace period: no dialog, no pause.
+    _transitionLifecycle(tester, [AppLifecycleState.resumed]);
+    await _pumpFrames(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('已暂停'), findsNothing);
+
+    // Sustained inactive (genuine switch-away): auto-pause once the
+    // grace period expires, freezing the countdown where it was.
+    _transitionLifecycle(tester, [AppLifecycleState.inactive]);
+    await tester.pump(const Duration(seconds: 3));
     expect(find.text('已暂停'), findsWidgets);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
+    Set<String> countdownTexts() => tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data)
+        .whereType<String>()
+        .where((s) => RegExp(r'^\d\d:\d\d$').hasMatch(s))
+        .toSet();
+    final frozenTexts = countdownTexts();
+    expect(frozenTexts, isNotEmpty);
+    expect(frozenTexts, isNot(contains('00:15')));
 
-    // Countdown stays frozen while paused
+    // Countdown stays frozen while paused (never restarted from head)
     await tester.pump(const Duration(seconds: 3));
-    expect(find.text('00:15'), findsOneWidget);
+    expect(countdownTexts(), frozenTexts);
     expect(find.text('已暂停'), findsWidgets);
 
     // Return to exam -> resume confirmation dialog opens
@@ -299,13 +323,29 @@ void main() {
     expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
     expect(find.text('已暂停'), findsNothing);
 
+    // Brief inactive does not pause even in strict mode.
     _transitionLifecycle(tester, [AppLifecycleState.inactive]);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('已暂停'), findsNothing);
+    _transitionLifecycle(tester, [AppLifecycleState.resumed]);
+    await _pumpFrames(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('已暂停'), findsNothing);
+
+    // Real backgrounding (hidden) pauses immediately.
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+    ]);
     await tester.pump();
     expect(find.text('已暂停'), findsWidgets);
     expect(find.byIcon(Icons.pause_rounded), findsNothing);
     expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
 
-    _transitionLifecycle(tester, [AppLifecycleState.resumed]);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('考试已暂停'), findsOneWidget);
@@ -514,6 +554,67 @@ void main() {
     await _pumpFrames(tester);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('已暂停'), findsNothing);
+  });
+
+  testWidgets(
+      'Resume after background pause is single-flight and continues the original progress',
+      (tester) async {
+    await setViewport(tester, const Size(360, 640));
+    final fakePlayer = _FakeSoundCheckPlayer();
+    final fakeRecorder = _FakeSoundCheckRecorder();
+    addTearDown(fakePlayer.dispose);
+    addTearDown(fakeRecorder.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CelstColors.theme(),
+        home: ExamFlowScreen(
+          config: _buildConfig(),
+          evaluator: CelstEvaluator(XfKeyPool()),
+          onFinished: (_) {},
+          onExit: () {},
+          initialStage: ExamInitialStage.partC,
+          audioPlayer: fakePlayer,
+          recorder: fakeRecorder,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('00:15'), findsOneWidget);
+
+    // Let the original progress advance, then really background the exam.
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('00:12'), findsOneWidget);
+    _transitionLifecycle(tester, [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
+    await tester.pump();
+    expect(find.text('已暂停'), findsWidgets);
+    expect(fakePlayer.pauseCalls, 1);
+    expect(fakePlayer.resumeCalls, 0);
+
+    // Return and continue: exactly one resume, progress continues from
+    // 00:12 instead of restarting from the head, no new audio start.
+    _transitionLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    await _pumpFrames(tester);
+    expect(find.text('考试已暂停'), findsOneWidget);
+    await tester.tap(find.text('继续考试'));
+    await _pumpFrames(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('已暂停'), findsNothing);
+    expect(fakePlayer.resumeCalls, 1);
+    expect(fakePlayer.playBytesCalls, 0);
+    expect(find.text('00:15'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:11'), findsOneWidget);
+    expect(fakePlayer.resumeCalls, 1);
+    expect(fakePlayer.pauseCalls, 1);
   });
 
   testWidgets(

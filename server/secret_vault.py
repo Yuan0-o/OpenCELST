@@ -26,6 +26,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -107,6 +108,12 @@ _RUNTIME_DENY_PREFIXES = (
 )
 _RUNTIME_DENY_EXACT = frozenset({
     "ACCESS_TOKEN",
+    "ADMIN_TOKEN",
+    "ACCOUNT_ADMIN_TOKEN",
+    "ANNOUNCEMENT_ADMIN_TOKEN",
+    "THEME_ADMIN_TOKEN",
+    "PRO_PLANS_ADMIN_TOKEN",
+    "COMMUNITY_ADMIN_TOKEN",
     "OPENCELST_VAULT_KEY",
     "BILIBILI_SESSDATA",
     "MAIL_FROM",
@@ -241,6 +248,7 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "VAULT_ALLOWED_WORKFLOW",
             "VAULT_ALLOWED_REF",
             "VAULT_OIDC_AUDIENCE",
+            "VAULT_IP_ALLOWLIST",
         ),
     ),
     (
@@ -379,6 +387,12 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "[6] Auth, Security & Community Feedback",
         (
+            "ADMIN_TOKEN",
+            "ACCOUNT_ADMIN_TOKEN",
+            "ANNOUNCEMENT_ADMIN_TOKEN",
+            "THEME_ADMIN_TOKEN",
+            "PRO_PLANS_ADMIN_TOKEN",
+            "COMMUNITY_ADMIN_TOKEN",
             "AUTH_SECRET",
             "AUTH_COOKIE_DOMAIN",
             "AUTH_SESSION_TTL_SEC",
@@ -387,10 +401,20 @@ _SECTION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "AUTH_RISK_IP_ALLOWLIST",
             "AUTH_RISK_IP_BLOCKLIST",
             "AUTH_RISK_ASN_LIST",
+            "AUTH_RISK_ALLOW_ASN_LIST",
             "AUTH_RISK_CIDR_FILE",
+            "AUTH_RISK_ALLOW_CIDR_FILE",
             "AUTH_RISK_SCORE_THRESHOLD",
             "AUTH_ANOMALY_LOGOUT_IP_LIMIT",
             "AUTH_ANOMALY_LOGOUT_USER_LIMIT",
+            "IP_JUMP_BAN_ENABLED",
+            "IP_JUMP_BAN_DISTINCT_BUCKETS",
+            "IP_DAILY_BAN_DISTINCT_BUCKETS",
+            "DEVICE_SHARE_BAN_ENABLED",
+            "DEVICE_SHARE_BAN_DISTINCT",
+            "ACCOUNT_CHURN_WINDOW_SEC",
+            "EXTRA_ALLOWED_EMAIL_DOMAINS",
+            "EXTRA_DISPOSABLE_EMAIL_DOMAINS",
             "IP_RISK_API_URL",
             "IP_RISK_API_TIMEOUT_SEC",
             "COMMUNITY_REPO",
@@ -421,7 +445,7 @@ def is_vault_or_ci_key(key: str) -> bool:
 
 def _is_denied_output_key(key: str) -> bool:
     upper = (key or "").strip().upper()
-    if upper in _RUNTIME_DENY_EXACT:
+    if upper in _RUNTIME_DENY_EXACT or upper == "ADMIN_TOKEN" or upper.endswith("_ADMIN_TOKEN"):
         return True
     return any(upper.startswith(p) for p in _RUNTIME_DENY_PREFIXES)
 
@@ -817,6 +841,29 @@ class _VaultIpLimiter:
             else:
                 self._failures[ip] = recent
 
+    def unban(self, ip: str = "") -> int:
+        clean = str(ip or "").strip()
+        with self._lock:
+            if not clean:
+                removed = len(self._banned_until)
+                self._banned_until.clear()
+                self._failures.clear()
+                return removed
+            had = 1 if self._banned_until.pop(clean, None) is not None else 0
+            self._failures.pop(clean, None)
+            return had
+
+    def list_banned(self, *, now: Optional[float] = None) -> list[dict[str, Any]]:
+        t = time.monotonic() if now is None else now
+        out: list[dict[str, Any]] = []
+        with self._lock:
+            expired = [ip for ip, until in self._banned_until.items() if t >= until]
+            for ip in expired:
+                self._banned_until.pop(ip, None)
+            for ip, until in self._banned_until.items():
+                out.append({"ip": ip, "remaining_sec": max(0, int(until - t))})
+        return out
+
     def reset(self) -> None:
         with self._lock:
             self._failures.clear()
@@ -926,11 +973,63 @@ _JWKS_CACHE = _JwksCache()
 
 # Optional test hook overriding JWKS lookup: callable(kid: str) -> Optional[dict[str, Any]]
 _JWKS_OVERRIDE: Optional[Callable[[str], Optional[dict[str, Any]]]] = None
+# Optional DB IP whitelist checker hook wired by app.py without circular imports.
+_IP_WHITELIST_CHECKER: Optional[Callable[[str], bool]] = None
 
 
 def set_jwks_override_for_tests(fn: Optional[Callable[[str], Optional[dict[str, Any]]]]) -> None:
     global _JWKS_OVERRIDE
     _JWKS_OVERRIDE = fn
+
+
+def set_ip_whitelist_checker(fn: Optional[Callable[[str], bool]]) -> None:
+    global _IP_WHITELIST_CHECKER
+    _IP_WHITELIST_CHECKER = fn
+
+
+def unban_vault_ip(ip: str = "") -> int:
+    return _IP_LIMITER.unban(ip)
+
+
+def list_vault_banned_ips() -> list[dict[str, Any]]:
+    return _IP_LIMITER.list_banned()
+
+
+def _is_vault_ip_whitelisted(ip: str, entries: Mapping[str, str]) -> bool:
+    clean = str(ip or "").strip()
+    if not clean or clean == "unknown":
+        return False
+    raw_allow = (
+        str(entries.get("VAULT_IP_ALLOWLIST") or "").strip()
+        or str(os.environ.get("VAULT_IP_ALLOWLIST") or "").strip()
+    )
+    if raw_allow:
+        try:
+            ip_obj = ipaddress.ip_address(clean)
+        except ValueError:
+            ip_obj = None
+        if ip_obj is not None:
+            for part in re.split(r"[,;\s]+", raw_allow):
+                tok = part.strip()
+                if not tok:
+                    continue
+                try:
+                    if "/" in tok:
+                        net = ipaddress.ip_network(tok, strict=False)
+                        if ip_obj.version == net.version and ip_obj in net:
+                            return True
+                    else:
+                        if ip_obj == ipaddress.ip_address(tok):
+                            return True
+                except ValueError:
+                    continue
+    if _IP_WHITELIST_CHECKER is not None:
+        try:
+            if _IP_WHITELIST_CHECKER(clean):
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def reset_vault_state_for_tests() -> None:
@@ -1078,14 +1177,16 @@ def vault_health_status() -> dict[str, Any]:
 
 async def fetch_vault_secrets(route_id: str, request: Request):
     ip = _client_ip(request)
-    if _IP_LIMITER.is_banned(ip):
+    entries = _VAULT_CACHE.get()
+    whitelisted = _is_vault_ip_whitelisted(ip, entries)
+    if not whitelisted and _IP_LIMITER.is_banned(ip):
         return _not_found()
 
     def _fail():
-        _IP_LIMITER.record_failure(ip)
+        if not whitelisted:
+            _IP_LIMITER.record_failure(ip)
         return _not_found()
 
-    entries = _VAULT_CACHE.get()
     vault_key = entries.get("VAULT_API_KEY", "").strip()
     if len(vault_key) < _MIN_VAULT_KEY_LEN:
         return _fail()

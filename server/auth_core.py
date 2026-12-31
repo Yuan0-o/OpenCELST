@@ -77,6 +77,78 @@ def _parse_threshold_env(key: str, default: int, *, min_val: int) -> int:
     return default
 
 
+def _parse_ip_or_cidr(raw: str) -> tuple[bool, str]:
+    s = str(raw or "").strip()
+    if not s:
+        raise AuthError("请提供有效 IP 或 CIDR 网段")
+    if "/" in s:
+        try:
+            net = ipaddress.ip_network(s, strict=False)
+        except ValueError as exc:
+            raise AuthError("请提供有效的 IP 或 CIDR 网段") from exc
+        return True, str(net)
+    try:
+        ip_obj = ipaddress.ip_address(s)
+    except ValueError as exc:
+        raise AuthError("请提供有效的 IP 或 CIDR 网段") from exc
+    return False, str(ip_obj)
+
+
+def _normalize_asn(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if s.lower().startswith("as"):
+        s = s[2:].strip()
+    if not s or not s.isdigit() or len(s) > 10:
+        raise AuthError("请提供有效的 ASN 编号（如 13335 或 AS13335）")
+    return str(int(s))
+
+
+def _normalize_email_domain(raw: Any) -> str:
+    d = str(raw or "").strip().lower().lstrip("@").strip(".")
+    if not d or len(d) > 180 or "." not in d or " " in d:
+        raise AuthError("请提供有效的邮箱域名（如 example.edu.cn）")
+    labels = d.split(".")
+    if any(
+        (
+            not lbl
+            or len(lbl) > 63
+            or lbl.startswith("-")
+            or lbl.endswith("-")
+            or not all(ch.isascii() and (ch.isalnum() or ch == "-") for ch in lbl)
+        )
+        for lbl in labels
+    ):
+        raise AuthError("请提供有效的邮箱域名（如 example.edu.cn）")
+    return d
+
+
+def _domain_matches_rules(domain: str, domain_set: set[str]) -> bool:
+    d = str(domain or "").strip().lower().strip(".")
+    if not d or not domain_set:
+        return False
+    parts = d.split(".")
+    for i in range(len(parts) - 1):
+        if ".".join(parts[i:]) in domain_set:
+            return True
+    return d in domain_set
+
+
+def _ip_matches_nets(
+    raw_ip: str,
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    if not raw_ip or not nets:
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(raw_ip)
+    except ValueError:
+        return False
+    for net in nets:
+        if ip_obj.version == net.version and ip_obj in net:
+            return True
+    return False
+
+
 def _ip_jump_ban_threshold() -> int:
     return _parse_threshold_env("IP_JUMP_BAN_DISTINCT_BUCKETS", IP_JUMP_BAN_DISTINCT_BUCKETS, min_val=2)
 
@@ -3622,11 +3694,16 @@ class AccountStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.avatar_dir.mkdir(parents=True, exist_ok=True)
         self._ip_blacklist_cache: set[str] = set()
+        self._ip_blacklist_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         self._ip_blacklist_loaded_at: float = 0.0
         self._ip_blacklist_data_version: Optional[int] = None
         self._ip_whitelist_cache: set[str] = set()
+        self._ip_whitelist_nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         self._ip_whitelist_loaded_at: float = 0.0
         self._ip_whitelist_data_version: Optional[int] = None
+        self._domain_rules_data_version: Optional[int] = None
+        self._domain_whitelist_cache: set[str] = set()
+        self._domain_blacklist_cache: set[str] = set()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
         self._conn.row_factory = sqlite3.Row
         try:
@@ -3910,6 +3987,30 @@ class AccountStore:
                 CREATE TABLE IF NOT EXISTS user_whitelist (
                     user_id TEXT PRIMARY KEY,
                     note TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS email_domain_blacklist (
+                    domain TEXT PRIMARY KEY,
+                    reason TEXT NOT NULL DEFAULT 'manual_blacklist',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS email_domain_whitelist (
+                    domain TEXT PRIMARY KEY,
+                    note TEXT NOT NULL DEFAULT 'manual_whitelist',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS asn_blacklist (
+                    asn TEXT PRIMARY KEY,
+                    reason TEXT NOT NULL DEFAULT 'manual_blacklist',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS asn_whitelist (
+                    asn TEXT PRIMARY KEY,
+                    note TEXT NOT NULL DEFAULT 'manual_whitelist',
                     created_at INTEGER NOT NULL
                 );
 
@@ -5058,7 +5159,7 @@ class AccountStore:
         clean_code: Optional[str] = None
         clean_invite = normalize_invite_code(invite_code) if invite_code and str(invite_code).strip() else ""
         if email and str(email).strip():
-            clean_email = validate_email(email)
+            clean_email = self.validate_email_for_policy(email)
             canon_email = canonicalize_email(clean_email)
             if not email_code or not str(email_code).strip():
                 raise AuthError("请输入邮箱收到的 6 位验证码")
@@ -5516,7 +5617,7 @@ class AccountStore:
             )
 
     def check_email_bind_allowed(self, user_id: str, new_email: str, *, current_ts: Optional[int] = None) -> str:
-        clean_email = validate_email(new_email)
+        clean_email = self.validate_email_for_policy(new_email)
         canon_email = canonicalize_email(clean_email)
         ts = now_ts() if current_ts is None else int(current_ts)
         with self._lock:
@@ -7163,7 +7264,8 @@ class AccountStore:
         clean_email: Optional[str] = None,
         current_ts: int,
     ) -> None:
-        window_start = int(current_ts) - _account_churn_window_sec()
+        sec_policy = self._get_security_policy_locked()
+        window_start = int(current_ts) - int(sec_policy["account_churn_window_sec"])
         ip_valid = _is_auto_blacklistable_ip(ip)
         iph = hash_ip(ip, self.secret) if ip_valid else ""
         masked = mask_ip_for_log(ip) if ip_valid else ""
@@ -7300,10 +7402,23 @@ class AccountStore:
             return
         ts = now_ts()
         rows = self._conn.execute(
-            "SELECT ip_hash FROM ip_blacklist WHERE expires_at IS NULL OR expires_at > ?",
+            "SELECT ip_hash, ip_masked FROM ip_blacklist WHERE expires_at IS NULL OR expires_at > ?",
             (ts,),
         ).fetchall()
-        self._ip_blacklist_cache = {str(r["ip_hash"]) for r in rows if r["ip_hash"]}
+        cache: set[str] = set()
+        nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for r in rows:
+            ih = str(r["ip_hash"] or "").strip()
+            if not ih:
+                continue
+            cache.add(ih)
+            if ih.startswith("cidr:"):
+                try:
+                    nets.append(ipaddress.ip_network(ih[5:], strict=False))
+                except ValueError:
+                    pass
+        self._ip_blacklist_cache = cache
+        self._ip_blacklist_nets = nets
         self._ip_blacklist_loaded_at = now_m
         self._ip_blacklist_data_version = data_ver
 
@@ -7317,18 +7432,48 @@ class AccountStore:
             and (now_m - self._ip_whitelist_loaded_at) < 30.0
         ):
             return
-        rows = self._conn.execute("SELECT ip_hash FROM ip_whitelist").fetchall()
-        self._ip_whitelist_cache = {str(r["ip_hash"]) for r in rows if r["ip_hash"]}
+        rows = self._conn.execute("SELECT ip_hash, ip_masked FROM ip_whitelist").fetchall()
+        cache: set[str] = set()
+        nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for r in rows:
+            ih = str(r["ip_hash"] or "").strip()
+            if not ih:
+                continue
+            cache.add(ih)
+            if ih.startswith("cidr:"):
+                try:
+                    nets.append(ipaddress.ip_network(ih[5:], strict=False))
+                except ValueError:
+                    pass
+        self._ip_whitelist_cache = cache
+        self._ip_whitelist_nets = nets
         self._ip_whitelist_loaded_at = now_m
         self._ip_whitelist_data_version = data_ver
+
+    def _refresh_domain_rules_cache_locked(self, *, force: bool = False) -> None:
+        dv_row = self._conn.execute("PRAGMA data_version").fetchone()
+        data_ver = int(dv_row[0]) if dv_row is not None else 0
+        if not force and data_ver == self._domain_rules_data_version:
+            return
+        wl_rows = self._conn.execute("SELECT domain FROM email_domain_whitelist").fetchall()
+        bl_rows = self._conn.execute("SELECT domain FROM email_domain_blacklist").fetchall()
+        self._domain_whitelist_cache = {str(r["domain"]).strip().lower() for r in wl_rows if r["domain"]}
+        self._domain_blacklist_cache = {str(r["domain"]).strip().lower() for r in bl_rows if r["domain"]}
+        self._domain_rules_data_version = data_ver
 
     def _is_ip_whitelisted_locked(self, ip_or_hash: str) -> bool:
         raw = str(ip_or_hash or "").strip()
         if not raw or raw.lower() in ("unknown", "testclient"):
             return False
         self._refresh_ip_whitelist_cache_locked()
+        if raw in self._ip_whitelist_cache:
+            return True
         iph = hash_ip(raw, self.secret)
-        return iph in self._ip_whitelist_cache or raw in self._ip_whitelist_cache
+        if iph in self._ip_whitelist_cache:
+            return True
+        if _ip_matches_nets(raw, self._ip_whitelist_nets):
+            return True
+        return False
 
     def is_ip_whitelisted(self, ip: str) -> bool:
         raw = str(ip or "").strip()
@@ -7344,12 +7489,14 @@ class AccountStore:
         note: str = "manual_whitelist",
         current_ts: Optional[int] = None,
     ) -> dict[str, Any]:
-        raw = str(ip or "").strip()
-        if not raw:
-            raise AuthError("请提供有效 IP 地址")
+        is_cidr, norm = _parse_ip_or_cidr(ip)
         ts = now_ts() if current_ts is None else int(current_ts)
-        iph = hash_ip(raw, self.secret)
-        masked = mask_ip_for_log(raw)
+        if is_cidr:
+            iph = f"cidr:{norm}"
+            masked = norm
+        else:
+            iph = hash_ip(norm, self.secret)
+            masked = mask_ip_for_log(norm)
         clean_note = str(note or "manual_whitelist").strip()[:200]
         with self._lock:
             self._conn.execute(
@@ -7359,28 +7506,49 @@ class AccountStore:
                 """,
                 (iph, masked, clean_note, ts),
             )
-            self._conn.execute("DELETE FROM ip_blacklist WHERE ip_hash = ? OR ip_hash = ?", (iph, raw))
-            self._conn.execute("DELETE FROM account_lifecycle_events WHERE ip_hash = ? OR ip_hash = ?", (iph, raw))
+            self._conn.execute(
+                "DELETE FROM ip_blacklist WHERE ip_hash = ? OR ip_hash = ?",
+                (iph, str(ip).strip()),
+            )
+            if not is_cidr:
+                self._conn.execute(
+                    "DELETE FROM account_lifecycle_events WHERE ip_hash = ? OR ip_hash = ?",
+                    (iph, norm),
+                )
             self._audit_locked("ip_whitelisted", ip_hash=iph, detail=f"{masked} {clean_note}", current_ts=ts)
             self._conn.commit()
             self._refresh_ip_whitelist_cache_locked(force=True)
             self._refresh_ip_blacklist_cache_locked(force=True)
-        return {"ip_hash": iph, "ip_masked": masked, "note": clean_note, "created_at": ts}
+        return {"ip_hash": iph, "ip_masked": masked, "is_cidr": is_cidr, "note": clean_note, "created_at": ts}
 
     def unwhitelist_ip(self, ip_or_hash: str, *, current_ts: Optional[int] = None) -> bool:
         raw = str(ip_or_hash or "").strip()
         if not raw:
-            raise AuthError("请提供 IP 地址或 ip_hash")
+            raise AuthError("请提供 IP 地址、CIDR 或 ip_hash")
         ts = now_ts() if current_ts is None else int(current_ts)
-        iph = hash_ip(raw, self.secret)
+        candidates = {raw}
+        if raw.startswith("cidr:"):
+            try:
+                candidates.add(f"cidr:{ipaddress.ip_network(raw[5:], strict=False)}")
+            except ValueError:
+                pass
+        elif "/" in raw:
+            try:
+                candidates.add(f"cidr:{ipaddress.ip_network(raw, strict=False)}")
+            except ValueError:
+                pass
+        else:
+            candidates.add(hash_ip(raw, self.secret))
+        cand_list = list(candidates)
+        placeholders = ",".join("?" for _ in cand_list)
         with self._lock:
             cur = self._conn.execute(
-                "DELETE FROM ip_whitelist WHERE ip_hash = ? OR ip_hash = ?",
-                (iph, raw),
+                f"DELETE FROM ip_whitelist WHERE ip_hash IN ({placeholders})",
+                cand_list,
             )
             removed = int(cur.rowcount or 0) > 0
             if removed:
-                self._audit_locked("ip_unwhitelisted", ip_hash=iph, detail=raw[:64], current_ts=ts)
+                self._audit_locked("ip_unwhitelisted", ip_hash=cand_list[0], detail=raw[:64], current_ts=ts)
             self._conn.commit()
             self._refresh_ip_whitelist_cache_locked(force=True)
         return removed
@@ -7402,6 +7570,221 @@ class AccountStore:
             return False
         with self._lock:
             return self._is_email_whitelisted_locked(clean)
+
+    def get_email_domain_rules(self) -> tuple[set[str], set[str]]:
+        with self._lock:
+            self._refresh_domain_rules_cache_locked()
+            return set(self._domain_whitelist_cache), set(self._domain_blacklist_cache)
+
+    def is_email_domain_whitelisted(self, domain: str) -> bool:
+        d = str(domain or "").strip().lower().lstrip("@").strip(".")
+        if not d:
+            return False
+        with self._lock:
+            self._refresh_domain_rules_cache_locked()
+            return _domain_matches_rules(d, self._domain_whitelist_cache)
+
+    def is_email_domain_blacklisted(self, domain: str) -> bool:
+        d = str(domain or "").strip().lower().lstrip("@").strip(".")
+        if not d:
+            return False
+        with self._lock:
+            self._refresh_domain_rules_cache_locked()
+            if _domain_matches_rules(d, self._domain_whitelist_cache):
+                return False
+            return _domain_matches_rules(d, self._domain_blacklist_cache)
+
+    def blacklist_email_domain(
+        self,
+        domain: str,
+        *,
+        reason: str = "manual_blacklist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        clean = _normalize_email_domain(domain)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_reason = str(reason or "manual_blacklist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO email_domain_blacklist (domain, reason, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (clean, clean_reason, ts),
+            )
+            self._audit_locked("email_domain_blacklisted", detail=f"{clean} {clean_reason}", current_ts=ts)
+            self._conn.commit()
+            self._refresh_domain_rules_cache_locked(force=True)
+            wl_override = _domain_matches_rules(clean, self._domain_whitelist_cache)
+        return {"domain": clean, "reason": clean_reason, "whitelisted": wl_override, "created_at": ts}
+
+    def unblacklist_email_domain(self, domain: str, *, current_ts: Optional[int] = None) -> bool:
+        clean = _normalize_email_domain(domain)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM email_domain_blacklist WHERE domain = ?", (clean,))
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("email_domain_unblacklisted", detail=clean, current_ts=ts)
+            self._conn.commit()
+            self._refresh_domain_rules_cache_locked(force=True)
+        return removed
+
+    def whitelist_email_domain(
+        self,
+        domain: str,
+        *,
+        note: str = "manual_whitelist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        clean = _normalize_email_domain(domain)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_note = str(note or "manual_whitelist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO email_domain_whitelist (domain, note, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (clean, clean_note, ts),
+            )
+            self._conn.execute("DELETE FROM email_domain_blacklist WHERE domain = ?", (clean,))
+            self._audit_locked("email_domain_whitelisted", detail=f"{clean} {clean_note}", current_ts=ts)
+            self._conn.commit()
+            self._refresh_domain_rules_cache_locked(force=True)
+        return {"domain": clean, "note": clean_note, "created_at": ts}
+
+    def unwhitelist_email_domain(self, domain: str, *, current_ts: Optional[int] = None) -> bool:
+        clean = _normalize_email_domain(domain)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM email_domain_whitelist WHERE domain = ?", (clean,))
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("email_domain_unwhitelisted", detail=clean, current_ts=ts)
+            self._conn.commit()
+            self._refresh_domain_rules_cache_locked(force=True)
+        return removed
+
+    def validate_email_for_policy(self, raw: Any) -> str:
+        em = validate_email_syntax(raw)
+        with self._lock:
+            whitelisted = self._is_email_whitelisted_locked(em)
+            self._refresh_domain_rules_cache_locked()
+            allowed_domains = set(self._domain_whitelist_cache)
+            blocked_domains = set(self._domain_blacklist_cache)
+        try:
+            delivery_email, _canonical = _email_policy.check_email_policy(
+                em,
+                whitelisted_email=whitelisted,
+                allowed_domains=allowed_domains,
+                blocked_domains=blocked_domains,
+            )
+            return delivery_email
+        except _email_policy.EmailPolicyError as exc:
+            raise AuthError(str(exc), status_code=400, extra={"code": exc.code, "field": exc.field}) from exc
+
+    def blacklist_asn(
+        self,
+        asn: Any,
+        *,
+        reason: str = "manual_blacklist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        clean = _normalize_asn(asn)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_reason = str(reason or "manual_blacklist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO asn_blacklist (asn, reason, created_at) VALUES (?, ?, ?)",
+                (clean, clean_reason, ts),
+            )
+            self._audit_locked("asn_blacklisted", detail=f"AS{clean} {clean_reason}", current_ts=ts)
+            self._conn.commit()
+            wl_row = self._conn.execute("SELECT 1 FROM asn_whitelist WHERE asn = ?", (clean,)).fetchone()
+        return {"asn": clean, "reason": clean_reason, "whitelisted": wl_row is not None, "created_at": ts}
+
+    def unblacklist_asn(self, asn: Any, *, current_ts: Optional[int] = None) -> bool:
+        clean = _normalize_asn(asn)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM asn_blacklist WHERE asn = ?", (clean,))
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("asn_unblacklisted", detail=f"AS{clean}", current_ts=ts)
+            self._conn.commit()
+        return removed
+
+    def whitelist_asn(
+        self,
+        asn: Any,
+        *,
+        note: str = "manual_whitelist",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        clean = _normalize_asn(asn)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_note = str(note or "manual_whitelist").strip()[:200]
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO asn_whitelist (asn, note, created_at) VALUES (?, ?, ?)",
+                (clean, clean_note, ts),
+            )
+            self._conn.execute("DELETE FROM asn_blacklist WHERE asn = ?", (clean,))
+            self._audit_locked("asn_whitelisted", detail=f"AS{clean} {clean_note}", current_ts=ts)
+            self._conn.commit()
+        return {"asn": clean, "note": clean_note, "created_at": ts}
+
+    def unwhitelist_asn(self, asn: Any, *, current_ts: Optional[int] = None) -> bool:
+        clean = _normalize_asn(asn)
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM asn_whitelist WHERE asn = ?", (clean,))
+            removed = int(cur.rowcount or 0) > 0
+            if removed:
+                self._audit_locked("asn_unwhitelisted", detail=f"AS{clean}", current_ts=ts)
+            self._conn.commit()
+        return removed
+
+    def is_asn_whitelisted(self, asn: Any) -> bool:
+        try:
+            clean = _normalize_asn(asn)
+        except AuthError:
+            return False
+        with self._lock:
+            row = self._conn.execute("SELECT 1 FROM asn_whitelist WHERE asn = ?", (clean,)).fetchone()
+            return row is not None
+
+    def is_asn_blacklisted(self, asn: Any) -> bool:
+        try:
+            clean = _normalize_asn(asn)
+        except AuthError:
+            return False
+        with self._lock:
+            if self._conn.execute("SELECT 1 FROM asn_whitelist WHERE asn = ?", (clean,)).fetchone() is not None:
+                return False
+            return self._conn.execute("SELECT 1 FROM asn_blacklist WHERE asn = ?", (clean,)).fetchone() is not None
+
+    def get_risk_policy_overrides(self) -> dict[str, list[str]]:
+        with self._lock:
+            self._refresh_ip_whitelist_cache_locked()
+            self._refresh_ip_blacklist_cache_locked()
+            ip_allow = [str(n) for n in self._ip_whitelist_nets]
+            ip_block = [str(n) for n in self._ip_blacklist_nets]
+            asn_allow = [
+                str(r["asn"])
+                for r in self._conn.execute("SELECT asn FROM asn_whitelist ORDER BY asn ASC").fetchall()
+            ]
+            asn_block = [
+                str(r["asn"])
+                for r in self._conn.execute("SELECT asn FROM asn_blacklist ORDER BY asn ASC").fetchall()
+            ]
+        return {
+            "ip_allow_cidrs": ip_allow,
+            "ip_block_cidrs": ip_block,
+            "asn_allow": asn_allow,
+            "asn_block": asn_block,
+        }
 
     def whitelist_email(
         self,
@@ -7472,10 +7855,12 @@ class AccountStore:
         identifier: str,
         *,
         note: str = "manual_whitelist",
+        unban: bool = False,
         current_ts: Optional[int] = None,
     ) -> dict[str, Any]:
         ts = now_ts() if current_ts is None else int(current_ts)
         clean_note = str(note or "manual_whitelist").strip()[:200]
+        unbanned = False
         with self._lock:
             user = self.find_user_by_identifier(identifier)
             if not user:
@@ -7490,13 +7875,18 @@ class AccountStore:
             )
             self._audit_locked("user_whitelisted", user_id=uid, detail=clean_note, current_ts=ts)
             self._conn.commit()
-            return {
-                "user_id": uid,
-                "username": str(user["username"]),
-                "email": user["email"] or None,
-                "note": clean_note,
-                "created_at": ts,
-            }
+            was_banned = user["banned_at"] is not None
+        if unban and was_banned:
+            self.unban_user(user_id=uid, actor="admin:whitelist", current_ts=ts)
+            unbanned = True
+        return {
+            "user_id": uid,
+            "username": str(user["username"]),
+            "email": user["email"] or None,
+            "note": clean_note,
+            "unbanned": unbanned,
+            "created_at": ts,
+        }
 
     def unwhitelist_user(self, identifier: str, *, current_ts: Optional[int] = None) -> bool:
         raw = str(identifier or "").strip()
@@ -7539,6 +7929,7 @@ class AccountStore:
                 {
                     "ip_hash": str(r["ip_hash"]),
                     "ip_masked": str(r["ip_masked"] or ""),
+                    "is_cidr": str(r["ip_hash"] or "").startswith("cidr:"),
                     "note": str(r["note"] or ""),
                     "created_at": int(r["created_at"]),
                 }
@@ -7558,10 +7949,34 @@ class AccountStore:
                     (lim,),
                 ).fetchall()
             ]
+            email_domain_wl = [
+                {
+                    "domain": str(r["domain"]),
+                    "note": str(r["note"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT domain, note, created_at FROM email_domain_whitelist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+            asn_wl = [
+                {
+                    "asn": str(r["asn"]),
+                    "note": str(r["note"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT asn, note, created_at FROM asn_whitelist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
         return {
             "whitelisted_users": whitelisted_users,
             "ip_whitelist": ip_wl,
             "email_whitelist": email_wl,
+            "email_domain_whitelist": email_domain_wl,
+            "asn_whitelist": asn_wl,
         }
 
     def is_ip_blacklisted(self, ip: str) -> bool:
@@ -7571,10 +7986,14 @@ class AccountStore:
         iph = hash_ip(raw, self.secret)
         with self._lock:
             self._refresh_ip_whitelist_cache_locked()
-            if iph in self._ip_whitelist_cache:
+            if iph in self._ip_whitelist_cache or raw in self._ip_whitelist_cache or _ip_matches_nets(raw, self._ip_whitelist_nets):
                 return False
             self._refresh_ip_blacklist_cache_locked()
-            return iph in self._ip_blacklist_cache
+            return (
+                iph in self._ip_blacklist_cache
+                or raw in self._ip_blacklist_cache
+                or _ip_matches_nets(raw, self._ip_blacklist_nets)
+            )
 
     def blacklist_ip(
         self,
@@ -7584,12 +8003,14 @@ class AccountStore:
         banned_count: int = IP_BLACKLIST_BAN_THRESHOLD,
         current_ts: Optional[int] = None,
     ) -> dict[str, Any]:
-        raw = str(ip or "").strip()
-        if not raw:
-            raise AuthError("请提供有效 IP 地址")
+        is_cidr, norm = _parse_ip_or_cidr(ip)
         ts = now_ts() if current_ts is None else int(current_ts)
-        iph = hash_ip(raw, self.secret)
-        masked = mask_ip_for_log(raw)
+        if is_cidr:
+            iph = f"cidr:{norm}"
+            masked = norm
+        else:
+            iph = hash_ip(norm, self.secret)
+            masked = mask_ip_for_log(norm)
         clean_reason = str(reason or "manual_blacklist").strip()[:200]
         with self._lock:
             self._conn.execute(
@@ -7602,26 +8023,56 @@ class AccountStore:
             self._audit_locked("ip_blacklisted", ip_hash=iph, detail=f"{masked} {clean_reason}", current_ts=ts)
             self._conn.commit()
             self._refresh_ip_blacklist_cache_locked(force=True)
-        return {"ip_hash": iph, "ip_masked": masked, "reason": clean_reason, "created_at": ts}
+            self._refresh_ip_whitelist_cache_locked()
+            wl_override = (
+                iph in self._ip_whitelist_cache
+                or (not is_cidr and _ip_matches_nets(norm, self._ip_whitelist_nets))
+            )
+        return {
+            "ip_hash": iph,
+            "ip_masked": masked,
+            "is_cidr": is_cidr,
+            "reason": clean_reason,
+            "whitelisted": wl_override,
+            "created_at": ts,
+        }
 
     def unblacklist_ip(self, ip_or_hash: str, *, current_ts: Optional[int] = None) -> bool:
         raw = str(ip_or_hash or "").strip()
         if not raw:
-            raise AuthError("请提供 IP 地址或 ip_hash")
+            raise AuthError("请提供 IP 地址、CIDR 或 ip_hash")
         ts = now_ts() if current_ts is None else int(current_ts)
-        iph = hash_ip(raw, self.secret)
+        candidates = {raw}
+        is_cidr = raw.startswith("cidr:") or "/" in raw
+        if raw.startswith("cidr:"):
+            try:
+                candidates.add(f"cidr:{ipaddress.ip_network(raw[5:], strict=False)}")
+            except ValueError:
+                pass
+        elif "/" in raw:
+            try:
+                candidates.add(f"cidr:{ipaddress.ip_network(raw, strict=False)}")
+            except ValueError:
+                pass
+        else:
+            candidates.add(hash_ip(raw, self.secret))
+        cand_list = list(candidates)
+        placeholders = ",".join("?" for _ in cand_list)
         with self._lock:
             cur = self._conn.execute(
-                "DELETE FROM ip_blacklist WHERE ip_hash = ? OR ip_hash = ?",
-                (iph, raw),
+                f"DELETE FROM ip_blacklist WHERE ip_hash IN ({placeholders})",
+                cand_list,
             )
             removed = int(cur.rowcount or 0) > 0
-            ev_cur = self._conn.execute(
-                "DELETE FROM account_lifecycle_events WHERE ip_hash = ? OR ip_hash = ?",
-                (iph, raw),
-            )
-            if removed or int(ev_cur.rowcount or 0) > 0:
-                self._audit_locked("ip_unblacklisted", ip_hash=iph, detail=raw[:64], current_ts=ts)
+            ev_removed = 0
+            if not is_cidr:
+                ev_cur = self._conn.execute(
+                    f"DELETE FROM account_lifecycle_events WHERE ip_hash IN ({placeholders})",
+                    cand_list,
+                )
+                ev_removed = int(ev_cur.rowcount or 0)
+            if removed or ev_removed > 0:
+                self._audit_locked("ip_unblacklisted", ip_hash=cand_list[0], detail=raw[:64], current_ts=ts)
             self._conn.commit()
             self._refresh_ip_blacklist_cache_locked(force=True)
         return removed
@@ -7670,7 +8121,14 @@ class AccountStore:
             )
             self._audit_locked("email_blacklisted", user_id=source_user_id, detail=clean_reason, current_ts=ts)
             self._conn.commit()
-        return {"email_lower": clean, "email_canonical": canon, "reason": clean_reason, "created_at": ts}
+            whitelisted = self._is_email_whitelisted_locked(clean)
+        return {
+            "email_lower": clean,
+            "email_canonical": canon,
+            "reason": clean_reason,
+            "whitelisted": whitelisted,
+            "created_at": ts,
+        }
 
     def unblacklist_email(self, email: str, *, current_ts: Optional[int] = None) -> bool:
         clean = str(email or "").strip().lower()
@@ -7719,6 +8177,20 @@ class AccountStore:
             user = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
             if not user:
                 raise AuthError("未找到指定用户", status_code=404)
+            if clean_actor.startswith("system:") and self._is_user_whitelisted_locked(uid):
+                return {
+                    "user_id": uid,
+                    "username": str(user["username"]),
+                    "email": str(user["email"] or user["email_lower"] or "").strip() or None,
+                    "reason": clean_reason,
+                    "actor": clean_actor,
+                    "banned_at": None,
+                    "already_banned": False,
+                    "skipped_whitelisted": True,
+                    "ip_hash": trigger_ip_hash or None,
+                    "ip_strike_count": 0,
+                    "ip_blacklisted": False,
+                }
             if not trigger_ip_hash:
                 sess = self._conn.execute(
                     "SELECT ip_hash FROM sessions WHERE user_id = ? AND ip_hash IS NOT NULL AND ip_hash != '' ORDER BY created_at DESC LIMIT 1",
@@ -7851,6 +8323,101 @@ class AccountStore:
                 "lifted_ip_hashes": lifted_ips,
             }
 
+    def _get_security_policy_locked(self) -> dict[str, Any]:
+        defaults: dict[str, Any] = {
+            "ip_jump_ban_enabled": os.environ.get("IP_JUMP_BAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off"),
+            "device_share_ban_enabled": os.environ.get("DEVICE_SHARE_BAN_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off"),
+            "ip_jump_ban_distinct_buckets": _ip_jump_ban_threshold(),
+            "ip_daily_ban_distinct_buckets": _ip_daily_ban_threshold(),
+            "device_share_ban_distinct": _device_share_ban_threshold(),
+            "account_churn_window_sec": _account_churn_window_sec(),
+        }
+        overrides: dict[str, Any] = {}
+        row = self._conn.execute(
+            "SELECT value FROM system_settings WHERE key = 'security_policy_json'"
+        ).fetchone()
+        if row and row["value"]:
+            try:
+                parsed = json.loads(str(row["value"]))
+                if isinstance(parsed, dict):
+                    overrides = parsed
+            except (ValueError, TypeError):
+                overrides = {}
+        eff = dict(defaults)
+        for k, v in overrides.items():
+            if k in eff:
+                eff[k] = v
+        eff["has_overrides"] = bool(overrides)
+        eff["overrides"] = overrides
+        return eff
+
+    def get_security_policy(self) -> dict[str, Any]:
+        with self._lock:
+            return self._get_security_policy_locked()
+
+    def set_security_policy(
+        self,
+        patch: Mapping[str, Any],
+        *,
+        actor: str = "admin",
+        current_ts: Optional[int] = None,
+    ) -> dict[str, Any]:
+        if not isinstance(patch, Mapping):
+            raise AuthError("安全策略配置必须为对象")
+        ts = now_ts() if current_ts is None else int(current_ts)
+        bool_keys = ("ip_jump_ban_enabled", "device_share_ban_enabled")
+        int_bounds = {
+            "ip_jump_ban_distinct_buckets": (2, 100),
+            "ip_daily_ban_distinct_buckets": (3, 500),
+            "device_share_ban_distinct": (2, 100),
+            "account_churn_window_sec": (60, 30 * 86400),
+        }
+        with self._lock:
+            cur_policy = self._get_security_policy_locked()
+            overrides = dict(cur_policy.get("overrides") or {})
+            for key, raw in patch.items():
+                if key in bool_keys:
+                    if not isinstance(raw, bool):
+                        raise AuthError(f"字段 {key} 必须是布尔值")
+                    overrides[key] = raw
+                elif key in int_bounds:
+                    if isinstance(raw, bool):
+                        raise AuthError(f"字段 {key} 必须是整数")
+                    try:
+                        val = int(raw)
+                    except (TypeError, ValueError) as exc:
+                        raise AuthError(f"字段 {key} 必须是整数") from exc
+                    lo, hi = int_bounds[key]
+                    if val < lo or val > hi:
+                        raise AuthError(f"字段 {key} 取值范围为 {lo}–{hi}")
+                    overrides[key] = val
+                elif key == "reset" and raw is True:
+                    overrides = {}
+                    break
+                else:
+                    raise AuthError(f"不支持的安全策略字段：{key}")
+            if overrides:
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO system_settings (key, value, updated_at)
+                    VALUES ('security_policy_json', ?, ?)
+                    """,
+                    (json.dumps(overrides, ensure_ascii=False), ts),
+                )
+            else:
+                self._conn.execute("DELETE FROM system_settings WHERE key = 'security_policy_json'")
+            self._audit_locked("security_policy_updated", detail=f"actor={actor} keys={','.join(sorted(overrides.keys())) or 'reset'}", current_ts=ts)
+            self._conn.commit()
+            return self._get_security_policy_locked()
+
+    def reset_security_policy(self, *, actor: str = "admin", current_ts: Optional[int] = None) -> dict[str, Any]:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        with self._lock:
+            self._conn.execute("DELETE FROM system_settings WHERE key = 'security_policy_json'")
+            self._audit_locked("security_policy_reset", detail=f"actor={actor}", current_ts=ts)
+            self._conn.commit()
+            return self._get_security_policy_locked()
+
     def record_user_ip_and_check_jump(
         self,
         *,
@@ -7861,18 +8428,12 @@ class AccountStore:
         current_ts: Optional[int] = None,
     ) -> Optional[dict[str, Any]]:
         """记录用户网络段与设备活动，执行宽松的一人一号检测（白名单与测试账号免检）。"""
-        ip_jump_enabled = os.environ.get("IP_JUMP_BAN_ENABLED", "1").strip().lower() not in (
-            "0",
-            "false",
-            "no",
-            "off",
-        )
-        device_share_enabled = os.environ.get("DEVICE_SHARE_BAN_ENABLED", "1").strip().lower() not in (
-            "0",
-            "false",
-            "no",
-            "off",
-        )
+        sec_policy = self.get_security_policy()
+        ip_jump_enabled = bool(sec_policy["ip_jump_ban_enabled"])
+        device_share_enabled = bool(sec_policy["device_share_ban_enabled"])
+        ip_jump_limit = int(sec_policy["ip_jump_ban_distinct_buckets"])
+        ip_daily_limit = int(sec_policy["ip_daily_ban_distinct_buckets"])
+        device_share_limit = int(sec_policy["device_share_ban_distinct"])
         bucket = normalize_ip_bucket(ip)
         dev_hash, dev_label = normalize_device_fingerprint(ua=ua, device_id=device_id, secret=self.secret)
         if not bucket and not dev_hash:
@@ -7966,7 +8527,7 @@ class AccountStore:
                 ).fetchone()
                 distinct_devices_24h = int(dev_cnt["c"] if dev_cnt else 0)
             self._conn.commit()
-        if ip_jump_enabled and distinct_30m >= _ip_jump_ban_threshold():
+        if ip_jump_enabled and distinct_30m >= ip_jump_limit:
             return self.ban_user(
                 user_id=uid,
                 reason="检测到短时间内在多个不同网络环境频繁切换，疑似多人共享账号",
@@ -7974,7 +8535,7 @@ class AccountStore:
                 trigger_ip=ip,
                 current_ts=ts,
             )
-        if ip_jump_enabled and distinct_24h >= _ip_daily_ban_threshold():
+        if ip_jump_enabled and distinct_24h >= ip_daily_limit:
             return self.ban_user(
                 user_id=uid,
                 reason="检测到单日内在过多不同网络环境登录使用，疑似多人共享账号",
@@ -7982,7 +8543,7 @@ class AccountStore:
                 trigger_ip=ip,
                 current_ts=ts,
             )
-        if device_share_enabled and distinct_devices_24h >= _device_share_ban_threshold():
+        if device_share_enabled and distinct_devices_24h >= device_share_limit:
             return self.ban_user(
                 user_id=uid,
                 reason="检测到短期内在过多不同设备上登录使用，疑似多人共享账号",
@@ -8013,6 +8574,7 @@ class AccountStore:
                 {
                     "ip_hash": str(r["ip_hash"]),
                     "ip_masked": str(r["ip_masked"] or ""),
+                    "is_cidr": str(r["ip_hash"] or "").startswith("cidr:"),
                     "reason": str(r["reason"] or ""),
                     "banned_count": int(r["banned_count"] or 0),
                     "created_at": int(r["created_at"]),
@@ -8034,11 +8596,157 @@ class AccountStore:
                     (lim,),
                 ).fetchall()
             ]
+            email_domain_bl = [
+                {
+                    "domain": str(r["domain"]),
+                    "reason": str(r["reason"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT domain, reason, created_at FROM email_domain_blacklist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+            asn_bl = [
+                {
+                    "asn": str(r["asn"]),
+                    "reason": str(r["reason"] or ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in self._conn.execute(
+                    "SELECT asn, reason, created_at FROM asn_blacklist ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
         return {
             "banned_users": banned_users,
             "ip_blacklist": ip_bl,
             "email_blacklist": email_bl,
+            "email_domain_blacklist": email_domain_bl,
+            "asn_blacklist": asn_bl,
         }
+
+    def list_users(
+        self,
+        *,
+        query: str = "",
+        limit: int = 50,
+        offset: int = 0,
+        pro_only: bool = False,
+        banned_only: bool = False,
+        avatar_base_url: str = "",
+    ) -> dict[str, Any]:
+        lim = max(1, min(int(limit), 200))
+        off = max(0, int(offset))
+        q = str(query or "").strip()
+        ts = now_ts()
+        where: list[str] = []
+        params: list[Any] = []
+        if q:
+            like = f"%{q}%"
+            where.append("(user_id LIKE ? OR username LIKE ? OR email LIKE ? OR email_lower LIKE ?)")
+            params.extend([like, like, like, like.lower()])
+        if banned_only:
+            where.append("banned_at IS NOT NULL")
+        if pro_only:
+            where.append("(pro_permanent = 1 OR (pro_expires_at IS NOT NULL AND pro_expires_at > ?))")
+            params.append(ts)
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            total_row = self._conn.execute(f"SELECT COUNT(*) AS c FROM users {where_sql}", params).fetchone()
+            total = int(total_row["c"] if total_row else 0)
+            rows = self._conn.execute(
+                f"SELECT * FROM users {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                [*params, lim, off],
+            ).fetchall()
+            wl_ids = {
+                str(r["user_id"])
+                for r in self._conn.execute("SELECT user_id FROM user_whitelist").fetchall()
+            }
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                pub = self.public_user_dict(row, avatar_base_url=avatar_base_url, current_ts=ts)
+                uid = str(row["user_id"])
+                pub["is_banned"] = row["banned_at"] is not None
+                pub["banned_at"] = int(row["banned_at"]) if row["banned_at"] is not None else None
+                pub["ban_reason"] = str(row["ban_reason"] or "") if row["banned_at"] is not None else ""
+                pub["banned_by"] = str(row["banned_by"] or "") if row["banned_at"] is not None else ""
+                pub["is_whitelisted"] = uid in wl_ids
+                pub["created_at"] = int(row["created_at"])
+                pub["updated_at"] = int(row["updated_at"])
+                items.append(pub)
+        return {"total": total, "limit": lim, "offset": off, "users": items}
+
+    def get_admin_user_detail(
+        self,
+        identifier: str,
+        *,
+        avatar_base_url: str = "",
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._lock:
+            row = self.find_user_by_identifier(identifier)
+            if not row:
+                raise AuthError("未找到指定用户", status_code=404)
+            uid = str(row["user_id"])
+            pub = self.public_user_dict(row, avatar_base_url=avatar_base_url, current_ts=ts)
+            is_wl = self._is_user_whitelisted_locked(uid)
+            sess_row = self._conn.execute(
+                "SELECT COUNT(*) AS c FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?",
+                (uid, ts),
+            ).fetchone()
+            active_sessions = int(sess_row["c"] if sess_row else 0)
+            pub["is_banned"] = row["banned_at"] is not None
+            pub["banned_at"] = int(row["banned_at"]) if row["banned_at"] is not None else None
+            pub["ban_reason"] = str(row["ban_reason"] or "") if row["banned_at"] is not None else ""
+            pub["banned_by"] = str(row["banned_by"] or "") if row["banned_at"] is not None else ""
+            pub["is_whitelisted"] = is_wl
+            pub["active_session_count"] = active_sessions
+            pub["created_at"] = int(row["created_at"])
+            pub["updated_at"] = int(row["updated_at"])
+            return pub
+
+    def list_security_audit_logs(
+        self,
+        *,
+        limit: int = 100,
+        action: str = "",
+        user_id: str = "",
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(int(limit), 500))
+        where: list[str] = []
+        params: list[Any] = []
+        clean_action = str(action or "").strip()
+        clean_uid = str(user_id or "").strip()
+        if clean_action:
+            where.append("event_type = ?")
+            params.append(clean_action)
+        if clean_uid:
+            where.append("user_id = ?")
+            params.append(clean_uid)
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT id, event_type, user_id, ip_hash, detail, created_at
+                FROM security_audit_log
+                {where_sql}
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                [*params, lim],
+            ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "event_type": str(r["event_type"]),
+                "user_id": r["user_id"],
+                "ip_hash": r["ip_hash"],
+                "detail": str(r["detail"] or ""),
+                "created_at": int(r["created_at"]),
+            }
+            for r in rows
+        ]
 
     def purge_orphaned_account_data(
         self,

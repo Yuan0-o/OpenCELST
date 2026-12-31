@@ -547,5 +547,28 @@ class SecretVaultApiSecurityTests(unittest.TestCase):
         self.assertTrue(hs["oidc_required"])
 
 
+    def test_vault_ip_whitelist_unban_and_admin_token_denylist(self) -> None:
+        self.assertTrue(sv._is_denied_output_key("ADMIN_TOKEN"))
+        self.assertTrue(sv._is_denied_output_key("ACCOUNT_ADMIN_TOKEN"))
+        self.assertTrue(sv._is_denied_output_key("COMMUNITY_ADMIN_TOKEN"))
+        self.assertTrue(sv._is_vault_ip_whitelisted("203.0.113.5", {"VAULT_IP_ALLOWLIST": "203.0.113.0/24"}))
+        self.assertFalse(sv._is_vault_ip_whitelisted("198.51.100.5", {"VAULT_IP_ALLOWLIST": "203.0.113.0/24"}))
+
+        sv.set_ip_whitelist_checker(lambda ip: ip == "198.51.100.77")
+        try:
+            self.assertTrue(sv._is_vault_ip_whitelisted("198.51.100.77", {}))
+            self.assertFalse(sv._is_vault_ip_whitelisted("198.51.100.78", {}))
+        finally:
+            sv.set_ip_whitelist_checker(None)
+
+        sv.reset_vault_state_for_tests()
+        for _ in range(sv.IP_FAIL_LIMIT):
+            sv._IP_LIMITER.record_failure("203.0.113.88")
+        self.assertTrue(sv._IP_LIMITER.is_banned("203.0.113.88"))
+        self.assertEqual(len(sv.list_vault_banned_ips()), 1)
+        self.assertEqual(sv.unban_vault_ip("203.0.113.88"), 1)
+        self.assertFalse(sv._IP_LIMITER.is_banned("203.0.113.88"))
+
+
 if __name__ == "__main__":
     unittest.main()

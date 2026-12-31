@@ -42,6 +42,7 @@ bool isWebDocumentHiddenOrUnfocused() {
 class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
   final FocusLostCallback _onFocusLost;
   final FocusRegainedCallback _onFocusRegained;
+  final FocusLostCallback? _onTransientFocusLost;
 
   bool _disposed = false;
   JSFunction? _visibilityListener;
@@ -57,8 +58,10 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
   _BrowserWebFocusGuardHandle({
     required FocusLostCallback onFocusLost,
     required FocusRegainedCallback onFocusRegained,
+    FocusLostCallback? onTransientFocusLost,
   })  : _onFocusLost = onFocusLost,
-        _onFocusRegained = onFocusRegained {
+        _onFocusRegained = onFocusRegained,
+        _onTransientFocusLost = onTransientFocusLost {
     try {
       _visibilityListener = ((web.Event _) {
         if (_disposed) return;
@@ -76,8 +79,15 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
     try {
       _blurListener = ((web.Event _) {
         if (_disposed) return;
-        if (!isWebFocusInsideIframe()) {
+        if (isWebFocusInsideIframe()) return;
+        // Window blur with the document still visible is transient focus
+        // loss (closing a desktop ad/notification popup, clicking another
+        // window briefly), not backgrounding. A hidden document is real
+        // backgrounding and also fires visibilitychange.
+        if (isWebDocumentHidden()) {
           _onFocusLost();
+        } else {
+          (_onTransientFocusLost ?? _onFocusLost)();
         }
       }).toJS;
       web.window.addEventListener('blur', _blurListener);
@@ -255,12 +265,19 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
   }
 }
 
+/// [onFocusLost] fires for real backgrounding (document hidden, pagehide,
+/// freeze). [onTransientFocusLost], when provided, receives mere window
+/// blur while the document stays visible so callers can apply a grace
+/// period instead of treating it as backgrounding. Without it, blur falls
+/// back to [onFocusLost] for backwards compatibility.
 WebFocusGuardHandle installWebFocusGuard({
   required FocusLostCallback onFocusLost,
   required FocusRegainedCallback onFocusRegained,
+  FocusLostCallback? onTransientFocusLost,
 }) {
   return _BrowserWebFocusGuardHandle(
     onFocusLost: onFocusLost,
     onFocusRegained: onFocusRegained,
+    onTransientFocusLost: onTransientFocusLost,
   );
 }

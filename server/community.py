@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import datetime as _dt
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -36,11 +37,13 @@ from server import r2_storage
 log = logging.getLogger("opencelst.community")
 
 router = APIRouter(prefix="/api/community", tags=["community"])
+admin_router = APIRouter(prefix="/api/admin/community", tags=["community_admin"])
 
 SERVER_DIR = Path(__file__).resolve().parent
 ROOT_DIR = SERVER_DIR.parent
 DATA_DIR = Path(os.environ.get("COMMUNITY_DATA_DIR", "") or (SERVER_DIR / "data"))
 FEEDBACK_DIR = DATA_DIR / "feedback"
+COMMUNITY_CONFIG_FILE = Path(os.environ.get("COMMUNITY_CONFIG_FILE", "") or (DATA_DIR / "community_config.json"))
 CHANGELOG_COMMITS_FILE = DATA_DIR / "changelog-commits.json"
 CHANGELOG_ZH_FILE = DATA_DIR / "changelog-zh.json"
 OVERRIDES_FILE = ROOT_DIR / "docs" / "changelog-overrides.json"
@@ -1445,6 +1448,65 @@ async def feedback_health_status() -> dict[str, Any]:
     }
 
 
+def _community_config_path() -> Path:
+    raw = os.environ.get("COMMUNITY_CONFIG_FILE", "").strip()
+    if raw:
+        return Path(raw)
+    return COMMUNITY_CONFIG_FILE
+
+
+def _load_community_runtime_config() -> dict[str, Any]:
+    path = _community_config_path()
+    data = _read_json(path, {})
+    return data if isinstance(data, dict) else {}
+
+
+def _save_community_runtime_config(patch: dict[str, Any]) -> dict[str, Any]:
+    path = _community_config_path()
+    cur = _load_community_runtime_config()
+    cur.update(patch)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    return cur
+
+
+def is_feedback_enabled() -> bool:
+    cfg = _load_community_runtime_config()
+    if isinstance(cfg.get("feedback_enabled"), bool):
+        return bool(cfg["feedback_enabled"])
+    return _env("FEEDBACK_ENABLED", "1") != "0"
+
+
+def _extract_community_admin_token(request: Request) -> str:
+    header_tok = (request.headers.get("x-admin-token") or "").strip()
+    if header_tok:
+        return header_tok
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    return ""
+
+
+def _require_community_admin(request: Request) -> Optional[JSONResponse]:
+    expected = (
+        _env("COMMUNITY_ADMIN_TOKEN")
+        or _env("ACCOUNT_ADMIN_TOKEN")
+        or _env("ANNOUNCEMENT_ADMIN_TOKEN")
+        or _env("ADMIN_TOKEN")
+    )
+    if not expected:
+        return _err(
+            "未配置社区管理密钥（COMMUNITY_ADMIN_TOKEN / ACCOUNT_ADMIN_TOKEN / ANNOUNCEMENT_ADMIN_TOKEN / ADMIN_TOKEN）",
+            503,
+        )
+    provided = _extract_community_admin_token(request)
+    if not provided or not hmac.compare_digest(provided, expected):
+        return _err("管理员口令无效或缺失", 401)
+    return None
+
+
 @router.get("/config")
 async def community_config():
     return _json(
@@ -1452,7 +1514,7 @@ async def community_config():
             "ok": True,
             "turnstile_site_key": _env("TURNSTILE_SITE_KEY"),
             "turnstile_enabled": bool(_env("TURNSTILE_SECRET") and _env("TURNSTILE_SITE_KEY")),
-            "feedback_enabled": _env("FEEDBACK_ENABLED", "1") != "0",
+            "feedback_enabled": is_feedback_enabled(),
             "private": True,
         },
         cache="public, max-age=60, s-maxage=300",
@@ -1493,7 +1555,7 @@ async def list_my_feedback(user: dict[str, Any] = Depends(auth.require_current_u
 
 @router.post("/feedback")
 async def create_feedback(request: Request, user: dict[str, Any] = Depends(auth.require_current_user)):
-    if _env("FEEDBACK_ENABLED", "1") == "0":
+    if not is_feedback_enabled():
         return _err("反馈功能暂时关闭", 503)
     uid = str(user["user_id"])
     ip = _client_ip(request)
@@ -1778,6 +1840,237 @@ async def github_webhook(request: Request):
         if isinstance(issue, dict):
             _schedule_webhook_sync(issue)
     return _json({"ok": True, "event": event})
+
+
+# ---------------------------------------------------------------------------
+# 管理后台接口（/api/admin/community/*，需 X-Admin-Token）
+# ---------------------------------------------------------------------------
+
+
+@admin_router.get("/feedback")
+async def admin_list_feedback(
+    request: Request,
+    limit: int = Query(100),
+    status: str = Query("all"),
+):
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    lim = max(1, min(int(limit), 500))
+    st_filter = str(status or "all").strip().lower()
+    items: list[dict[str, Any]] = []
+    for path in _iter_feedback_files():
+        rec = _read_json(path, None)
+        if not isinstance(rec, dict):
+            continue
+        snap = rec.get("github_snapshot") if isinstance(rec.get("github_snapshot"), dict) else None
+        issue = snap.get("issue") if snap else None
+        comments = snap.get("comments") if snap else None
+        view = core.thread_view(rec, issue, comments)
+        if st_filter != "all" and view["status"] != st_filter:
+            continue
+        last_at = view["messages"][-1].get("at") if view["messages"] else rec.get("created_at", "")
+        items.append(
+            {
+                "ticket": view["ticket"],
+                "owner_user_id": str(rec.get("owner_user_id") or ""),
+                "nickname": str(rec.get("nickname") or ""),
+                "contact": str(rec.get("contact") or ""),
+                "category": view["category"],
+                "category_label": view["category_label"],
+                "title": view["title"],
+                "status": view["status"],
+                "sync": str(rec.get("sync") or ""),
+                "issue_number": rec.get("issue_number"),
+                "created_at": view["created_at"],
+                "updated_at": last_at or view["created_at"],
+                "message_count": len(view["messages"]),
+            }
+        )
+    items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    return _json({"ok": True, "total": len(items), "items": items[:lim]}, cache="private, no-store")
+
+
+@admin_router.get("/feedback/{ticket}")
+async def admin_get_feedback(request: Request, ticket: str):
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    rec = _load_record(ticket)
+    if not isinstance(rec, dict):
+        return _err("工单不存在", 404)
+    snap = rec.get("github_snapshot") if isinstance(rec.get("github_snapshot"), dict) else None
+    issue = snap.get("issue") if snap else None
+    comments = snap.get("comments") if snap else None
+    view = core.thread_view(rec, issue, comments)
+    return _json(
+        {
+            "ok": True,
+            **view,
+            "owner_user_id": str(rec.get("owner_user_id") or ""),
+            "nickname": str(rec.get("nickname") or ""),
+            "contact": str(rec.get("contact") or ""),
+            "device": str(rec.get("device") or ""),
+            "paper": str(rec.get("paper") or ""),
+            "sync": str(rec.get("sync") or ""),
+            "issue_number": rec.get("issue_number"),
+        },
+        cache="private, no-store",
+    )
+
+
+@admin_router.post("/feedback/{ticket}/reply")
+async def admin_reply_feedback(request: Request, ticket: str):
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    rec = _load_record(ticket)
+    if not isinstance(rec, dict):
+        return _err("工单不存在", 404)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        text = core._clean_text(payload.get("text"), field="回复内容", lo=1, hi=3000, required=True)
+    except core.FeedbackError as exc:
+        return _err(str(exc), 400)
+    author = str(payload.get("author") or "维护者").strip()[:40] or "维护者"
+    now_iso = _now_iso()
+    rec.setdefault("admin_replies", []).append({"text": text, "at": now_iso, "author": author})
+    _save_record(rec)
+    _thread_cache.pop(ticket, None)
+
+    synced_github = False
+    if bool(payload.get("sync_github", True)) and rec.get("issue_number") and feedback_repo():
+        try:
+            token = await _write_token()
+            if token and await feedback_repo_is_private(token):
+                r = await _gh(
+                    "POST",
+                    f"/repos/{feedback_repo()}/issues/{rec['issue_number']}/comments",
+                    token,
+                    json_body={"body": text},
+                )
+                synced_github = r.status_code in (200, 201)
+        except Exception:
+            synced_github = False
+
+    snap = rec.get("github_snapshot") if isinstance(rec.get("github_snapshot"), dict) else None
+    issue = snap.get("issue") if snap else None
+    comments = snap.get("comments") if snap else None
+    view = core.thread_view(rec, issue, comments)
+    return _json(
+        {"ok": True, "synced_github": synced_github, **view},
+        cache="private, no-store",
+    )
+
+
+@admin_router.delete("/feedback/{ticket}")
+async def admin_delete_feedback(request: Request, ticket: str):
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    rec = _load_record(ticket)
+    if not isinstance(rec, dict):
+        return _err("工单不存在", 404)
+    t = str(rec.get("ticket") or ticket).strip()
+    _thread_cache.pop(t, None)
+    try:
+        _record_path(t).unlink(missing_ok=True)
+    except OSError:
+        return _err("删除失败，请稍后重试", 500)
+    return _json({"ok": True, "deleted": True, "ticket": t}, cache="private, no-store")
+
+
+@admin_router.get("/config")
+async def admin_get_community_config(request: Request):
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    raw = _load_community_runtime_config()
+    return _json(
+        {
+            "ok": True,
+            "feedback_enabled": is_feedback_enabled(),
+            "has_override_file": _community_config_path().is_file(),
+            "override": raw,
+        },
+        cache="private, no-store",
+    )
+
+
+async def _admin_set_community_config_impl(request: Request) -> JSONResponse:
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    patch: dict[str, Any] = {}
+    if "feedback_enabled" in payload:
+        if not isinstance(payload["feedback_enabled"], bool):
+            return _err("feedback_enabled 必须是布尔值", 400)
+        patch["feedback_enabled"] = payload["feedback_enabled"]
+    if not patch:
+        return _err("请提供至少一个配置字段（如 feedback_enabled）", 400)
+    saved = _save_community_runtime_config(patch)
+    return _json(
+        {
+            "ok": True,
+            "feedback_enabled": is_feedback_enabled(),
+            "override": saved,
+        },
+        cache="private, no-store",
+    )
+
+
+@admin_router.put("/config")
+async def admin_put_community_config(request: Request):
+    return await _admin_set_community_config_impl(request)
+
+
+@admin_router.post("/config")
+async def admin_post_community_config(request: Request):
+    return await _admin_set_community_config_impl(request)
+
+
+@admin_router.post("/refresh")
+async def admin_refresh_community(request: Request):
+    denied = _require_community_admin(request)
+    if denied is not None:
+        return denied
+    refresh_changelog = True
+    refresh_release = True
+    try:
+        payload = await request.json()
+        if isinstance(payload, dict):
+            if isinstance(payload.get("changelog"), bool):
+                refresh_changelog = payload["changelog"]
+            if isinstance(payload.get("release"), bool):
+                refresh_release = payload["release"]
+    except ValueError:
+        pass
+    if refresh_changelog:
+        _cl["fetched"] = 0.0
+    if refresh_release:
+        _cl["release_fetched"] = 0.0
+        _release_cache["stable"]["fetched"] = 0.0
+        _release_cache["preview"]["fetched"] = 0.0
+        _schedule_release_mirror_sync(force=True)
+    return _json(
+        {
+            "ok": True,
+            "refreshed_changelog": refresh_changelog,
+            "refreshed_release": refresh_release,
+        },
+        cache="private, no-store",
+    )
 
 
 def purge_user_feedback(user_id: str) -> int:

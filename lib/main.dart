@@ -190,6 +190,8 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   bool _initialNotificationChecked = false;
   WebFocusGuardHandle? _webFocusGuard;
   Timer? _resumeReadyPromptTimer;
+  Timer? _deferredStartupTimer;
+  final List<VoidCallback> _deferredStartupWork = <VoidCallback>[];
   bool _readyPaperDialogShowing = false;
   ReadyAiPaperPrompt? _showingReadyPaperPrompt;
   BuildContext? _readyPaperDialogContext;
@@ -215,6 +217,29 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _sessionWatchdogTimer = null;
   }
 
+  /// Defers non-essential startup work (CF preferred-IP probing, update
+  /// check, extended-font preload) until a few seconds after launch so it
+  /// does not compete with first-frame rendering and the user's first
+  /// clicks — most visible on a fresh Windows install, where the new
+  /// binaries are also being scanned. Announcement, theme and auth stay
+  /// immediate.
+  void _queueDeferredStartupWork(VoidCallback work) {
+    if (_isInTestBinding) {
+      work();
+      return;
+    }
+    _deferredStartupWork.add(work);
+    _deferredStartupTimer ??= Timer(const Duration(seconds: 3), () {
+      _deferredStartupTimer = null;
+      final pending = List<VoidCallback>.of(_deferredStartupWork);
+      _deferredStartupWork.clear();
+      if (!mounted) return;
+      for (final task in pending) {
+        task();
+      }
+    });
+  }
+
   bool get _isInTestBinding => WidgetsBinding.instance.runtimeType
       .toString()
       .contains('TestWidgetsFlutterBinding');
@@ -230,7 +255,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       onFocusLost: _handleAppBackgrounded,
       onFocusRegained: () => _handleAppForegrounded(triggerSync: true),
     );
-    GlyphGuard.scheduleIdlePreload();
+    _queueDeferredStartupWork(GlyphGuard.scheduleIdlePreload);
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
     _aiPaperService.setUnauthorizedHandler(
       _authController.handleUnauthorizedResponse,
@@ -276,12 +301,14 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         );
         unawaited(_checkServerAnnouncement(apiBase, force: true));
         if (!kIsWeb) {
-          if (!inTestBinding) {
-            unawaited(
-              CfIpAccelerator.shared.warmupIfNeeded(apiBaseUrl: apiBase),
-            );
-          }
-          unawaited(_checkAppUpdateOnStartup());
+          _queueDeferredStartupWork(() {
+            if (!inTestBinding) {
+              unawaited(
+                CfIpAccelerator.shared.warmupIfNeeded(apiBaseUrl: apiBase),
+              );
+            }
+            unawaited(_checkAppUpdateOnStartup());
+          });
         }
       }
       if (widget.authController != null && _authController.isAuthenticated) {
@@ -459,15 +486,14 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   }
 
   bool _canShowAnnouncementNow() {
+    // Announcements are public: show them before login too (native auth
+    // gate, hosted web pre-login), not only after authentication.
     return mounted &&
         _pendingAnnouncement != null &&
         !_announcementDialogShowing &&
         _route == _AppRoute.home &&
         !_showWelcome &&
-        _authController.status != AuthStatus.checking &&
-        (!isHostedWebApp ||
-            (_authController.status == AuthStatus.authenticated &&
-                _authController.user != null));
+        _authController.status != AuthStatus.checking;
   }
 
   void _maybeShowPendingAnnouncement() {
@@ -480,9 +506,6 @@ class _OpenCelstAppState extends State<OpenCelstApp>
           _route != _AppRoute.home ||
           _showWelcome ||
           _authController.status == AuthStatus.checking ||
-          (isHostedWebApp &&
-              (_authController.status != AuthStatus.authenticated ||
-                  _authController.user == null)) ||
           ctx == null ||
           !ctx.mounted) {
         _announcementDialogShowing = false;
@@ -847,6 +870,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     WidgetsBinding.instance.removeObserver(this);
     _resumeReadyPromptTimer?.cancel();
     _resumeReadyPromptTimer = null;
+    _deferredStartupTimer?.cancel();
+    _deferredStartupTimer = null;
+    _deferredStartupWork.clear();
     _webFocusGuard?.dispose();
     _webFocusGuard = null;
     _stopSessionWatchdog();

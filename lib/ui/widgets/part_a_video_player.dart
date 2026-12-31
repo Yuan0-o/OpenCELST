@@ -241,6 +241,14 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   int _playlistRunToken = 0;
   final Set<int> _failedClipIndices = {};
   bool _extAudioStarted = false;
+
+  /// Single-flight guard for external-audio starts: `_extAudioStarted`
+  /// only flips after several awaits, so a resume landing during an
+  /// in-flight start used to issue a second playBytes from the head on
+  /// top of the first. Concurrent callers now just mark a pending
+  /// re-check instead.
+  bool _extAudioStarting = false;
+  bool _extAudioStartPending = false;
   bool _durationReported = false;
   bool _readyReported = false;
   bool _completedReported = false;
@@ -1064,6 +1072,30 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   }
 
   Future<void> _startExternalAudioForClipPlaylist(int token) async {
+    if (_extAudioStarting) {
+      _extAudioStartPending = true;
+      return;
+    }
+    _extAudioStarting = true;
+    try {
+      await _startExternalAudioOnce(token);
+    } finally {
+      _extAudioStarting = false;
+      if (_extAudioStartPending) {
+        _extAudioStartPending = false;
+        if (mounted &&
+            token == _playlistRunToken &&
+            _canUseExternalAudio &&
+            _effectivePlaying &&
+            !widget.muted &&
+            !_extAudioStarted) {
+          unawaited(_startExternalAudioForClipPlaylist(token));
+        }
+      }
+    }
+  }
+
+  Future<void> _startExternalAudioOnce(int token) async {
     final audioBytes = widget.externalAudioBytes;
     if (widget.muted || audioBytes == null || audioBytes.isEmpty) return;
     final audio = _extAudio ??= BoostedAudioPlayer();

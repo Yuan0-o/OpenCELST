@@ -1690,8 +1690,9 @@ class _ProMembershipPageState extends State<ProMembershipPage>
             builder: (context) {
               final plan = config.plans[i];
               final isSelected = selectable && plan.id == selectedPlan.id;
-              final isHighlighted =
-                  selectable ? isSelected : plan.recommended;
+              // Display-only: every plan card is gold. Selectable: only the
+              // selected card is gold, the rest stay on the plain surface.
+              final isHighlighted = selectable ? isSelected : true;
               final shape = CelstShape.squircle(IosRadius.lg);
               final cardInner = DecoratedBox(
                 key: selectable

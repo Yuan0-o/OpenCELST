@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -890,5 +892,165 @@ void main() {
     await tester.tap(find.text('OpenTxt'));
     await tester.pumpAndSettle();
     expect(find.textContaining('中文预览内容测试'), findsOneWidget);
+  });
+
+  group('AssistantTabView Enter / Shift+Enter behavior', () {
+    test('isMobileEnterPlatform classifies mobile vs desktop targets', () {
+      expect(AssistantTabView.isMobileEnterPlatform(TargetPlatform.android), isTrue);
+      expect(AssistantTabView.isMobileEnterPlatform(TargetPlatform.iOS), isTrue);
+      expect(AssistantTabView.isMobileEnterPlatform(TargetPlatform.windows), isFalse);
+      expect(AssistantTabView.isMobileEnterPlatform(TargetPlatform.macOS), isFalse);
+      expect(AssistantTabView.isMobileEnterPlatform(TargetPlatform.linux), isFalse);
+    });
+
+    testWidgets('desktop sends on Enter and inserts newline on Shift+Enter', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final sentTexts = <String>[];
+        final client = MockClient.streaming((req, body) async {
+          if (req.url.path == '/api/auth/me') {
+            return _json({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'Alice',
+                'avatar_initial': 'A',
+                'created_at': 1760000000,
+              },
+            });
+          }
+          if (req.url.path == '/api/assistant/chat') {
+            final payload = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+            final msgs = payload['messages'] as List;
+            sentTexts.add((msgs.last as Map)['content'].toString());
+            return _sse(['收到']);
+          }
+          return _json({'ok': false}, 404);
+        });
+        final auth = AuthController(
+          apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+          client: client,
+        );
+        addTearDown(auth.dispose);
+        await tester.runAsync(() => auth.refreshMe());
+
+        final history = ExamHistoryStore();
+        addTearDown(history.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: AssistantTabView(
+                authController: auth,
+                historyStore: history,
+                service: AssistantService(auth, clientFactory: () => client),
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        final fieldFinder = find.byType(TextField);
+        await tester.tap(fieldFinder);
+        await tester.pump();
+
+        // Shift+Enter must NOT send
+        await tester.enterText(fieldFinder, '第一行');
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(sentTexts, isEmpty);
+
+        // Plain Enter MUST send on desktop
+        await tester.enterText(fieldFinder, '桌面端回车测试');
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(sentTexts, ['桌面端回车测试']);
+        expect(tester.widget<TextField>(fieldFinder).controller!.text, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('mobile does not send on Enter', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        var chatCalls = 0;
+        final client = MockClient.streaming((req, body) async {
+          if (req.url.path == '/api/auth/me') {
+            return _json({
+              'ok': true,
+              'user': {
+                'user_id': '12345678',
+                'username': 'Alice',
+                'avatar_initial': 'A',
+                'created_at': 1760000000,
+              },
+            });
+          }
+          if (req.url.path == '/api/assistant/chat') {
+            chatCalls++;
+            return _sse(['不应触发']);
+          }
+          return _json({'ok': false}, 404);
+        });
+        final auth = AuthController(
+          apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+          client: client,
+        );
+        addTearDown(auth.dispose);
+        await tester.runAsync(() => auth.refreshMe());
+
+        final history = ExamHistoryStore();
+        addTearDown(history.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: AssistantTabView(
+                authController: auth,
+                historyStore: history,
+                service: AssistantService(auth, clientFactory: () => client),
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        final fieldFinder = find.byType(TextField);
+        await tester.tap(fieldFinder);
+        await tester.pump();
+        await tester.enterText(fieldFinder, '手机端换行测试');
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(chatCalls, 0);
+        expect(
+          tester.widget<TextField>(fieldFinder).controller!.text,
+          '手机端换行测试',
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
   });
 }

@@ -4866,7 +4866,7 @@ class AccountChurnBlacklistTests(unittest.TestCase):
         reg_end = auth_src.index("async def login(request: Request):")
         reg_body = auth_src[reg_start:reg_end]
         precheck_idx = reg_body.index("check_register_churn(ip=ip, email=None)")
-        limiter_idx = reg_body.index("LIMIT_REG_IP_1H.hit(iph)")
+        limiter_idx = reg_body.index("_ip_limiter_hit(LIMIT_REG_IP_1H, ip, iph)")
         self.assertLess(precheck_idx, limiter_idx)
 
         app_src = (SERVER_DIR / "app.py").read_text(encoding="utf-8")
@@ -5010,7 +5010,7 @@ class AccountChurnBlacklistTests(unittest.TestCase):
         reset_end = auth_src.index("async def account_bind_email(")
         reset_body = auth_src[reset_start:reset_end]
         self.assertIn("_reject_if_ip_blacklisted(request)", reset_body)
-        self.assertIn("LIMIT_RESET_FAIL_IP.retry_after", reset_body)
+        self.assertIn("_ip_limiter_retry_after(LIMIT_RESET_FAIL_IP, ip, iph)", reset_body)
         self.assertIn("LIMIT_RESET_FAIL_IP.hit", reset_body)
 
         for fn_sig, next_sig in (
@@ -5171,6 +5171,122 @@ class AccountChurnBlacklistTests(unittest.TestCase):
             "/api/admin/whitelist/user",
             "/api/admin/whitelist/user/remove",
             'device_id=request.headers.get("x-device-id", "")',
+        ):
+            self.assertIn(needle, auth_src)
+
+    def test_cidr_domain_asn_whitelists_policy_and_admin_queries(self) -> None:
+        t0 = 1_760_100_000
+        # 1. CIDR IP blacklist + more specific/matching IP whitelist precedence
+        self.store.blacklist_ip("198.51.100.0/24", reason="subnet_spam", current_ts=t0)
+        self.assertTrue(self.store.is_ip_blacklisted("198.51.100.42"))
+        self.assertFalse(self.store.is_ip_blacklisted("198.51.101.42"))
+        self.store.whitelist_ip("198.51.100.42", note="vip_ip", current_ts=t0 + 1)
+        self.assertFalse(self.store.is_ip_blacklisted("198.51.100.42"))
+        self.assertTrue(self.store.is_ip_blacklisted("198.51.100.43"))
+        self.assertTrue(self.store.unwhitelist_ip("198.51.100.42", current_ts=t0 + 2))
+        self.assertTrue(self.store.is_ip_blacklisted("198.51.100.42"))
+        self.assertTrue(self.store.unblacklist_ip("198.51.100.0/24", current_ts=t0 + 3))
+        self.assertFalse(self.store.is_ip_blacklisted("198.51.100.42"))
+
+        # 2. Email domain blacklist & whitelist + email_policy bypass
+        self.store.blacklist_email_domain("bad-school.example", reason="abuse", current_ts=t0)
+        self.assertTrue(self.store.is_email_domain_blacklisted("bad-school.example"))
+        self.assertTrue(self.store.is_email_domain_blacklisted("sub.bad-school.example"))
+        with self.assertRaises(ac.AuthError) as ctx:
+            self.store.validate_email_for_policy("user@bad-school.example")
+        self.assertEqual(ctx.exception.extra.get("code"), "email_domain_blacklisted")
+
+        self.store.whitelist_email_domain("bad-school.example", note="verified_school", current_ts=t0 + 1)
+        self.assertFalse(self.store.is_email_domain_blacklisted("bad-school.example"))
+        self.assertTrue(self.store.is_email_domain_whitelisted("bad-school.example"))
+        self.assertEqual(
+            self.store.validate_email_for_policy("user@bad-school.example"),
+            "user@bad-school.example",
+        )
+        # Whitelisted subdomain domain bypasses generic subdomain limit & foxmail alias check
+        self.store.whitelist_email_domain("mail.sysu.edu.cn", note="edu", current_ts=t0 + 2)
+        self.assertEqual(
+            self.store.validate_email_for_policy("student@mail.sysu.edu.cn"),
+            "student@mail.sysu.edu.cn",
+        )
+        # Email-level whitelist bypasses + alias check
+        self.store.whitelist_email("special+tag@gmail.com", note="vip_alias", current_ts=t0 + 3)
+        self.assertEqual(
+            self.store.validate_email_for_policy("special+tag@gmail.com"),
+            "special+tag@gmail.com",
+        )
+
+        # 3. ASN blacklist & whitelist
+        self.store.blacklist_asn("AS13335", reason="warp", current_ts=t0)
+        self.assertTrue(self.store.is_asn_blacklisted("13335"))
+        self.store.whitelist_asn("13335", note="allow_cf", current_ts=t0 + 1)
+        self.assertFalse(self.store.is_asn_blacklisted("13335"))
+        self.assertTrue(self.store.is_asn_whitelisted("AS13335"))
+        ov = self.store.get_risk_policy_overrides()
+        self.assertIn("13335", ov["asn_allow"])
+        self.assertNotIn("13335", ov["asn_block"])
+
+        # 4. user_whitelist prevents system:* ban and unban=True unbans immediately
+        u = self.store.register_user(username="PolicyHero", password="password1", current_ts=t0)
+        self.store.ban_user(user_id=u["user_id"], reason="manual_test", actor="admin:test", current_ts=t0 + 5)
+        wl_res = self.store.whitelist_user(u["user_id"], note="appeal_ok", unban=True, current_ts=t0 + 6)
+        self.assertTrue(wl_res["unbanned"])
+        self.assertIsNone(self.store.get_user_row(u["user_id"])["banned_at"])
+        sys_ban = self.store.ban_user(user_id=u["user_id"], reason="auto", actor="system:ip_jump", current_ts=t0 + 7)
+        self.assertTrue(sys_ban.get("skipped_whitelisted"))
+        self.assertIsNone(self.store.get_user_row(u["user_id"])["banned_at"])
+
+        # 5. Live security_policy overrides
+        pol = self.store.set_security_policy(
+            {
+                "ip_jump_ban_enabled": False,
+                "ip_jump_ban_distinct_buckets": 10,
+                "account_churn_window_sec": 3600,
+            },
+            actor="admin:test",
+            current_ts=t0 + 8,
+        )
+        self.assertFalse(pol["ip_jump_ban_enabled"])
+        self.assertEqual(pol["ip_jump_ban_distinct_buckets"], 10)
+        self.assertEqual(pol["account_churn_window_sec"], 3600)
+        self.assertTrue(pol["has_overrides"])
+        pol_reset = self.store.reset_security_policy(actor="admin:test", current_ts=t0 + 9)
+        self.assertFalse(pol_reset["has_overrides"])
+
+        # 6. Admin query methods: list_users, get_admin_user_detail, list_security_audit_logs
+        listed = self.store.list_users(query="PolicyHero", limit=10)
+        self.assertEqual(listed["total"], 1)
+        self.assertTrue(listed["users"][0]["is_whitelisted"])
+        detail = self.store.get_admin_user_detail(u["user_id"])
+        self.assertEqual(detail["username"], "PolicyHero")
+        self.assertFalse(detail["is_banned"])
+        self.assertTrue(detail["is_whitelisted"])
+        logs = self.store.list_security_audit_logs(limit=20, action="security_policy_updated")
+        self.assertGreaterEqual(len(logs), 1)
+
+        bans_data = self.store.list_bans_and_blacklists(limit=20)
+        self.assertIn("email_domain_blacklist", bans_data)
+        self.assertIn("asn_blacklist", bans_data)
+        wl_data = self.store.list_whitelists(limit=20)
+        self.assertEqual(len(wl_data["email_domain_whitelist"]), 2)
+        self.assertEqual(len(wl_data["asn_whitelist"]), 1)
+
+        # 7. New admin routes exist in auth.py
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        for needle in (
+            "/api/admin/users",
+            "/api/admin/account",
+            "/api/admin/account/pro",
+            "/api/admin/account/reset-email-bind",
+            "/api/admin/account/revoke-sessions",
+            "/api/admin/blacklist/email-domain",
+            "/api/admin/whitelist/email-domain",
+            "/api/admin/blacklist/asn",
+            "/api/admin/whitelist/asn",
+            "/api/admin/security/policy",
+            "/api/admin/security/reset-rate-limits",
+            "/api/admin/audit-log",
+            "/api/admin/maintenance/purge-orphans",
         ):
             self.assertIn(needle, auth_src)
 
