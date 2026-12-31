@@ -28,9 +28,9 @@ class ReleaseChannelTest(unittest.TestCase):
             mod.resolve_release_target(now=FIXED_NOW),
             {
                 "channel": "stable",
-                "app_version": "0.0.1",
-                "numeric_version": "0.0.1",
-                "release_tag": "v0.0.1",
+                "app_version": "1.0.0",
+                "numeric_version": "1.0.0",
+                "release_tag": "v1.0.0",
                 "is_prerelease": False,
                 "build_id": FIXED_STABLE_BID,
                 "deploy_production": True,
