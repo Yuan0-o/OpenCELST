@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../theme/celst_theme.dart';
+import '../theme/desktop_perf.dart';
 import '../theme/featured_theme.dart';
 import '../theme/ios_tokens.dart';
 
@@ -110,7 +111,7 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
 
   void _syncAnimation() {
     final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final shouldRun = widget.animate && !disableAnim;
+    final shouldRun = widget.animate && !disableAnim && !isLowEffectsDesktop;
     if (shouldRun && !_running) {
       _running = true;
       _lastTick = Duration.zero;

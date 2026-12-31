@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/fonts/glyph_guard.dart';
 import '../../core/theme/theme_sync.dart';
 import 'celst_theme.dart';
+import 'desktop_perf.dart';
 import 'featured_theme.dart';
 import 'ios_tokens.dart';
 
@@ -80,6 +81,7 @@ class ThemeController extends ChangeNotifier {
   /// Resolves whether frosted glass should render full backdrop blur or reduced tint
   /// strictly following OS-level accessibility preferences.
   GlassQuality effectiveGlassQuality(BuildContext context) {
+    if (isLowEffectsDesktop) return GlassQuality.reduced;
     try {
       if (MediaQuery.highContrastOf(context)) return GlassQuality.reduced;
     } catch (_) {}

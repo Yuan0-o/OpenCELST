@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/desktop_perf.dart';
 import '../theme/ios_tokens.dart';
 
 /// Height of the floating frosted glass navigation pill (excluding safe area & margin).
@@ -82,6 +83,7 @@ class FloatingGlassNavBar extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(32),
         child: BackdropFilter(
+          enabled: !isLowEffectsDesktop,
           filter: buildGlassImageFilter(
             sigma: spec.blurSigma,
             saturate: spec.saturate,

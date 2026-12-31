@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../ui/theme/desktop_perf.dart';
 import '../auth/account_models.dart';
 import '../models/celst_paper.dart';
 import '../models/exam_result.dart';
@@ -224,6 +225,9 @@ class GlyphGuard {
   /// `fontsChange` system callbacks from firing after widget test teardown.
   static void scheduleIdlePreload() {
     if (_idleScheduled || _extLoaded || _isFlutterTestBinding) return;
+    // Windows: registering the 9 MB extended CJK face re-lays out all text and
+    // stalls input; it is still loaded on demand by [ensure].
+    if (isLowEffectsDesktop) return;
     _idleScheduled = true;
     try {
       SchedulerBinding.instance.addPostFrameCallback((_) {
