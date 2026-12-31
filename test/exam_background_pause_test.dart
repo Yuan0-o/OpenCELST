@@ -137,6 +137,27 @@ Future<void> _sendSystemBack(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 300));
 }
 
+/// Brief focus loss, well inside the product's 2.5s transient grace.
+const kBriefInactive = Duration(seconds: 1);
+
+/// Sustained focus loss, past the product's 2.5s transient grace.
+const kPastGrace = Duration(milliseconds: 2600);
+
+/// Current countdown `mm:ss` texts on screen. The product countdown runs
+/// on the real clock (`DateTime.now()`), which `tester.pump` fake time
+/// does not advance, so tests must not assert precise seconds after fake
+/// pumps; compare sets / use real delays instead.
+Set<String> countdownTexts(WidgetTester tester) => tester
+    .widgetList<Text>(find.byType(Text))
+    .map((t) => t.data)
+    .whereType<String>()
+    .where((s) => RegExp(r'^\d\d:\d\d$').hasMatch(s))
+    .toSet();
+
+int _countdownSeconds(Set<String> texts) => texts
+    .map((s) => int.parse(s.substring(0, 2)) * 60 + int.parse(s.substring(3)))
+    .reduce((a, b) => a < b ? a : b);
+
 Future<void> _pumpFrames(WidgetTester tester) async {
   await tester.pump();
   await tester.pump();
@@ -208,6 +229,10 @@ void main() {
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     var exitCalls = 0;
+    final fakePlayer = _FakeSoundCheckPlayer();
+    final fakeRecorder = _FakeSoundCheckRecorder();
+    addTearDown(fakePlayer.dispose);
+    addTearDown(fakeRecorder.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: CelstColors.theme(),
@@ -217,6 +242,8 @@ void main() {
           onFinished: (_) {},
           onExit: () => exitCalls += 1,
           initialStage: ExamInitialStage.partC,
+          audioPlayer: fakePlayer,
+          recorder: fakeRecorder,
         ),
       ),
     );
@@ -229,10 +256,9 @@ void main() {
     // Brief focus loss (closing a desktop ad popup, pulling down the
     // notification shade): inactive for 1s must NOT pause the exam.
     _transitionLifecycle(tester, [AppLifecycleState.inactive]);
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(kBriefInactive);
     expect(find.text('已暂停'), findsNothing);
     expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
-    expect(find.text('00:14'), findsOneWidget);
 
     // Focus returns within the grace period: no dialog, no pause.
     _transitionLifecycle(tester, [AppLifecycleState.resumed]);
@@ -243,23 +269,16 @@ void main() {
     // Sustained inactive (genuine switch-away): auto-pause once the
     // grace period expires, freezing the countdown where it was.
     _transitionLifecycle(tester, [AppLifecycleState.inactive]);
-    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(kPastGrace);
     expect(find.text('已暂停'), findsWidgets);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
-    Set<String> countdownTexts() => tester
-        .widgetList<Text>(find.byType(Text))
-        .map((t) => t.data)
-        .whereType<String>()
-        .where((s) => RegExp(r'^\d\d:\d\d$').hasMatch(s))
-        .toSet();
-    final frozenTexts = countdownTexts();
+    final frozenTexts = countdownTexts(tester);
     expect(frozenTexts, isNotEmpty);
-    expect(frozenTexts, isNot(contains('00:15')));
 
     // Countdown stays frozen while paused (never restarted from head)
     await tester.pump(const Duration(seconds: 3));
-    expect(countdownTexts(), frozenTexts);
+    expect(countdownTexts(tester), frozenTexts);
     expect(find.text('已暂停'), findsWidgets);
 
     // Return to exam -> resume confirmation dialog opens
@@ -305,6 +324,10 @@ void main() {
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     var exitCalls = 0;
+    final fakePlayer = _FakeSoundCheckPlayer();
+    final fakeRecorder = _FakeSoundCheckRecorder();
+    addTearDown(fakePlayer.dispose);
+    addTearDown(fakeRecorder.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: CelstColors.theme(),
@@ -314,6 +337,8 @@ void main() {
           onFinished: (_) {},
           onExit: () => exitCalls += 1,
           initialStage: ExamInitialStage.partC,
+          audioPlayer: fakePlayer,
+          recorder: fakeRecorder,
         ),
       ),
     );
@@ -325,7 +350,7 @@ void main() {
 
     // Brief inactive does not pause even in strict mode.
     _transitionLifecycle(tester, [AppLifecycleState.inactive]);
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(kBriefInactive);
     expect(find.text('已暂停'), findsNothing);
     _transitionLifecycle(tester, [AppLifecycleState.resumed]);
     await _pumpFrames(tester);
@@ -582,8 +607,14 @@ void main() {
     expect(find.text('00:15'), findsOneWidget);
 
     // Let the original progress advance, then really background the exam.
-    await tester.pump(const Duration(seconds: 3));
-    expect(find.text('00:12'), findsOneWidget);
+    // The countdown runs on the real clock, so fake pumps cannot move it;
+    // wait real time, then pump so the timer tick observes the delta.
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 1200)));
+    await tester.pump(const Duration(milliseconds: 100));
+    final before = countdownTexts(tester);
+    expect(before, isNotEmpty);
+    expect(before, isNot(contains('00:15')));
     _transitionLifecycle(tester, [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
@@ -595,7 +626,7 @@ void main() {
     expect(fakePlayer.resumeCalls, 0);
 
     // Return and continue: exactly one resume, progress continues from
-    // 00:12 instead of restarting from the head, no new audio start.
+    // where it paused instead of restarting from the head, no new audio.
     _transitionLifecycle(tester, [
       AppLifecycleState.hidden,
       AppLifecycleState.inactive,
@@ -611,8 +642,17 @@ void main() {
     expect(fakePlayer.playBytesCalls, 0);
     expect(find.text('00:15'), findsNothing);
 
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('00:11'), findsOneWidget);
+    final afterResume = countdownTexts(tester);
+    expect(afterResume, isNotEmpty);
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 1100)));
+    await tester.pump(const Duration(milliseconds: 100));
+    final later = countdownTexts(tester);
+    expect(later, isNot(contains('00:15')));
+    expect(
+      _countdownSeconds(later),
+      lessThan(_countdownSeconds(afterResume)),
+    );
     expect(fakePlayer.resumeCalls, 1);
     expect(fakePlayer.pauseCalls, 1);
   });

@@ -48,3 +48,6 @@ rust/target/
 server/opencelst_native*.so
 server/opencelst_native*.pyd
 server/opencelst_native*.dylib
+
+# Backend operations doc: kept outside the repo only
+后端.md
