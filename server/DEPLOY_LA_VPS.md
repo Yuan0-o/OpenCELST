@@ -170,6 +170,37 @@ python3 server/manage_pro.py revoke-code Premium-XXXX-XXXX-XXXX
 
 ---
 
+## 附：恶意注册注销循环防御与全站黑名单管理
+
+系统自动记录账号生命周期事件（`account_lifecycle_events`），在时间窗 `ACCOUNT_CHURN_WINDOW_SEC`（默认 `86400` 秒 / 24 小时）内，若同一 IP 或同一归一化邮箱出现 **注册 → 注销 → 再次注册** 行为：
+- 自动将当前 IP 加入 `ip_blacklist`，立即禁止**登录、注册、API 与官网（`opencelst.cv`、`app.opencelst.cv`、`exercise.opencelst.cv`）**访问。
+- 自动将相关邮箱（新提交及历史注销邮箱）加入 `email_blacklist`，不再允许用于注册或绑定。
+- 自动发送安全通知邮件至相关邮箱（附申诉邮箱 `support@opencelst.cv`，并限流防轰炸）。
+- SQLite `PRAGMA data_version` 自动失效缓存，CLI/API 增删黑名单后**下一次请求立即生效**，无需重启服务。
+
+### CLI（`server/manage_pro.py`）
+```bash
+# 查看当前封禁用户、IP 黑名单与邮箱黑名单
+python3 server/manage_pro.py list-bans
+
+# 手动拉入 / 拉出 IP 黑名单（立即作用于登录、注册、API 与官网）
+python3 server/manage_pro.py blacklist-ip --ip 203.0.113.10 --reason "恶意刷号" --notify-email user@example.com
+python3 server/manage_pro.py unblacklist-ip --ip 203.0.113.10
+
+# 手动拉入 / 拉出邮箱黑名单
+python3 server/manage_pro.py blacklist-email --email bad@example.com --reason "恶意注销重注" --send-email
+python3 server/manage_pro.py unblacklist-email --email bad@example.com
+```
+
+### 管理 API（需配置 `ACCOUNT_ADMIN_TOKEN` / `ADMIN_TOKEN`，请求头 `X-Admin-Token`）
+- `GET /api/admin/blacklist?limit=100`：查看封禁用户、IP 黑名单与邮箱黑名单
+- `POST /api/admin/blacklist/ip`：JSON `{"ip": "203.0.113.10", "reason": "恶意刷号", "notify_email": ""}`
+- `DELETE /api/admin/blacklist/ip` 或 `POST /api/admin/blacklist/ip/remove`：JSON `{"ip": "203.0.113.10"}`
+- `POST /api/admin/blacklist/email`：JSON `{"email": "bad@example.com", "reason": "恶意注销重注", "send_email": false}`
+- `DELETE /api/admin/blacklist/email` 或 `POST /api/admin/blacklist/email/remove`：JSON `{"email": "bad@example.com"}`
+
+---
+
 ## 附：Premium 会员套餐与选择模式热配置
 
 多套餐卡片支持在不发版、不重启后端的情况下实时切换「**仅展示不选择**」（默认 `display_only`）与「**可点击选择**」（`selectable`），并可配置选中后的主按钮动作（`redeem` / `contact` / `url`）。配置默认位于 `server/data/pro_plans.json`（部署时自动保留）。

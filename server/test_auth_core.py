@@ -4588,5 +4588,212 @@ class AuthCoreTests(unittest.TestCase):
                 self.assertEqual(store._conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)
 
 
+class AccountChurnBlacklistTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._td.name) / "accounts.db"
+        self.store = ac.AccountStore(self.db_path, secret="test-churn-secret")
+
+    def tearDown(self) -> None:
+        self.store.close()
+        self._td.cleanup()
+
+    def test_same_ip_register_delete_register_auto_blacklists_ip_and_emails(self) -> None:
+        t0 = 1_760_000_000
+        bad_ip = "203.0.113.42"
+        em1 = "first.user@example.com"
+        em2 = "second.user@example.com"
+
+        otp1 = self.store.create_email_code(email=em1, purpose="bind_signup", ip=bad_ip, current_ts=t0)
+        u1 = self.store.register_user(
+            username="ChurnOne",
+            password="password1",
+            email=em1,
+            email_code=otp1,
+            ip=bad_ip,
+            current_ts=t0 + 1,
+        )
+        del_otp1 = self.store.create_email_code(
+            email=em1, purpose="delete_account", user_id=u1["user_id"], current_ts=t0 + 10
+        )
+        self.store.delete_account(
+            user_id=u1["user_id"], password="password1", email_code=del_otp1, ip=bad_ip, current_ts=t0 + 11
+        )
+        self.assertFalse(self.store.is_ip_blacklisted(bad_ip))
+
+        # Same IP attempting to re-register with a DIFFERENT email triggers churn auto-blacklist
+        with self.assertRaises(ac.AuthError) as ctx_otp:
+            self.store.create_email_code(email=em2, purpose="bind_signup", ip=bad_ip, current_ts=t0 + 20)
+        self.assertEqual(ctx_otp.exception.status_code, 403)
+        self.assertTrue(ctx_otp.exception.extra.get("churn_blacklisted"))
+        self.assertEqual(ctx_otp.exception.extra.get("code"), "ip_blacklisted")
+        self.assertTrue(ctx_otp.exception.extra.get("ip_blacklisted"))
+        self.assertTrue(ctx_otp.exception.extra.get("email_blacklisted"))
+        self.assertEqual(set(ctx_otp.exception.extra.get("notify_emails") or []), {em1, em2})
+        self.assertTrue(self.store.is_ip_blacklisted(bad_ip))
+        self.assertTrue(self.store.is_email_blacklisted(em1))
+        self.assertTrue(self.store.is_email_blacklisted(em2))
+
+        # Direct register_user call also blocked
+        with self.assertRaises(ac.AuthError) as ctx_reg:
+            self.store.register_user(
+                username="ChurnTwo",
+                password="password2",
+                ip=bad_ip,
+                current_ts=t0 + 25,
+            )
+        self.assertEqual(ctx_reg.exception.status_code, 403)
+        self.assertEqual(ctx_reg.exception.extra.get("code"), "ip_blacklisted")
+
+        # Manual unblacklist_ip clears both blacklist entry and lifecycle history
+        self.assertTrue(self.store.unblacklist_ip(bad_ip, current_ts=t0 + 30))
+        self.assertFalse(self.store.is_ip_blacklisted(bad_ip))
+        u_clean = self.store.register_user(
+            username="ChurnClean",
+            password="password3",
+            ip=bad_ip,
+            current_ts=t0 + 35,
+        )
+        self.assertIsNotNone(u_clean["user_id"])
+
+    def test_same_ip_unbound_and_switch_delete_ip_churn_detected(self) -> None:
+        t0 = 1_760_010_000
+        reg_ip = "198.51.100.77"
+        del_ip = "198.51.100.88"
+
+        u1 = self.store.register_user(
+            username="UnboundChurnA",
+            password="password1",
+            ip=reg_ip,
+            current_ts=t0,
+        )
+        # Deleting from a DIFFERENT IP still attributes the delete to reg_ip
+        self.store.delete_account(
+            user_id=u1["user_id"], password="password1", ip=del_ip, current_ts=t0 + 5
+        )
+        with self.assertRaises(ac.AuthError) as ctx:
+            self.store.register_user(
+                username="UnboundChurnB",
+                password="password2",
+                ip=reg_ip,
+                current_ts=t0 + 10,
+            )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertTrue(ctx.exception.extra.get("churn_blacklisted"))
+        self.assertTrue(self.store.is_ip_blacklisted(reg_ip))
+
+    def test_same_email_from_new_ip_blacklists_new_ip(self) -> None:
+        t0 = 1_760_020_000
+        ip1 = "203.0.113.10"
+        ip2 = "203.0.113.20"
+        em = "repeat.user@gmail.com"
+        alias = "repeatuser@googlemail.com"
+
+        otp1 = self.store.create_email_code(email=em, purpose="bind_signup", ip=ip1, current_ts=t0)
+        u1 = self.store.register_user(
+            username="EmailChurnA",
+            password="password1",
+            email=em,
+            email_code=otp1,
+            ip=ip1,
+            current_ts=t0 + 1,
+        )
+        del_otp = self.store.create_email_code(
+            email=em, purpose="delete_account", user_id=u1["user_id"], current_ts=t0 + 5
+        )
+        self.store.delete_account(
+            user_id=u1["user_id"], password="password1", email_code=del_otp, ip=ip1, current_ts=t0 + 6
+        )
+
+        # Registering with canonical alias from a DIFFERENT IP auto-blacklists ip2 too
+        with self.assertRaises(ac.AuthError) as ctx:
+            self.store.create_email_code(email=alias, purpose="bind_signup", ip=ip2, current_ts=t0 + 20)
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.extra.get("code"), "email_blacklisted")
+        self.assertTrue(ctx.exception.extra.get("churn_blacklisted"))
+        self.assertTrue(self.store.is_ip_blacklisted(ip2))
+        self.assertTrue(self.store.is_email_blacklisted(em))
+        self.assertIn(alias, ctx.exception.extra.get("notify_emails") or [])
+
+        # Unblacklisting both restores access
+        self.assertTrue(self.store.unblacklist_email(em, current_ts=t0 + 30))
+        self.assertTrue(self.store.unblacklist_ip(ip2, current_ts=t0 + 30))
+        otp2 = self.store.create_email_code(email=em, purpose="bind_signup", ip=ip2, current_ts=t0 + 35)
+        u2 = self.store.register_user(
+            username="EmailChurnB",
+            password="password2",
+            email=em,
+            email_code=otp2,
+            ip=ip2,
+            current_ts=t0 + 36,
+        )
+        self.assertNotEqual(u2["user_id"], u1["user_id"])
+
+    def test_churn_outside_window_and_loopback_not_auto_blacklisted(self) -> None:
+        t0 = 1_760_030_000
+        ip = "203.0.113.55"
+
+        u1 = self.store.register_user(username="WindowA", password="password1", ip=ip, current_ts=t0)
+        self.store.delete_account(user_id=u1["user_id"], password="password1", ip=ip, current_ts=t0 + 10)
+        # 25 hours later (outside default 24h window)
+        u2 = self.store.register_user(
+            username="WindowB", password="password2", ip=ip, current_ts=t0 + 25 * 3600
+        )
+        self.assertIsNotNone(u2["user_id"])
+        self.assertFalse(self.store.is_ip_blacklisted(ip))
+
+        # Loopback IP is never auto-blacklisted
+        lu1 = self.store.register_user(username="LoopA", password="password1", ip="127.0.0.1", current_ts=t0)
+        self.store.delete_account(user_id=lu1["user_id"], password="password1", ip="127.0.0.1", current_ts=t0 + 5)
+        lu2 = self.store.register_user(username="LoopB", password="password2", ip="127.0.0.1", current_ts=t0 + 10)
+        self.assertIsNotNone(lu2["user_id"])
+        self.assertFalse(self.store.is_ip_blacklisted("127.0.0.1"))
+
+    def test_cross_connection_ip_blacklist_cache_invalidation(self) -> None:
+        target_ip = "203.0.113.91"
+        other_store = ac.AccountStore(self.db_path, secret="test-churn-secret")
+        try:
+            self.assertFalse(self.store.is_ip_blacklisted(target_ip))
+            other_store.blacklist_ip(target_ip, reason="cli_test")
+            # PRAGMA data_version invalidates cache immediately without waiting 30s TTL
+            self.assertTrue(self.store.is_ip_blacklisted(target_ip))
+            other_store.unblacklist_ip(target_ip)
+            self.assertFalse(self.store.is_ip_blacklisted(target_ip))
+        finally:
+            other_store.close()
+
+    def test_abuse_email_template_and_route_wiring(self) -> None:
+        subj, html_b, txt = ac.render_abuse_blacklisted_email(
+            "abuser@example.com",
+            reason=ac.ACCOUNT_CHURN_REASON,
+            ip_masked="203.0.113.*",
+            ip_blacklisted=True,
+            email_blacklisted=True,
+            blacklisted_at=1_760_000_000,
+        )
+        self.assertIn("黑名单", subj)
+        self.assertIn("203.0.113.*", txt)
+        self.assertIn("abuser@example.com", txt)
+        self.assertIn(ac.SUPPORT_APPEAL_EMAIL, html_b)
+        self.assertIn("官网", txt)
+
+        auth_src = (SERVER_DIR / "auth.py").read_text(encoding="utf-8")
+        for needle in (
+            "/api/admin/blacklist",
+            "/api/admin/blacklist/ip",
+            "/api/admin/blacklist/ip/remove",
+            "/api/admin/blacklist/email",
+            "/api/admin/blacklist/email/remove",
+            "_handle_churn_blacklist_error",
+            "check_register_churn",
+            'notify_emails',
+        ):
+            self.assertIn(needle, auth_src)
+
+        app_src = (SERVER_DIR / "app.py").read_text(encoding="utf-8")
+        self.assertIn("/internal/ip-blacklist-check", app_src)
+        self.assertIn("is_ip_blacklisted(target_ip)", app_src)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -430,14 +430,35 @@ def _cmd_unban(store: core.AccountStore, args: argparse.Namespace) -> int:
 
 def _cmd_blacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
     res = store.blacklist_ip(args.ip, reason=args.reason)
-    print(f"已拉黑 IP：{res['ip_masked'] or res['ip_hash']} (hash={res['ip_hash']}) 原因：{res['reason']}")
+    print(f"已拉黑 IP（立即禁止登录、注册与访问官网）：{res['ip_masked'] or res['ip_hash']} (hash={res['ip_hash']}) 原因：{res['reason']}")
+    notify_email = str(getattr(args, "notify_email", "") or "").strip()
+    if notify_email:
+        subject, html_body, text_body = core.render_abuse_blacklisted_email(
+            notify_email,
+            reason=str(res["reason"]),
+            ip_masked=str(res["ip_masked"] or ""),
+            ip_blacklisted=True,
+            email_blacklisted=False,
+            blacklisted_at=res["created_at"],
+        )
+        ok = _send_account_email_sync(
+            notify_email,
+            subject,
+            html_body,
+            text_body,
+            env=_load_runtime_env(),
+        )
+        if ok:
+            print(f"已发送拉黑通知邮件至：{notify_email}")
+        else:
+            print(f"警告：IP 已拉黑，但通知邮件发送失败（收件人：{notify_email}）", file=sys.stderr)
     return 0
 
 
 def _cmd_unblacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> int:
     ok = store.unblacklist_ip(args.ip)
     if ok:
-        print("已从 IP 黑名单移除")
+        print("已从 IP 黑名单移除（已同步清空该 IP 近期注册/注销记录，立即恢复登录、注册与官网访问）")
         return 0
     print("未找到该 IP 黑名单记录", file=sys.stderr)
     return 1
@@ -445,14 +466,33 @@ def _cmd_unblacklist_ip(store: core.AccountStore, args: argparse.Namespace) -> i
 
 def _cmd_blacklist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
     res = store.blacklist_email(args.email, reason=args.reason)
-    print(f"已拉黑邮箱：{res['email_lower']} 原因：{res['reason']}")
+    print(f"已拉黑邮箱（禁止注册与绑定）：{res['email_lower']} 原因：{res['reason']}")
+    if getattr(args, "send_email", False):
+        subject, html_body, text_body = core.render_abuse_blacklisted_email(
+            str(res["email_lower"]),
+            reason=str(res["reason"]),
+            ip_blacklisted=False,
+            email_blacklisted=True,
+            blacklisted_at=res["created_at"],
+        )
+        ok = _send_account_email_sync(
+            str(res["email_lower"]),
+            subject,
+            html_body,
+            text_body,
+            env=_load_runtime_env(),
+        )
+        if ok:
+            print(f"已发送拉黑通知邮件至：{res['email_lower']}")
+        else:
+            print(f"警告：邮箱已拉黑，但通知邮件发送失败（收件人：{res['email_lower']}）", file=sys.stderr)
     return 0
 
 
 def _cmd_unblacklist_email(store: core.AccountStore, args: argparse.Namespace) -> int:
     ok = store.unblacklist_email(args.email)
     if ok:
-        print("已从邮箱黑名单移除")
+        print("已从邮箱黑名单移除（已同步清空该邮箱近期注册/注销记录，可重新注册或绑定）")
         return 0
     print("未找到该邮箱黑名单记录", file=sys.stderr)
     return 1
@@ -856,6 +896,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bl_ip = sub.add_parser("blacklist-ip", help="手动将 IP 加入全站黑名单")
     p_bl_ip.add_argument("--ip", required=True, help="IP 地址")
     p_bl_ip.add_argument("--reason", default="manual_blacklist", help="拉黑原因")
+    p_bl_ip.add_argument("--notify-email", default="", help="可选：同时发送拉黑通知邮件至该邮箱")
 
     p_ubl_ip = sub.add_parser("unblacklist-ip", help="将 IP 移出全站黑名单")
     p_ubl_ip.add_argument("--ip", required=True, help="IP 地址或 ip_hash")
@@ -863,6 +904,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bl_em = sub.add_parser("blacklist-email", help="手动将邮箱加入黑名单")
     p_bl_em.add_argument("--email", required=True, help="邮箱地址")
     p_bl_em.add_argument("--reason", default="manual_blacklist", help="拉黑原因")
+    p_bl_em.add_argument("--send-email", action="store_true", help="可选：发送拉黑通知邮件至该邮箱")
 
     p_ubl_em = sub.add_parser("unblacklist-email", help="将邮箱移出黑名单")
     p_ubl_em.add_argument("--email", required=True, help="邮箱地址")

@@ -367,6 +367,50 @@ server {
             self.assertEqual(rc, 0)
             self.assertIn("APP_WEB_ROOT=/srv/my-app", buf.getvalue())
 
+    def test_ip_blacklist_nginx_snippet_and_attachment(self) -> None:
+        snip = cwc.IP_BLACKLIST_NGINX_SNIPPET
+        self.assertIn("auth_request /_opencelst_ip_check;", snip)
+        self.assertIn("error_page 500 502 503 504 =200 @opencelst_ip_check_fallback;", snip)
+        self.assertIn("auth_request off;", snip)
+        self.assertIn('Cloudflare-CDN-Cache-Control "no-store" always;', snip)
+        self.assertIn("proxy_pass http://127.0.0.1:8000/internal/ip-blacklist-check;", snip)
+        self.assertIn("support@opencelst.cv", snip)
+        # Ensure single-quoted return 403 payload contains no stray single quotes inside HTML
+        ret_start = snip.index("return 403 '") + len("return 403 '")
+        ret_end = snip.index("';", ret_start)
+        self.assertNotIn("'", snip[ret_start:ret_end])
+
+        with tempfile.TemporaryDirectory() as td:
+            nroot = Path(td) / "nginx"
+            sites = nroot / "sites-enabled"
+            sites.mkdir(parents=True)
+            (sites / "landing.conf").write_text(
+                "server {\n  server_name opencelst.cv;\n  root /var/www/landing;\n}\n",
+                encoding="utf-8",
+            )
+            (sites / "app.conf").write_text(
+                "server {\n  server_name app.opencelst.cv;\n  root /var/www/app;\n}\n",
+                encoding="utf-8",
+            )
+            (sites / "exercise.conf").write_text(
+                "server {\n  server_name exercise.opencelst.cv;\n  root /var/www/exercise;\n}\n",
+                encoding="utf-8",
+            )
+            (sites / "api.conf").write_text(
+                "server {\n  server_name api.opencelst.cv;\n  location / { proxy_pass http://127.0.0.1:8000; }\n}\n",
+                encoding="utf-8",
+            )
+            cwc.apply_nginx_cache_headers(
+                nginx_root=nroot,
+                validate_cmd=[sys.executable, "-c", "pass"],
+                reload_cmd=[sys.executable, "-c", "pass"],
+            )
+            self.assertTrue((nroot / "snippets" / cwc.IP_BLACKLIST_SNIPPET_NAME).is_file())
+            self.assertIn(cwc.IP_BLACKLIST_SNIPPET_NAME, (sites / "landing.conf").read_text(encoding="utf-8"))
+            self.assertIn(cwc.IP_BLACKLIST_SNIPPET_NAME, (sites / "app.conf").read_text(encoding="utf-8"))
+            self.assertIn(cwc.IP_BLACKLIST_SNIPPET_NAME, (sites / "exercise.conf").read_text(encoding="utf-8"))
+            self.assertNotIn(cwc.IP_BLACKLIST_SNIPPET_NAME, (sites / "api.conf").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

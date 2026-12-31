@@ -92,11 +92,53 @@ MEDIA_ROOT_DEFAULT = "/var/www/opencelst-media"
 RELEASES_SNIPPET_NAME = "opencelst-releases.conf"
 RELEASES_ROOT_DEFAULT = "/var/www/opencelst-releases"
 API_UPLOADS_SNIPPET_NAME = "opencelst-api-uploads.conf"
+IP_BLACKLIST_SNIPPET_NAME = "opencelst-ip-blacklist.conf"
 
 API_UPLOADS_NGINX_SNIPPET = """\
 # Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
 # Allow Aure attachments (up to 20 MiB) and speech evaluation PCM payloads without Nginx 413.
 client_max_body_size 25m;
+"""
+
+IP_BLACKLIST_NGINX_SNIPPET = """\
+# Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
+# Enforce real-time IP blacklist on official sites via local FastAPI subrequest.
+auth_request /_opencelst_ip_check;
+error_page 403 /_opencelst_ip_blocked;
+
+location = /_opencelst_ip_check {
+    internal;
+    auth_request off;
+    proxy_pass http://127.0.0.1:8000/internal/ip-blacklist-check;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_connect_timeout 500ms;
+    proxy_read_timeout 1s;
+    proxy_intercept_errors on;
+    error_page 500 502 503 504 =200 @opencelst_ip_check_fallback;
+}
+
+location @opencelst_ip_check_fallback {
+    internal;
+    return 200;
+}
+
+location = /_opencelst_ip_blocked {
+    internal;
+    auth_request off;
+    default_type text/html;
+    charset utf-8;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Pragma "no-cache" always;
+    add_header Expires "0" always;
+    return 403 '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>访问受限 - OpenCELST</title><style>:root{color-scheme:light dark;--bg:#f2f2f7;--card:rgba(255,255,255,0.78);--text:#1c1c1e;--sub:#636366;--line:rgba(60,60,67,0.12);--accent:#007aff}@media (prefers-color-scheme:dark){:root{--bg:#000000;--card:rgba(28,28,30,0.78);--text:#f5f5f7;--sub:#aeaeb2;--line:rgba(235,235,245,0.16);--accent:#0a84ff}}*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;background:radial-gradient(circle at 20% 20%,rgba(0,122,255,0.14),transparent 45%),radial-gradient(circle at 80% 80%,rgba(255,59,48,0.12),transparent 45%),var(--bg);color:var(--text)}.card{width:100%;max-width:440px;padding:32px 28px;border-radius:28px;background:var(--card);backdrop-filter:blur(24px) saturate(1.8);-webkit-backdrop-filter:blur(24px) saturate(1.8);border:1px solid var(--line);box-shadow:0 20px 50px rgba(0,0,0,0.12);text-align:center}h1{margin:0 0 12px;font-size:24px;font-weight:700;letter-spacing:-0.02em}p{margin:0 0 24px;font-size:15px;line-height:1.65;color:var(--sub)}a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 24px;border-radius:999px;background:var(--accent);color:#fff;text-decoration:none;font-size:15px;font-weight:600;outline:none}</style></head><body><main class="card"><h1>当前 IP 已被禁止访问</h1><p>检测到异常注册或注销行为，该网络已禁止登录、注册及访问 OpenCELST 官网。如有异议请发送邮件申请人工审核。</p><a class="btn" href="mailto:support@opencelst.cv">联系 support@opencelst.cv</a></main></body></html>';
+}
 """
 
 
@@ -859,6 +901,7 @@ def apply_nginx_cache_headers(
     media_snippet_path = snippet_dir / MEDIA_SNIPPET_NAME
     releases_snippet_path = snippet_dir / RELEASES_SNIPPET_NAME
     api_uploads_snippet_path = snippet_dir / API_UPLOADS_SNIPPET_NAME
+    ip_blacklist_snippet_path = snippet_dir / IP_BLACKLIST_SNIPPET_NAME
 
     snippet_specs: list[tuple[Path, str]] = [
         (app_snippet_path, APP_NOCACHE_NGINX_SNIPPET),
@@ -866,6 +909,7 @@ def apply_nginx_cache_headers(
         (media_snippet_path, MEDIA_NGINX_SNIPPET),
         (releases_snippet_path, RELEASES_NGINX_SNIPPET),
         (api_uploads_snippet_path, API_UPLOADS_NGINX_SNIPPET),
+        (ip_blacklist_snippet_path, IP_BLACKLIST_NGINX_SNIPPET),
     ]
     domain_to_snippet: dict[str, str] = {
         APP_DOMAIN: str(app_snippet_path),
@@ -878,9 +922,10 @@ def apply_nginx_cache_headers(
         domain_to_snippet[dom] = str(redir_path)
 
     domain_to_extra_snippets: dict[str, list[str]] = {
-        APP_DOMAIN: [str(media_snippet_path)],
+        APP_DOMAIN: [str(media_snippet_path), str(ip_blacklist_snippet_path)],
         API_DOMAIN: [str(media_snippet_path), str(releases_snippet_path), str(api_uploads_snippet_path)],
-        LANDING_DOMAIN: [str(releases_snippet_path)],
+        LANDING_DOMAIN: [str(releases_snippet_path), str(ip_blacklist_snippet_path)],
+        EXERCISE_DOMAIN: [str(ip_blacklist_snippet_path)],
     }
 
     config_dirs = [nginx_root / "sites-enabled", nginx_root / "conf.d"]

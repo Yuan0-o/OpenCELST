@@ -249,7 +249,8 @@ async def _security_headers_middleware(request: Request, call_next):
     path = request.url.path or ""
     ip = auth._client_ip(request)
     is_local_health = path == "/health" and ip in ("127.0.0.1", "::1", "localhost")
-    if not is_local_health:
+    is_internal_ip_check = path == "/internal/ip-blacklist-check"
+    if not is_local_health and not is_internal_ip_check:
         try:
             if auth.get_store().is_ip_blacklisted(ip):
                 return JSONResponse(
@@ -270,6 +271,27 @@ async def _security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
+
+
+@app.get("/internal/ip-blacklist-check")
+async def _internal_ip_blacklist_check(request: Request):
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return Response(status_code=403, headers=_NO_CACHE_HEADERS)
+    orig_uri = (request.headers.get("x-original-uri") or "").strip()
+    if orig_uri.startswith("/.well-known/"):
+        return Response(status_code=204, headers=_NO_CACHE_HEADERS)
+    h = request.headers
+    target_ip = (
+        (h.get("cf-connecting-ip") or "").strip()
+        or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (h.get("x-real-ip") or "").strip()
+    )
+    if not target_ip or target_ip in ("127.0.0.1", "::1", "localhost"):
+        return Response(status_code=204, headers=_NO_CACHE_HEADERS)
+    if auth.get_store().is_ip_blacklisted(target_ip):
+        return Response(status_code=403, headers=_NO_CACHE_HEADERS)
+    return Response(status_code=204, headers=_NO_CACHE_HEADERS)
 
 
 @app.exception_handler(auth.SessionInvalidatedError)

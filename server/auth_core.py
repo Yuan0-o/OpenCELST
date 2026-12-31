@@ -55,8 +55,43 @@ SUPPORT_APPEAL_EMAIL = "support@opencelst.cv"
 IP_JUMP_WINDOW_SEC = 1800  # 30 分钟
 IP_JUMP_BAN_DISTINCT_BUCKETS = 4  # 30 分钟内 4 个不同 /24 或 /48 网络段触发封禁
 IP_BLACKLIST_BAN_THRESHOLD = 5  # 同一 IP 封禁满 5 个账号自动全站拉黑
+ACCOUNT_CHURN_WINDOW_SEC = 24 * 3600  # 注册→注销→再注册 恶意循环检测时间窗（默认 24 小时）
+ACCOUNT_CHURN_RETENTION_SEC = 7 * 86400  # 账号生命周期事件保留时长
+ACCOUNT_CHURN_REASON = "短时间内恶意注册注销后再次注册"
 EMAIL_BLACKLISTED_MSG = "该邮箱已加入黑名单，无法用于注册或绑定"
 IP_BLACKLISTED_MSG = f"当前 IP 已被全站禁止访问，如有异议请发送邮件至 {SUPPORT_APPEAL_EMAIL} 申请人工审核"
+ACCOUNT_CHURN_BLACKLISTED_MSG = f"检测到同一 IP 或邮箱在短时间内频繁注册并注销账号，当前已禁止注册、登录及访问官网。如有异议请发送邮件至 {SUPPORT_APPEAL_EMAIL} 申请人工审核"
+
+
+def _account_churn_window_sec() -> int:
+    raw = str(os.environ.get("ACCOUNT_CHURN_WINDOW_SEC", "") or "").strip()
+    if raw:
+        try:
+            return max(60, int(raw))
+        except ValueError:
+            pass
+    return ACCOUNT_CHURN_WINDOW_SEC
+
+
+def _is_auto_blacklistable_ip(ip: str) -> bool:
+    raw = str(ip or "").strip()
+    if not raw or raw.lower() in ("unknown", "testclient", "localhost"):
+        return False
+    try:
+        addr = ipaddress.ip_address(raw)
+        return not addr.is_loopback
+    except ValueError:
+        return False
+
+
+def _has_register_then_delete(event_types: list[str]) -> bool:
+    seen_register = False
+    for ev in event_types:
+        if ev == "register":
+            seen_register = True
+        elif ev == "delete" and seen_register:
+            return True
+    return False
 CHALLENGE_TTL_SEC = 300  # 5 分钟
 CHALLENGE_DEFAULT_DIFFICULTY = 16
 MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
@@ -2611,6 +2646,102 @@ def render_account_unbanned_email(
     return subject, html_body, text
 
 
+def render_abuse_blacklisted_email(
+    email: str,
+    *,
+    reason: str = ACCOUNT_CHURN_REASON,
+    ip_masked: str = "",
+    ip_blacklisted: bool = True,
+    email_blacklisted: bool = True,
+    blacklisted_at: Optional[int] = None,
+    support_email: str = SUPPORT_APPEAL_EMAIL,
+) -> tuple[str, str, str]:
+    """恶意注册/注销或黑名单拉黑后自动发送的安全通知邮件，附申诉邮箱。"""
+    lt = _EMAIL_TOKENS["light"]
+    clean_email = _clean_email_field(email, 120)
+    clean_reason = _clean_email_field(reason, 200) or ACCOUNT_CHURN_REASON
+    clean_ip = _clean_email_field(ip_masked, 64)
+    clean_support = _clean_email_field(support_email, 120) or SUPPORT_APPEAL_EMAIL
+    ts = now_ts() if blacklisted_at is None else int(blacklisted_at)
+    when_label = f"{format_shanghai_time(ts)} (北京时间)"
+
+    scope_parts: list[str] = []
+    if email_blacklisted:
+        scope_parts.append("该邮箱已禁止再次注册或绑定")
+    if ip_blacklisted:
+        scope_parts.append("当前 IP 已禁止登录、注册及访问官网")
+    scope_desc = "；".join(scope_parts) or "已限制相关账号与网络访问"
+
+    subject = "安全通知：你的邮箱或网络已被加入 OpenCELST 黑名单"
+    preheader = f"因「{clean_reason}」，{scope_desc}。如需申诉请发送邮件至 {clean_support}。"
+
+    rows: list[tuple[str, str, bool, str]] = [
+        ("处置状态", "已加入黑名单", False, ""),
+        ("触发原因", clean_reason, False, ""),
+        ("限制范围", scope_desc, False, ""),
+    ]
+    if clean_email:
+        rows.append(("关联邮箱", clean_email, False, ""))
+    if clean_ip:
+        rows.append(("关联 IP", clean_ip, True, ""))
+    rows.append(("处置时间", when_label, True, ""))
+    rows.append(("申诉邮箱", clean_support, False, ""))
+
+    mailto_url = f"mailto:{clean_support}" if clean_support == SUPPORT_APPEAL_EMAIL else "mailto:support@opencelst.cv"
+    text = "\n".join(
+        [
+            subject,
+            "",
+            "你好：",
+            f"系统检测到异常注册/注销行为，现已执行黑名单处置：{scope_desc}。",
+            "",
+            "处置详情",
+            *[f"{label}：{value}" for label, value, _, _ in rows],
+            "",
+            "申诉方式",
+            f"若你认为此次处置属于误判，请发送邮件至 {clean_support}，附上相关邮箱与情况说明，我们将安排人工审核并处理移出。",
+            "",
+            "OpenCELST 安全团队",
+        ]
+    )
+    rows_html = _email_grouped_rows(rows)
+    btn_html = _email_btn("发送申诉邮件", mailto_url, variant="primary", full_width=True)
+    body_html = f"""
+          <tr>
+            <td class="oc-pad-body" style="padding:32px 28px 24px;text-align:left;">
+              <h1 class="oc-title oc-h1" style="margin:0 0 14px;font-size:24px;line-height:1.3;font-weight:700;color:{lt["label"]};">已加入黑名单</h1>
+              <p class="oc-text" style="margin:0 0 18px;font-size:15px;line-height:1.7;color:{lt["secondary"]};">系统检测到异常操作，已执行安全限制：{_html.escape(scope_desc, quote=True)}。</p>
+              {rows_html}
+            </td>
+          </tr>
+          <tr>
+            <td class="oc-pad-body" style="padding:0 28px 30px;text-align:left;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="oc-warning-card" style="width:100%;background-color:{lt["warning_bg"]};border:1px solid rgba(255,149,0,0.22);border-left:4px solid {lt["warning"]};border-radius:14px;border-collapse:separate;margin:0 0 20px;">
+                <tr>
+                  <td style="padding:16px 18px;text-align:left;">
+                    <h2 class="oc-title" style="margin:0 0 8px;font-size:15px;font-weight:700;color:{lt["label"]};">人工审核申诉</h2>
+                    <p class="oc-text" style="margin:0;font-size:14px;line-height:1.65;color:{lt["secondary"]};">若你认为此次处置属于误判，请发送邮件至 <strong>{_html.escape(clean_support, quote=True)}</strong> 并附上相关邮箱与简要说明，核实后可随时从黑名单移出。</p>
+                  </td>
+                </tr>
+              </table>
+              {btn_html}
+            </td>
+          </tr>"""
+    footer_html = _email_footer(
+        note_lines=["这是一封因安全策略触发黑名单处置而自动发送的系统通知邮件。"],
+        extra_links=[("opencelst.cv", "https://opencelst.cv")],
+    )
+    html_body = _email_shell(
+        subject=subject,
+        preheader=preheader,
+        badge="安全通知",
+        hero_extra_html="",
+        body_html=body_html,
+        footer_html=footer_html,
+    )
+    return subject, html_body, text
+
+
 def render_email_unbound_email(
     nickname: str,
     user_id: str,
@@ -3421,6 +3552,7 @@ class AccountStore:
         self.avatar_dir.mkdir(parents=True, exist_ok=True)
         self._ip_blacklist_cache: set[str] = set()
         self._ip_blacklist_loaded_at: float = 0.0
+        self._ip_blacklist_data_version: Optional[int] = None
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
         self._conn.row_factory = sqlite3.Row
         try:
@@ -3702,6 +3834,19 @@ class AccountStore:
                     source_user_id TEXT,
                     created_at INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS account_lifecycle_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    ip_hash TEXT NOT NULL DEFAULT '',
+                    ip_masked TEXT NOT NULL DEFAULT '',
+                    email_lower TEXT NOT NULL DEFAULT '',
+                    email_canonical TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_acct_lifecycle_ip ON account_lifecycle_events(ip_hash, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_acct_lifecycle_email ON account_lifecycle_events(email_canonical, created_at DESC);
 
                 CREATE TABLE IF NOT EXISTS security_audit_log (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4207,6 +4352,7 @@ class AccountStore:
         email: str,
         purpose: str,
         user_id: Optional[str] = None,
+        ip: str = "",
         current_ts: Optional[int] = None,
     ) -> str:
         if purpose not in ("bind_signup", "bind_account", "change_email", "unbind_email", "reset_password", "delete_account", "email_login"):
@@ -4222,6 +4368,7 @@ class AccountStore:
         code = generate_email_code()
         with self._lock:
             if purpose == "bind_signup":
+                self._check_register_churn_locked(ip=ip, clean_email=clean_email, current_ts=ts)
                 if self._is_email_blacklisted_locked(clean_email):
                     raise AuthError(
                         EMAIL_BLACKLISTED_MSG,
@@ -4791,6 +4938,7 @@ class AccountStore:
         email: Optional[str] = None,
         email_code: Optional[str] = None,
         invite_code: Optional[str] = None,
+        ip: str = "",
         current_ts: Optional[int] = None,
         out_rewards: Optional[list[dict[str, Any]]] = None,
     ) -> sqlite3.Row:
@@ -4807,8 +4955,9 @@ class AccountStore:
             if not email_code or not str(email_code).strip():
                 raise AuthError("请输入邮箱收到的 6 位验证码")
             clean_code = validate_otp_code(email_code)
-        # 在执行高开销密码哈希前先检查唯一性冲突，避免 1C1G VPS 浪费内存/CPU
+        # 在执行高开销密码哈希前先检查恶意注册循环与唯一性冲突，避免 1C1G VPS 浪费内存/CPU
         with self._lock:
+            self._check_register_churn_locked(ip=ip, clean_email=clean_email, current_ts=ts)
             self._check_register_conflicts_locked(clean_name, clean_email)
             if clean_invite:
                 if not clean_email:
@@ -4845,6 +4994,7 @@ class AccountStore:
                     )
         pw_hash = hash_password(clean_pw)
         with self._lock:
+            self._check_register_churn_locked(ip=ip, clean_email=clean_email, current_ts=ts)
             self._check_register_conflicts_locked(clean_name, clean_email)
             inviter_uid: Optional[str] = None
             if clean_invite:
@@ -4958,6 +5108,17 @@ class AccountStore:
                         (ts, canon_email, clean_email),
                     )
                     self._ensure_user_invite_codes_locked(user_id, current_ts=ts)
+                reg_iph = hash_ip(ip, self.secret) if _is_auto_blacklistable_ip(ip) else ""
+                reg_masked = mask_ip_for_log(ip) if reg_iph else ""
+                self._record_lifecycle_event_locked(
+                    event_type="register",
+                    user_id=user_id,
+                    ip_hash=reg_iph,
+                    ip_masked=reg_masked,
+                    email_lower=clean_email or "",
+                    email_canonical=canon_email or "",
+                    current_ts=ts,
+                )
                 self._conn.commit()
             except sqlite3.IntegrityError as exc:
                 self._conn.rollback()
@@ -5603,6 +5764,7 @@ class AccountStore:
         user_id: str,
         password: str,
         email_code: Optional[str] = None,
+        ip: str = "",
         current_ts: Optional[int] = None,
     ) -> dict[str, Any]:
         ts = now_ts() if current_ts is None else int(current_ts)
@@ -5638,6 +5800,7 @@ class AccountStore:
             self._conn.execute("DELETE FROM user_ip_activity WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM pro_redeem_code_uses WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM email_codes WHERE user_id = ?", (uid,))
+            last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
             if bound_email:
                 bound_canon = canonicalize_email(bound_email)
                 self._conn.execute(
@@ -5652,7 +5815,6 @@ class AccountStore:
                     (bound_email, bound_canon, uid, ts),
                 )
             else:
-                last_unbound = str(user["last_unbound_email_lower"] or "").strip().lower()
                 if last_unbound:
                     last_unbound_canon = canonicalize_email(last_unbound)
                     self._conn.execute(
@@ -5662,7 +5824,54 @@ class AccountStore:
                         """,
                         (last_unbound, last_unbound_canon, uid, ts),
                     )
-            self._audit_locked("account_deleted", user_id=uid, detail=f"email_blacklisted={bool(bound_email)}", current_ts=ts)
+            effective_email = bound_email or last_unbound
+            effective_canon = canonicalize_email(effective_email) if effective_email else ""
+            del_iph = hash_ip(ip, self.secret) if _is_auto_blacklistable_ip(ip) else ""
+            del_masked = mask_ip_for_log(ip) if del_iph else ""
+            reg_row = self._conn.execute(
+                """
+                SELECT ip_hash, ip_masked FROM account_lifecycle_events
+                WHERE user_id = ? AND event_type = 'register' AND ip_hash != ''
+                ORDER BY created_at DESC, id DESC LIMIT 1
+                """,
+                (uid,),
+            ).fetchone()
+            reg_iph = str(reg_row["ip_hash"]) if reg_row and reg_row["ip_hash"] else ""
+            reg_masked = str(reg_row["ip_masked"]) if reg_row and reg_row["ip_masked"] else ""
+            recorded_delete = False
+            if del_iph:
+                self._record_lifecycle_event_locked(
+                    event_type="delete",
+                    user_id=uid,
+                    ip_hash=del_iph,
+                    ip_masked=del_masked,
+                    email_lower=effective_email,
+                    email_canonical=effective_canon,
+                    current_ts=ts,
+                )
+                recorded_delete = True
+            if reg_iph and reg_iph != del_iph:
+                self._record_lifecycle_event_locked(
+                    event_type="delete",
+                    user_id=uid,
+                    ip_hash=reg_iph,
+                    ip_masked=reg_masked,
+                    email_lower=effective_email,
+                    email_canonical=effective_canon,
+                    current_ts=ts,
+                )
+                recorded_delete = True
+            if not recorded_delete:
+                self._record_lifecycle_event_locked(
+                    event_type="delete",
+                    user_id=uid,
+                    ip_hash="",
+                    ip_masked="",
+                    email_lower=effective_email,
+                    email_canonical=effective_canon,
+                    current_ts=ts,
+                )
+            self._audit_locked("account_deleted", user_id=uid, ip_hash=del_iph or None, detail=f"email_blacklisted={bool(bound_email)}", current_ts=ts)
             self._conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             self._conn.execute("DELETE FROM users WHERE user_id = ?", (uid,))
             self._conn.commit()
@@ -6733,9 +6942,174 @@ class AccountStore:
             (str(event_type)[:64], user_id, ip_hash, str(detail or "")[:400], ts),
         )
 
+    def _record_lifecycle_event_locked(
+        self,
+        *,
+        event_type: str,
+        user_id: str,
+        ip_hash: str,
+        ip_masked: str,
+        email_lower: str,
+        email_canonical: str,
+        current_ts: int,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO account_lifecycle_events (
+                event_type, user_id, ip_hash, ip_masked, email_lower, email_canonical, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(event_type)[:16],
+                str(user_id),
+                str(ip_hash or ""),
+                str(ip_masked or ""),
+                str(email_lower or "").strip().lower(),
+                str(email_canonical or "").strip().lower(),
+                int(current_ts),
+            ),
+        )
+        cutoff = int(current_ts) - ACCOUNT_CHURN_RETENTION_SEC
+        self._conn.execute(
+            "DELETE FROM account_lifecycle_events WHERE created_at < ?",
+            (cutoff,),
+        )
+
+    def _check_register_churn_locked(
+        self,
+        *,
+        ip: str = "",
+        clean_email: Optional[str] = None,
+        current_ts: int,
+    ) -> None:
+        window_start = int(current_ts) - _account_churn_window_sec()
+        ip_valid = _is_auto_blacklistable_ip(ip)
+        iph = hash_ip(ip, self.secret) if ip_valid else ""
+        masked = mask_ip_for_log(ip) if ip_valid else ""
+        em_lower = str(clean_email or "").strip().lower()
+        em_canon = canonicalize_email(em_lower) if em_lower else ""
+
+        ip_churn = False
+        email_churn = False
+        related_emails: list[str] = []
+
+        if ip_valid:
+            ip_rows = self._conn.execute(
+                """
+                SELECT event_type, email_lower FROM account_lifecycle_events
+                WHERE ip_hash = ? AND created_at >= ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (iph, window_start),
+            ).fetchall()
+            if _has_register_then_delete([str(r["event_type"]) for r in ip_rows]):
+                ip_churn = True
+                for r in ip_rows:
+                    rel = str(r["email_lower"] or "").strip().lower()
+                    if rel and rel not in related_emails:
+                        related_emails.append(rel)
+
+        if em_canon:
+            em_rows = self._conn.execute(
+                """
+                SELECT event_type FROM account_lifecycle_events
+                WHERE email_canonical = ? AND created_at >= ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (em_canon, window_start),
+            ).fetchall()
+            if _has_register_then_delete([str(r["event_type"]) for r in em_rows]):
+                email_churn = True
+
+        if not ip_churn and not email_churn:
+            return
+
+        ip_blacklisted_applied = False
+        if ip_valid:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO ip_blacklist (ip_hash, ip_masked, reason, banned_count, created_at, expires_at)
+                VALUES (?, ?, ?, 1, ?, NULL)
+                """,
+                (iph, masked, ACCOUNT_CHURN_REASON, int(current_ts)),
+            )
+            ip_blacklisted_applied = True
+        if em_lower:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO email_blacklist (email_lower, email_canonical, reason, source_user_id, created_at)
+                VALUES (?, ?, ?, NULL, ?)
+                """,
+                (em_lower, em_canon, ACCOUNT_CHURN_REASON, int(current_ts)),
+            )
+        for rel_em in related_emails:
+            rel_canon = canonicalize_email(rel_em)
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO email_blacklist (email_lower, email_canonical, reason, source_user_id, created_at)
+                VALUES (?, ?, ?, NULL, ?)
+                """,
+                (rel_em, rel_canon, ACCOUNT_CHURN_REASON, int(current_ts)),
+            )
+        self._audit_locked(
+            "account_churn_blacklisted",
+            ip_hash=iph or None,
+            detail=f"ip_churn={ip_churn} email_churn={email_churn} ip_bl={ip_blacklisted_applied} email_bl={bool(em_lower)}",
+            current_ts=int(current_ts),
+        )
+        self._conn.commit()
+        if ip_blacklisted_applied:
+            self._refresh_ip_blacklist_cache_locked(force=True)
+
+        notify_emails: list[str] = []
+        seen_canon: set[str] = set()
+        for cand in ([em_lower] if em_lower else []) + related_emails:
+            c_low = str(cand or "").strip().lower()
+            if not c_low or "@" not in c_low:
+                continue
+            c_can = canonicalize_email(c_low)
+            if c_can in seen_canon:
+                continue
+            seen_canon.add(c_can)
+            notify_emails.append(c_low)
+
+        extra: dict[str, Any] = {
+            "churn_blacklisted": True,
+            "ip_blacklisted": ip_blacklisted_applied,
+            "email_blacklisted": bool(em_lower),
+            "ip_masked": masked,
+            "notify_emails": notify_emails,
+            "blacklisted_at": int(current_ts),
+            "appeal_email": SUPPORT_APPEAL_EMAIL,
+        }
+        if email_churn and em_lower:
+            extra["code"] = "email_blacklisted"
+            extra["field"] = "email"
+        else:
+            extra["code"] = "ip_blacklisted"
+        raise AuthError(ACCOUNT_CHURN_BLACKLISTED_MSG, status_code=403, extra=extra)
+
+    def check_register_churn(
+        self,
+        *,
+        ip: str = "",
+        email: Optional[str] = None,
+        current_ts: Optional[int] = None,
+    ) -> None:
+        ts = now_ts() if current_ts is None else int(current_ts)
+        clean_em = str(email or "").strip().lower() or None
+        with self._lock:
+            self._check_register_churn_locked(ip=ip, clean_email=clean_em, current_ts=ts)
+
     def _refresh_ip_blacklist_cache_locked(self, *, force: bool = False) -> None:
         now_m = time.monotonic()
-        if not force and (now_m - self._ip_blacklist_loaded_at) < 30.0:
+        dv_row = self._conn.execute("PRAGMA data_version").fetchone()
+        data_ver = int(dv_row[0]) if dv_row is not None else 0
+        if (
+            not force
+            and data_ver == self._ip_blacklist_data_version
+            and (now_m - self._ip_blacklist_loaded_at) < 30.0
+        ):
             return
         ts = now_ts()
         rows = self._conn.execute(
@@ -6744,6 +7118,7 @@ class AccountStore:
         ).fetchall()
         self._ip_blacklist_cache = {str(r["ip_hash"]) for r in rows if r["ip_hash"]}
         self._ip_blacklist_loaded_at = now_m
+        self._ip_blacklist_data_version = data_ver
 
     def is_ip_blacklisted(self, ip: str) -> bool:
         raw = str(ip or "").strip()
@@ -6794,7 +7169,11 @@ class AccountStore:
                 (iph, raw),
             )
             removed = int(cur.rowcount or 0) > 0
-            if removed:
+            ev_cur = self._conn.execute(
+                "DELETE FROM account_lifecycle_events WHERE ip_hash = ? OR ip_hash = ?",
+                (iph, raw),
+            )
+            if removed or int(ev_cur.rowcount or 0) > 0:
                 self._audit_locked("ip_unblacklisted", ip_hash=iph, detail=raw[:64], current_ts=ts)
             self._conn.commit()
             self._refresh_ip_blacklist_cache_locked(force=True)
@@ -6856,7 +7235,11 @@ class AccountStore:
                 (canon, clean),
             )
             removed = int(cur.rowcount or 0) > 0
-            if removed:
+            ev_cur = self._conn.execute(
+                "DELETE FROM account_lifecycle_events WHERE email_canonical = ? OR email_lower = ?",
+                (canon, clean),
+            )
+            if removed or int(ev_cur.rowcount or 0) > 0:
                 self._audit_locked("email_unblacklisted", detail="manual", current_ts=ts)
             self._conn.commit()
         return removed

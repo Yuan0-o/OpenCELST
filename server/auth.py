@@ -50,6 +50,7 @@ LIMIT_REDEEM_IP_10M = core.SlidingWindowLimiter(12, 600)
 LIMIT_USERNAME_USER_10M = core.SlidingWindowLimiter(6, 600)
 LIMIT_DELETE_FAIL_USER = core.SlidingWindowLimiter(5, 900)
 LIMIT_DELETE_FAIL_IP = core.SlidingWindowLimiter(10, 900)
+LIMIT_ABUSE_NOTIFY_EMAIL_1H = core.SlidingWindowLimiter(2, 3600)
 LIMIT_CAPTCHA_IP_1M = core.SlidingWindowLimiter(20, 60)
 LIMIT_CAPTCHA_VERIFY_IP_10M = core.SlidingWindowLimiter(25, 600)
 LIMIT_HV_IP_1M = core.SlidingWindowLimiter(30, 60)
@@ -108,6 +109,7 @@ def reset_security_state_for_tests() -> None:
     LIMIT_OTP_EMAIL_60S.clear()
     LIMIT_OTP_EMAIL_1H.clear()
     LIMIT_OTP_IP_1H.clear()
+    LIMIT_ABUSE_NOTIFY_EMAIL_1H.clear()
     CAPTCHA_REPLAY_GUARD._used.clear()
     HUMAN_CHALLENGE_REPLAY_GUARD._used.clear()
     HUMAN_TOKEN_REPLAY_GUARD._used.clear()
@@ -151,7 +153,11 @@ def auth_health_status() -> dict[str, Any]:
 
 def _client_ip(request: Request) -> str:
     h = request.headers
-    ip = h.get("cf-connecting-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = (
+        h.get("cf-connecting-ip")
+        or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (h.get("x-real-ip") or "").strip()
+    )
     if not ip and request.client:
         ip = request.client.host
     return ip or "unknown"
@@ -725,6 +731,66 @@ def _schedule_account_unbanned_email(
         pass
 
 
+def _schedule_abuse_blacklisted_email(
+    to_email: str,
+    *,
+    reason: str = core.ACCOUNT_CHURN_REASON,
+    ip_masked: str = "",
+    ip_blacklisted: bool = True,
+    email_blacklisted: bool = True,
+    blacklisted_at: Optional[int] = None,
+) -> bool:
+    clean = str(to_email or "").strip().lower()
+    if not clean or "@" not in clean:
+        return False
+    canon = core.canonicalize_email(clean)
+    if not LIMIT_ABUSE_NOTIFY_EMAIL_1H.hit(canon):
+        return False
+    subject, html_body, text_body = core.render_abuse_blacklisted_email(
+        clean,
+        reason=reason,
+        ip_masked=ip_masked,
+        ip_blacklisted=ip_blacklisted,
+        email_blacklisted=email_blacklisted,
+        blacklisted_at=blacklisted_at,
+    )
+
+    async def _run() -> None:
+        try:
+            ok = await send_email(clean, subject, html_body, text_body)
+            if not ok:
+                log.warning("abuse_blacklisted email delivery returned False")
+        except Exception:
+            log.exception("abuse_blacklisted email delivery failed")
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _bg_mail_tasks.add(task)
+        task.add_done_callback(_bg_mail_tasks.discard)
+        return True
+    except RuntimeError:
+        return False
+
+
+def _handle_churn_blacklist_error(exc: core.AuthError) -> JSONResponse:
+    raw_extra = dict(exc.extra or {})
+    notify_emails = raw_extra.pop("notify_emails", None) or []
+    ip_masked = str(raw_extra.get("ip_masked") or "")
+    ip_bl = bool(raw_extra.get("ip_blacklisted", False))
+    em_bl = bool(raw_extra.get("email_blacklisted", False))
+    blacklisted_at = raw_extra.get("blacklisted_at")
+    for addr in notify_emails:
+        _schedule_abuse_blacklisted_email(
+            str(addr),
+            reason=core.ACCOUNT_CHURN_REASON,
+            ip_masked=ip_masked,
+            ip_blacklisted=ip_bl,
+            email_blacklisted=em_bl,
+            blacklisted_at=int(blacklisted_at) if isinstance(blacklisted_at, (int, float)) else None,
+        )
+    return _err(str(exc), exc.status_code, raw_extra)
+
+
 def _reject_if_ip_blacklisted(request: Request) -> Optional[JSONResponse]:
     ip = _client_ip(request)
     if get_store().is_ip_blacklisted(ip):
@@ -1067,6 +1133,7 @@ async def send_email_code(request: Request):
                     nickname = str(current_user["username"])
                     store.check_email_bind_allowed(target_uid, email)
                 elif purpose == "bind_signup":
+                    store.check_register_churn(ip=ip, email=email)
                     if store.is_email_blacklisted(email):
                         return _err(
                             core.EMAIL_BLACKLISTED_MSG,
@@ -1088,6 +1155,8 @@ async def send_email_code(request: Request):
                         return _err(core.USERNAME_ALREADY_TAKEN_MSG, 409, {"code": "username_taken", "field": "username"})
                     nickname = raw_username
     except core.AuthError as exc:
+        if exc.extra and exc.extra.get("churn_blacklisted"):
+            return _handle_churn_blacklist_error(exc)
         return _err(str(exc), exc.status_code, exc.extra)
 
     issued_captcha_proof = ""
@@ -1139,11 +1208,13 @@ async def send_email_code(request: Request):
         return _err("当前网络请求验证码过于频繁，请稍后再试", 429)
 
     try:
-        code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid)
+        code = store.create_email_code(email=email, purpose=purpose, user_id=target_uid, ip=ip)
     except core.AuthError as exc:
         LIMIT_OTP_EMAIL_60S.release_last(limit_key)
         LIMIT_OTP_EMAIL_1H.release_last(limit_key)
         LIMIT_OTP_IP_1H.release_last(iph)
+        if exc.extra and exc.extra.get("churn_blacklisted"):
+            return _handle_churn_blacklist_error(exc)
         return _err(str(exc), exc.status_code, exc.extra)
     device = core.summarize_device_from_ua(
         request.headers.get("user-agent", ""),
@@ -1258,10 +1329,13 @@ async def register(request: Request):
             email=payload.get("email"),
             email_code=payload.get("email_code"),
             invite_code=payload.get("invite_code"),
+            ip=ip,
             out_rewards=out_rewards,
         )
     except core.AuthError as exc:
         _release_reg_limiters(include_10m=True)
+        if exc.extra and exc.extra.get("churn_blacklisted"):
+            return _handle_churn_blacklist_error(exc)
         return _err(str(exc), exc.status_code, exc.extra)
     except sqlite3.IntegrityError:
         _release_reg_limiters(include_10m=True)
@@ -1783,6 +1857,7 @@ async def account_delete(request: Request, user: dict[str, Any] = Depends(requir
             user_id=uid,
             password=str(payload.get("password") or ""),
             email_code=payload.get("email_code"),
+            ip=_client_ip(request),
         )
     except core.AuthError as exc:
         LIMIT_DELETE_FAIL_USER.hit(uid)
@@ -2112,6 +2187,136 @@ async def admin_ban_account(request: Request):
         )
         email_scheduled = True
     return _json({"ok": True, **res, "email_scheduled": email_scheduled})
+
+
+@router.get("/api/admin/blacklist")
+async def admin_list_blacklist(request: Request, limit: int = Query(100)):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    parsed_limit, err = _parse_admin_int(limit, "limit")
+    if err is not None:
+        return err
+    assert parsed_limit is not None
+    data = get_store().list_bans_and_blacklists(limit=parsed_limit)
+    return _json({"ok": True, **data}, cache="private, no-store")
+
+
+@router.post("/api/admin/blacklist/ip")
+async def admin_blacklist_ip(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    ip = str(payload.get("ip") or "").strip()
+    reason = str(payload.get("reason") or "manual_blacklist").strip()
+    notify_email = str(payload.get("notify_email") or "").strip()
+    try:
+        res = get_store().blacklist_ip(ip, reason=reason)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    email_scheduled = False
+    if notify_email:
+        email_scheduled = _schedule_abuse_blacklisted_email(
+            notify_email,
+            reason=str(res.get("reason") or reason),
+            ip_masked=str(res.get("ip_masked") or ""),
+            ip_blacklisted=True,
+            email_blacklisted=False,
+            blacklisted_at=res.get("created_at"),
+        )
+    return _json({"ok": True, **res, "email_scheduled": email_scheduled}, cache="private, no-store")
+
+
+async def _admin_unblacklist_ip_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    ip = str(payload.get("ip") or payload.get("ip_hash") or "").strip()
+    try:
+        removed = get_store().unblacklist_ip(ip)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/blacklist/ip")
+async def admin_delete_blacklist_ip(request: Request):
+    return await _admin_unblacklist_ip_impl(request)
+
+
+@router.post("/api/admin/blacklist/ip/remove")
+async def admin_remove_blacklist_ip(request: Request):
+    return await _admin_unblacklist_ip_impl(request)
+
+
+@router.post("/api/admin/blacklist/email")
+async def admin_blacklist_email(request: Request):
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    email = str(payload.get("email") or "").strip()
+    reason = str(payload.get("reason") or "manual_blacklist").strip()
+    should_send_email = bool(payload.get("send_email", False))
+    try:
+        res = get_store().blacklist_email(email, reason=reason)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    email_scheduled = False
+    if should_send_email:
+        email_scheduled = _schedule_abuse_blacklisted_email(
+            str(res["email_lower"]),
+            reason=str(res.get("reason") or reason),
+            ip_blacklisted=False,
+            email_blacklisted=True,
+            blacklisted_at=res.get("created_at"),
+        )
+    return _json({"ok": True, **res, "email_scheduled": email_scheduled}, cache="private, no-store")
+
+
+async def _admin_unblacklist_email_impl(request: Request) -> JSONResponse:
+    denied = _require_account_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    email = str(payload.get("email") or "").strip()
+    try:
+        removed = get_store().unblacklist_email(email)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "removed": removed}, cache="private, no-store")
+
+
+@router.delete("/api/admin/blacklist/email")
+async def admin_delete_blacklist_email(request: Request):
+    return await _admin_unblacklist_email_impl(request)
+
+
+@router.post("/api/admin/blacklist/email/remove")
+async def admin_remove_blacklist_email(request: Request):
+    return await _admin_unblacklist_email_impl(request)
 
 
 @router.get("/api/admin/spark/policy")
