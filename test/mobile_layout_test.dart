@@ -242,6 +242,18 @@ void main() {
       // Opening welcome screen hides bottom countdown progress bar.
       expect(find.text('开场播报'), findsNothing);
       expect(find.text('考试即将开始'), findsNothing);
+      if (size.width > size.height) {
+        final rectA =
+            tester.getRect(find.byKey(const ValueKey('intro_part_card_0')));
+        final rectB =
+            tester.getRect(find.byKey(const ValueKey('intro_part_card_1')));
+        final rectC =
+            tester.getRect(find.byKey(const ValueKey('intro_part_card_2')));
+        expect((rectA.height - rectB.height).abs(), lessThanOrEqualTo(0.5));
+        expect((rectC.height - rectB.height).abs(), lessThanOrEqualTo(0.5));
+        expect((rectA.bottom - rectB.bottom).abs(), lessThanOrEqualTo(0.5));
+        expect((rectC.bottom - rectB.bottom).abs(), lessThanOrEqualTo(0.5));
+      }
     });
 
     for (final introSpec in const [
@@ -4296,6 +4308,133 @@ void main() {
     expect(
       tester.getRect(find.byKey(ExamFlowScreen.partAVideoStageKey)).width,
       lessThanOrEqualTo(336.0),
+    );
+  });
+
+  testWidgets(
+      'Desktop HomeScreen aligns left and right column heights without overflow across viewports and themes',
+      (tester) async {
+    final realRepo = PaperRepository();
+    final realCatalog =
+        await tester.runAsync(() => realRepo.fetchOnlineCatalog());
+    expect(realCatalog, isNotNull);
+    expect(realCatalog!.length, 48);
+    final firstPaper = await tester.runAsync(
+      () => realRepo.downloadOnlinePaper(realCatalog.first),
+    );
+    expect(firstPaper, isNotNull);
+
+    final cases = [
+      (
+        size: const Size(844, 390),
+        theme: CelstColors.theme(),
+        label: 'landscape-844-light',
+      ),
+      (
+        size: const Size(1280, 720),
+        theme: CelstColors.theme(),
+        label: 'desktop-1280-light',
+      ),
+      (
+        size: const Size(1440, 900),
+        theme: CelstColors.darkTheme(),
+        label: 'desktop-1440-dark',
+      ),
+      (
+        size: const Size(1920, 1080),
+        theme: CelstColors.theme(),
+        label: 'desktop-1920-light',
+      ),
+    ];
+
+    for (final c in cases) {
+      await setViewport(tester, c.size);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('desktop-align-${c.label}'),
+          theme: c.theme,
+          home: HomeScreen(
+            keyPool: XfKeyPool(),
+            paperRepository: _PreloadedPaperRepository(
+              realCatalog,
+              {firstPaper!.id: firstPaper},
+            ),
+            onEnterSoundCheck: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: c.label);
+
+      final leftRect =
+          tester.getRect(find.byKey(HomeScreen.desktopLeftColumnKey));
+      final rightRect =
+          tester.getRect(find.byKey(HomeScreen.desktopRightCardKey));
+      final overviewRect = tester
+          .getRect(find.byKey(HomeScreen.desktopSelectedOverviewCardKey));
+
+      expect(leftRect.top, closeTo(rightRect.top, 0.5), reason: c.label);
+      expect(leftRect.bottom, closeTo(rightRect.bottom, 0.5), reason: c.label);
+      expect(leftRect.height, closeTo(rightRect.height, 0.5), reason: c.label);
+      expect(
+        overviewRect.bottom,
+        closeTo(rightRect.bottom, 0.5),
+        reason: c.label,
+      );
+      expect(
+        overviewRect.height,
+        greaterThanOrEqualTo(150.0),
+        reason: c.label,
+      );
+    }
+
+    // Loading / empty-papers state keeps columns aligned without collapsing
+    await setViewport(tester, const Size(1280, 720));
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey('desktop-align-loading'),
+        theme: CelstColors.theme(),
+        home: HomeScreen(
+          keyPool: XfKeyPool(),
+          paperRepository: PaperRepository(),
+          onEnterSoundCheck: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull, reason: 'desktop-loading');
+
+    final loadLeftRect =
+        tester.getRect(find.byKey(HomeScreen.desktopLeftColumnKey));
+    final loadRightRect =
+        tester.getRect(find.byKey(HomeScreen.desktopRightCardKey));
+    final loadOverviewRect =
+        tester.getRect(find.byKey(HomeScreen.desktopSelectedOverviewCardKey));
+
+    expect(
+      loadLeftRect.top,
+      closeTo(loadRightRect.top, 0.5),
+      reason: 'desktop-loading',
+    );
+    expect(
+      loadLeftRect.bottom,
+      closeTo(loadRightRect.bottom, 0.5),
+      reason: 'desktop-loading',
+    );
+    expect(
+      loadLeftRect.height,
+      closeTo(loadRightRect.height, 0.5),
+      reason: 'desktop-loading',
+    );
+    expect(
+      loadOverviewRect.bottom,
+      closeTo(loadRightRect.bottom, 0.5),
+      reason: 'desktop-loading',
+    );
+    expect(
+      loadOverviewRect.height,
+      greaterThanOrEqualTo(150.0),
+      reason: 'desktop-loading',
     );
   });
 }

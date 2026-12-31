@@ -2376,44 +2376,47 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 ),
                 SizedBox(height: desktop ? 24 : 16),
                 if (desktop)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: List.generate(parts.length, (i) {
-                      final (title, desc) = parts[i];
-                      return Expanded(
-                        child: Container(
-                          margin: EdgeInsets.only(right: i < 2 ? 14 : 0),
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: p.surfaceAlt,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: p.border),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.accentDark,
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: List.generate(parts.length, (i) {
+                        final (title, desc) = parts[i];
+                        return Expanded(
+                          child: Container(
+                            key: ValueKey('intro_part_card_$i'),
+                            margin: EdgeInsets.only(right: i < 2 ? 14 : 0),
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: p.surfaceAlt,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.accentDark,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                desc,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  height: 1.5,
-                                  color: p.textPrimary,
+                                const SizedBox(height: 8),
+                                Text(
+                                  desc,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.5,
+                                    color: p.textPrimary,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      );
-                    }),
+                        );
+                      }),
+                    ),
                   )
                 else
                   Column(
