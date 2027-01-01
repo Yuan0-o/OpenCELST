@@ -417,6 +417,10 @@ server {
             self.assertIn(cwc.IP_BLACKLIST_SNIPPET_NAME, (sites / "exercise.conf").read_text(encoding="utf-8"))
             self.assertNotIn(cwc.IP_BLACKLIST_SNIPPET_NAME, (sites / "api.conf").read_text(encoding="utf-8"))
 
+    def test_api_uploads_snippet_has_180s_timeouts(self) -> None:
+        self.assertIn("proxy_read_timeout 180s;", cwc.API_UPLOADS_NGINX_SNIPPET)
+        self.assertIn("proxy_send_timeout 180s;", cwc.API_UPLOADS_NGINX_SNIPPET)
+
 
 if __name__ == "__main__":
     unittest.main()

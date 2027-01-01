@@ -412,7 +412,7 @@ void main() {
       expect(askStartIdx, greaterThan(askBeepIdx));
       expect(events.sublist(askBeepIdx + 1, askStartIdx), contains('stop'));
 
-      // bAskRecord -> bAskReply1 -> bAskReplyGap (must display 00:05 and wait full 5s)
+      // bAskRecord -> bAskReply1 -> bAskReplyGap (must display 00:02 and wait full 2s)
       final dirtyBeforeAskReply = player.markDirtyCount;
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
@@ -422,15 +422,15 @@ void main() {
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
       expect(find.text('请准备再听一遍'), findsOneWidget);
-      expect(find.text('00:05'), findsOneWidget);
+      expect(find.text('00:02'), findsOneWidget);
 
-      // After 3.2s real time, must STILL be in bAskReplyGap (not premature 2.7s transition).
-      await _pumpRealTime(tester, const Duration(milliseconds: 3200));
+      // After 1.2s real time, must STILL be in bAskReplyGap.
+      await _pumpRealTime(tester, const Duration(milliseconds: 1200));
       expect(find.text('请准备再听一遍'), findsOneWidget);
       expect(find.text('计算机回答（第 2 遍）'), findsNothing);
 
-      // After the remaining ~2.1s (total ~5.3s), transitions automatically into bAskReply2.
-      await _pumpRealTime(tester, const Duration(milliseconds: 2100));
+      // After the remaining ~1.1s (total ~2.3s), transitions automatically into bAskReply2.
+      await _pumpRealTime(tester, const Duration(milliseconds: 1100));
       expect(find.text('计算机回答（第 2 遍）'), findsOneWidget);
 
       await _unmount(tester, player, recorder);
@@ -438,7 +438,7 @@ void main() {
   );
 
   testWidgets(
-    'Part B five answers repeats question 2x with 5s gap and plays beep before recording',
+    'Part B five answers repeats question 2x with 2s gap and plays beep before recording',
     (tester) async {
       final events = <String>[];
       final player = _FakeBoostedAudioPlayer(events);
@@ -469,9 +469,7 @@ void main() {
       );
       await tester.pump();
 
-      // bAnsLead -> bAnsLeadGap -> bAnsListen1 -> bAnsListenGap (must display 00:05 and wait full 5s)
-      await tester.tap(find.byIcon(Icons.skip_next_rounded));
-      await tester.pump();
+      // bAnsLeadGap (0.9s silent buffer, no lead-in audio) -> bAnsListen1 -> bAnsListenGap (00:02)
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
       expect(find.text('听语音（计算机提问）'), findsOneWidget);
@@ -479,15 +477,15 @@ void main() {
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
       expect(find.text('请准备再听一遍'), findsOneWidget);
-      expect(find.text('00:05'), findsOneWidget);
+      expect(find.text('00:02'), findsOneWidget);
 
-      // After 3.2s real time, must STILL be in bAnsListenGap.
-      await _pumpRealTime(tester, const Duration(milliseconds: 3200));
+      // After 1.2s real time, must STILL be in bAnsListenGap.
+      await _pumpRealTime(tester, const Duration(milliseconds: 1200));
       expect(find.text('请准备再听一遍'), findsOneWidget);
       expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsNothing);
 
-      // After the remaining ~2.1s (total ~5.3s), transitions automatically into bAnsListen2.
-      await _pumpRealTime(tester, const Duration(milliseconds: 2100));
+      // After the remaining ~1.1s (total ~2.3s), transitions automatically into bAnsListen2.
+      await _pumpRealTime(tester, const Duration(milliseconds: 1100));
       expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsOneWidget);
 
       // bAnsListen2 -> bAnsPrep (00:10) -> bAnsRecord
@@ -519,7 +517,7 @@ void main() {
   );
 
   testWidgets(
-    'Real paper 2023-A plays single-play Part B reply 2x and question 2x with 5s gaps',
+    'Real paper 2023-A plays single-play Part B reply 2x and question 2x with 2s gaps',
     (tester) async {
       final raw = jsonDecode(File('assets/papers/2023-A.json').readAsStringSync())
           as Map<String, dynamic>;
@@ -572,7 +570,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
       expect(find.text('请准备再听一遍'), findsOneWidget);
-      expect(find.text('00:05'), findsOneWidget);
+      expect(find.text('00:02'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
@@ -602,12 +600,7 @@ void main() {
       );
       await tester.pump();
 
-      // Split real paper uses built-in lead-in: bAnsLead -> bAnsLeadGap -> bAnsListen1
-      expect(find.text('听语音（引导语）'), findsOneWidget);
-      expect(player2.segmentCalls, isEmpty);
-
-      await tester.tap(find.byIcon(Icons.skip_next_rounded));
-      await tester.pump();
+      // Five answers skips lead-in audio and enters 0.9s silent buffer directly
       expect(find.text('五答 1/5 · 即将提问'), findsOneWidget);
       expect(player2.segmentCalls, isEmpty);
 
@@ -620,7 +613,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();
       expect(find.text('请准备再听一遍'), findsOneWidget);
-      expect(find.text('00:05'), findsOneWidget);
+      expect(find.text('00:02'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.skip_next_rounded));
       await tester.pump();

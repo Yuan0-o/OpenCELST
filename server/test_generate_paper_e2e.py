@@ -1507,15 +1507,15 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                         self.assertTrue(audio_names)
                         self.assertTrue(all(n.startswith("media/partB/") for n in audio_names))
                         self.assertEqual(m["flow"]["partBReplyPlayCount"], 2)
-                        self.assertEqual(m["flow"]["partBReplyGapMs"], 5000)
+                        self.assertEqual(m["flow"]["partBReplyGapMs"], 2000)
                         self.assertEqual(m["flow"]["partBAnsPlayCount"], 2)
-                        self.assertEqual(m["flow"]["partBAnsGapMs"], 5000)
+                        self.assertEqual(m["flow"]["partBAnsGapMs"], 2000)
                         for q in m["partB"]["threeQuestions"]:
                             self.assertEqual(q["replyPlayCount"], 2)
-                            self.assertEqual(q["replyGapMs"], 5000)
+                            self.assertEqual(q["replyGapMs"], 2000)
                         for q in m["partB"]["fiveAnswers"]:
                             self.assertEqual(q["questionPlayCount"], 2)
-                            self.assertEqual(q["questionGapMs"], 5000)
+                            self.assertEqual(q["questionGapMs"], 2000)
                             self.assertIs(q["includesLeadIn"], False)
                     else:
                         self.assertEqual(audio_names, {"media/partC/story.mp3"})

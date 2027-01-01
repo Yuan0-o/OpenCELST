@@ -6,6 +6,8 @@ import 'package:flutter/scheduler.dart';
 import '../theme/celst_theme.dart';
 import '../theme/desktop_perf.dart';
 import '../theme/featured_theme.dart';
+import '../theme/theme_controller.dart';
+import 'universal_particle_layer.dart';
 import '../theme/ios_tokens.dart';
 
 /// Determines whether ambient fireworks should render for the active [palette].
@@ -88,7 +90,8 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
     _lastTick = elapsed;
     if (dt > 0 && dt < 0.5) {
       _pendingDt += dt;
-      if (_pendingDt >= _kAmbientMinFrameIntervalSec) {
+      final minInterval = isLowEffectsDesktop ? (1.0 / 20.0) : _kAmbientMinFrameIntervalSec;
+      if (_pendingDt >= minInterval) {
         _elapsed.value += _pendingDt;
         _pendingDt = 0.0;
       }
@@ -111,7 +114,10 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
 
   void _syncAnimation() {
     final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final shouldRun = widget.animate && !disableAnim && !isLowEffectsDesktop;
+    // Backdrop blur is already disabled on Windows (GlassQuality.reduced), so a
+    // throttled 20fps RepaintBoundary ambient ticker keeps fireworks & particles
+    // alive without starving pointer input.
+    final shouldRun = widget.animate && !disableAnim;
     if (shouldRun && !_running) {
       _running = true;
       _lastTick = Duration.zero;
@@ -252,6 +258,27 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
               ),
             ),
           ),
+        Builder(builder: (ctx) {
+          final ft = ThemeControllerScope.maybeOf(ctx)?.activeFeaturedTheme;
+          final specMap = ft?.particleSpec;
+          final spec = ParticleSpec.fromJson(specMap, isDark: p.isDark);
+          if (spec == null) return const SizedBox.shrink();
+          return Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _elapsed,
+                  builder: (_, elapsed, __) => CustomPaint(
+                    painter: UniversalParticlePainter(
+                      spec: spec,
+                      elapsedSec: elapsed,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
         KeyedSubtree(
           key: const ValueKey('celst-ambient-child'),
           child: widget.child,

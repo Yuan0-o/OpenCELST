@@ -42,7 +42,6 @@ bool isWebDocumentHiddenOrUnfocused() {
 class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
   final FocusLostCallback _onFocusLost;
   final FocusRegainedCallback _onFocusRegained;
-  final FocusLostCallback? _onTransientFocusLost;
 
   bool _disposed = false;
   JSFunction? _visibilityListener;
@@ -60,8 +59,7 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
     required FocusRegainedCallback onFocusRegained,
     FocusLostCallback? onTransientFocusLost,
   })  : _onFocusLost = onFocusLost,
-        _onFocusRegained = onFocusRegained,
-        _onTransientFocusLost = onTransientFocusLost {
+        _onFocusRegained = onFocusRegained {
     try {
       _visibilityListener = ((web.Event _) {
         if (_disposed) return;
@@ -80,14 +78,10 @@ class _BrowserWebFocusGuardHandle implements WebFocusGuardHandle {
       _blurListener = ((web.Event _) {
         if (_disposed) return;
         if (isWebFocusInsideIframe()) return;
-        // Window blur with the document still visible is transient focus
-        // loss (closing a desktop ad/notification popup, clicking another
-        // window briefly), not backgrounding. A hidden document is real
-        // backgrounding and also fires visibilitychange.
+        // Only pause when the document is actually hidden (tab switched or minimized).
+        // Desktop ad/notification popups fire window.blur while document stays visible.
         if (isWebDocumentHidden()) {
           _onFocusLost();
-        } else {
-          (_onTransientFocusLost ?? _onFocusLost)();
         }
       }).toJS;
       web.window.addEventListener('blur', _blurListener);

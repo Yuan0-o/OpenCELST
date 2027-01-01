@@ -75,7 +75,7 @@
         "replyStartSec": 91.7,
         "replyEndSec": 121.17,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这类咖啡馆很流行吗？",
@@ -94,7 +94,7 @@
         "replyStartSec": 186.2,
         "replyEndSec": 212.51,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "那它们还提供什么呢？",
@@ -112,7 +112,7 @@
         "replyStartSec": 274.4,
         "replyEndSec": 303.95,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -131,7 +131,7 @@
         "questionStartSec": 353.3,
         "questionEndSec": 357.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -148,7 +148,7 @@
         "questionStartSec": 384.4,
         "questionEndSec": 388.82,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -166,7 +166,7 @@
         "questionStartSec": 417.12,
         "questionEndSec": 422.58,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -186,7 +186,7 @@
         "questionStartSec": 450.06,
         "questionEndSec": 454.76,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -209,7 +209,7 @@
         "questionStartSec": 482.1,
         "questionEndSec": 486.7,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -275,10 +275,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

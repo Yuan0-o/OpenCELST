@@ -75,7 +75,7 @@
         "replyStartSec": 69.91,
         "replyEndSec": 98.03,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：在讲座周你作为志愿者做了什么？",
@@ -95,7 +95,7 @@
         "replyStartSec": 146.8,
         "replyEndSec": 170.03,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：问题最后解决了吗？",
@@ -114,7 +114,7 @@
         "replyStartSec": 210.8,
         "replyEndSec": 236.77,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -132,7 +132,7 @@
         "questionStartSec": 286.24,
         "questionEndSec": 290.98,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -152,7 +152,7 @@
         "questionStartSec": 318.18,
         "questionEndSec": 321.92,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -171,7 +171,7 @@
         "questionStartSec": 349.98,
         "questionEndSec": 354.66,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -190,7 +190,7 @@
         "questionStartSec": 383.54,
         "questionEndSec": 389.14,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -211,7 +211,7 @@
         "questionStartSec": 418.56,
         "questionEndSec": 424.7,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -277,10 +277,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

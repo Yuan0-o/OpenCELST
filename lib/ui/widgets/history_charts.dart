@@ -14,11 +14,15 @@ import '../theme/squircle.dart';
 class ScoreTrendChart extends StatefulWidget {
   final List<ExamHistoryEntry> entries;
   final bool compact;
+  final VoidCallback? onPickDateRange;
+  final bool hasDateFilter;
 
   const ScoreTrendChart({
     super.key,
     required this.entries,
     this.compact = false,
+    this.onPickDateRange,
+    this.hasDateFilter = false,
   });
 
   @override
@@ -32,8 +36,7 @@ class _ScoreTrendChartState extends State<ScoreTrendChart> {
   List<ExamHistoryEntry> get _chronological {
     final sorted = List<ExamHistoryEntry>.from(widget.entries)
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    // Show last 15 sessions so curves remain clean and readable
-    return sorted.length > 15 ? sorted.sublist(sorted.length - 15) : sorted;
+    return sorted;
   }
 
   String _shortDate(DateTime dt) =>
@@ -66,9 +69,30 @@ class _ScoreTrendChartState extends State<ScoreTrendChart> {
               Icon(Icons.show_chart_rounded, size: 18, color: p.accent),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  '成绩趋势曲线',
-                  style: IosText.headline(color: p.label),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '成绩趋势曲线',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.headline(color: p.label),
+                      ),
+                    ),
+                    if (widget.onPickDateRange != null)
+                      IconButton(
+                        tooltip: '筛选日期范围',
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        onPressed: widget.onPickDateRange,
+                        icon: Icon(
+                          Icons.calendar_month_rounded,
+                          size: 18,
+                          color: widget.hasDateFilter ? p.accent : p.secondaryLabel,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (hasAnyFull)
@@ -434,11 +458,15 @@ class _TrendLinePainter extends CustomPainter {
 class ScoreDistributionPieChart extends StatefulWidget {
   final HistorySummaryStats stats;
   final bool compact;
+  final VoidCallback? onPickDateRange;
+  final bool hasDateFilter;
 
   const ScoreDistributionPieChart({
     super.key,
     required this.stats,
     this.compact = false,
+    this.onPickDateRange,
+    this.hasDateFilter = false,
   });
 
   @override
@@ -604,9 +632,30 @@ class _ScoreDistributionPieChartState extends State<ScoreDistributionPieChart> {
               Icon(Icons.pie_chart_rounded, size: 18, color: p.teal),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  '成绩分布饼图',
-                  style: IosText.headline(color: p.label),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '成绩分布饼图',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.headline(color: p.label),
+                      ),
+                    ),
+                    if (widget.onPickDateRange != null)
+                      IconButton(
+                        tooltip: '筛选日期范围',
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        onPressed: widget.onPickDateRange,
+                        icon: Icon(
+                          Icons.calendar_month_rounded,
+                          size: 18,
+                          color: widget.hasDateFilter ? p.accent : p.secondaryLabel,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               SizedBox(

@@ -53,6 +53,7 @@ sys.path.insert(0, str(TOOLS_DIR))
 import ai_paper_generator as apg  # noqa: E402
 import validate_pack  # noqa: E402
 from server import announcement  # noqa: E402
+from server import speech_queue  # noqa: E402
 from server import assistant  # noqa: E402
 from server import auth  # noqa: E402
 from server import cf_optimize  # noqa: E402
@@ -351,6 +352,7 @@ app.include_router(community.router)
 app.include_router(community.admin_router)
 app.include_router(assistant.router)
 app.include_router(announcement.router)
+app.include_router(speech_queue.router)
 app.include_router(pro_plans.router)
 app.include_router(secret_vault.router)
 secret_vault.set_ip_whitelist_checker(lambda ip: auth.get_store().is_ip_whitelisted(ip))
@@ -403,6 +405,7 @@ def _use_lightweight_tts() -> bool:
 _BACKGROUND_JOB_TASKS: set[asyncio.Task] = set()
 _BACKGROUND_JOB_TASKS_BY_ID: dict[str, asyncio.Task] = {}
 _GENERATED_INDEX_LOCK = threading.Lock()
+_PARTA_EXTRACT_LOCKS: dict[str, asyncio.Lock] = {}
 MAX_XF_PCM_BYTES = 12 * 1024 * 1024  # 12 MB (~6+ min @ 16kHz/16-bit mono)
 
 
@@ -497,22 +500,22 @@ def _build_open_grade_prompt(req: GradeOpenRequest) -> str:
     transcript_text = req.student_transcript.strip() or "(空，未检测到作答)"
     if "提问" in req.task_type:
         task_rule = (
-            f"评分细则（Part B 角色扮演-三问，满分 {req.full_score}）：\n"
-            f"- 语义准确表达中文提问意图且语法基本正确，即给满分 {req.full_score}；\n"
-            "- 有轻微语法瑕疵但不影响理解，给 1.5；\n"
-            "- 仅表达部分信息或语法错误明显但勉强可懂，给 0.5~1.0；\n"
-            "- 答非所问、未作答或完全无法理解，给 0.0；\n"
+            f"评分细则（Part B 角色扮演-三问，满分 {req.full_score}，整板块三问共 6 分 + 五答共 10 分 = 16 分）：\n"
+            "- 本题严格按「语言 1.0 分 + 信息 1.0 分」拆分评判，最小计分刻度 0.5：\n"
+            "  1) 语言维度（1.0 分）：语法、选词正确，疑问句型结构完整。高频失分点：疑问句型错误、语序错误、时态错误、人称和数错误、语法结构不完整。\n"
+            "  2) 信息维度（1.0 分）：完整传递中文提示中的所有信息要素。高频失分点：疑问词后名词漏译、频率词漏译、选择疑问句选项漏译、修饰成分漏译。\n"
+            f"- 语义准确且语法正确给满分 {req.full_score}；任一维度轻微瑕疵扣 0.5；明显失分按维度各扣 0.5~1.0；答非所问、未作答或完全无法理解给 0.0；\n"
             "- 参考答案中以 \" / \" 分隔的多个句子为等价问法，命中任一或语义等价即可；\n"
             "- 下方「参考关键词」仅是多个等价表达的词池，绝不要求全部命中；\n"
             "- 考生转写来自语音识别（ASR），请容忍标点缺失、大小写、数字/英文拼写差异（如 2 与 two）及轻微同音误差。"
         )
     elif "回答" in req.task_type:
         task_rule = (
-            f"评分细则（Part B 角色扮演-五答，满分 {req.full_score}）：\n"
-            f"- 准确答出问题所需的核心信息即给满分 {req.full_score}；简短回答（如 \"For two years.\" / \"A friend.\"）同样满分，不要求完整长句；\n"
-            "- 信息基本正确但有轻微语法或表达瑕疵，给 1.5；\n"
-            "- 仅答出部分关键信息，给 0.5~1.0；\n"
-            "- 答非所问、未作答或核心信息错误，给 0.0；\n"
+            f"评分细则（Part B 角色扮演-五答，满分 {req.full_score}，整板块三问共 6 分 + 五答共 10 分 = 16 分）：\n"
+            "- 本题严格按「语言 1.0 分 + 信息 1.0 分」拆分评判，最小计分刻度 0.5：\n"
+            "  1) 语言维度（1.0 分）：语法、选词不影响信息理解。高频失分点：人称和数错误、语序错误、语法结构不完整、语音错误。简短回答（如 \"For two years.\" / \"A friend.\"）同样满分，不要求完整长句。\n"
+            "  2) 信息维度（1.0 分）：准确抓取并传递计算机回答中的关键信息。高频失分点：信息抓取错误、笔记方法不当导致漏听、无法还原信息、听不懂提问。\n"
+            f"- 信息准确且语法不影响理解给满分 {req.full_score}；任一维度轻微瑕疵扣 0.5；仅答出部分关键信息或表达有明显错误给 0.5~1.0；答非所问、未作答或核心信息错误给 0.0；\n"
             "- 参考答案中以 \" / \" 分隔的多个句子为等价表达，命中任一或语义等价即可；\n"
             "- 下方「参考关键词」仅是多个等价表达的词池，绝不要求全部命中；\n"
             "- 考生转写来自语音识别（ASR），请容忍标点缺失、大小写、数字/英文拼写差异（如 2 与 two）及轻微同音误差。"
@@ -1897,6 +1900,69 @@ def _canonical_paper_audio_part(part: str) -> str:
     raise ValueError("不支持的音频分卷")
 
 
+@app.get("/api/media/ai-video-proxy")
+async def proxy_ai_video(
+    request: Request,
+    u: str = Query(...),
+    exp: int = Query(default=0),
+    sig: str = Query(default=""),
+):
+    """HMAC-signed Range-supporting own-domain proxy for AI Part A videos (China playback)."""
+    import hashlib as _hashlib
+    import hmac as _hmac
+    import httpx as _httpx
+    from fastapi.responses import StreamingResponse
+
+    raw_url = (u or "").strip()
+    if not raw_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="无效的视频地址")
+    secret = (os.environ.get("API_ACCESS_TOKEN") or os.environ.get("AUTH_SECRET") or "").encode("utf-8")
+    if secret:
+        if exp < int(time.time()):
+            raise HTTPException(status_code=403, detail="链接已过期")
+        msg = f"{raw_url}|{exp}".encode("utf-8")
+        expected_sig = _hmac.new(secret, msg, _hashlib.sha256).hexdigest()[:32]
+        if not _hmac.compare_digest(expected_sig, (sig or "").strip()):
+            raise HTTPException(status_code=403, detail="签名无效")
+
+    fwd_headers: dict[str, str] = {"User-Agent": "OpenCELST-VideoProxy/1.0"}
+    rng = request.headers.get("range")
+    if rng:
+        fwd_headers["Range"] = rng
+
+    client = _httpx.AsyncClient(follow_redirects=True, timeout=30.0)
+    try:
+        upstream_req = client.build_request("GET", raw_url, headers=fwd_headers)
+        upstream = await client.send(upstream_req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=503, detail="视频代理拉取失败") from exc
+
+    resp_headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=3600",
+    }
+    for hk in ("content-type", "content-length", "content-range"):
+        hv = upstream.headers.get(hk)
+        if hv:
+            resp_headers[hk.title()] = hv
+
+    async def _stream():
+        try:
+            async for chunk in upstream.aiter_bytes(chunk_size=65536):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        _stream(),
+        status_code=upstream.status_code,
+        headers=resp_headers,
+        media_type=upstream.headers.get("content-type", "video/mp4"),
+    )
+
+
 @app.get("/api/media/paper-audio/{paper_id}/{part}")
 async def proxy_real_paper_audio(paper_id: str, part: str):
     """Cached VPS audio endpoint for real papers (Part A / B / C) to avoid jsDelivr/GitHub blocks."""
@@ -1927,34 +1993,41 @@ async def proxy_real_paper_audio(paper_id: str, part: str):
                 media_type=mime,
                 headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
             )
-    # 1b) Optional on-demand ffmpeg extraction (disabled by default to keep VPS RAM low)
-    if canon_part == "partA" and os.environ.get("ALLOW_ON_DEMAND_FFMPEG_AUDIO", "0").strip() == "1":
+    # 1b) On-demand ffmpeg audio extraction for Part A with per-paper single-flight lock
+    if canon_part == "partA" and os.environ.get("ALLOW_ON_DEMAND_FFMPEG_AUDIO", "1").strip() == "1":
         local_mp4 = media_root / "papers" / pid / "partA.mp4"
         if local_mp4.is_file() and local_mp4.stat().st_size > 1024:
-            import subprocess
-            tmp = cached_mp3.with_suffix(".mp3.tmp")
-            try:
-                proc = await asyncio.to_thread(
-                    subprocess.run,
-                    ["ffmpeg", "-y", "-i", str(local_mp4), "-vn", "-acodec", "libmp3lame", "-q:a", "4", str(tmp)],
-                    capture_output=True,
-                    timeout=30,
-                )
-                if proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
-                    os.replace(tmp, cached_mp3)
+            lock = _PARTA_EXTRACT_LOCKS.setdefault(pid, asyncio.Lock())
+            async with lock:
+                if cached_mp3.is_file() and cached_mp3.stat().st_size > 1024:
                     return FileResponse(
                         cached_mp3,
                         media_type="audio/mpeg",
                         headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
                     )
-            except Exception:
-                pass
-            finally:
-                if tmp.exists():
-                    try:
-                        tmp.unlink()
-                    except Exception:
-                        pass
+                tmp = cached_mp3.with_suffix(".mp3.tmp")
+                try:
+                    proc = await asyncio.to_thread(
+                        subprocess.run,
+                        ["ffmpeg", "-y", "-i", str(local_mp4), "-vn", "-acodec", "libmp3lame", "-b:a", "64k", "-ac", "1", "-ar", "24000", str(tmp)],
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    if proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
+                        os.replace(tmp, cached_mp3)
+                        return FileResponse(
+                            cached_mp3,
+                            media_type="audio/mpeg",
+                            headers={"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"},
+                        )
+                except Exception:
+                    pass
+                finally:
+                    if tmp.exists():
+                        try:
+                            tmp.unlink()
+                        except Exception:
+                            pass
     # 2) Lookup real paper JSON manifest for upstream audio URLs
     paper_json = Path(__file__).resolve().parent.parent / "assets" / "papers" / f"{pid}.json"
     if not paper_json.is_file():
@@ -2506,13 +2579,13 @@ _SECTION_SYSTEM_PROMPTS = {
         '"keyPoints":["关键词"],"references":["参考问句1","参考问句2"],'
         '"computerReplyAudio":"media/partB/reply1.mp3",'
         '"computerReplyTranscript":"45~70词（4~5句）自然口语回答（仅单遍，严禁重复）",'
-        '"replyPlayCount":2,"replyGapMs":5000}],'
+        '"replyPlayCount":2,"replyGapMs":2000}],'
         '"fiveAnswers":[{"questionAudio":"media/partB/question1.mp3",'
         '"questionEn":"具体事实细节英文提问本体（仅单遍，严禁含引导语或重复）","prepareSec":10,"recordSec":10,'
         '"keyPoints":["答案要点"],"references":["简短答","完整句参考答案"],'
-        '"questionPlayCount":2,"questionGapMs":5000,"includesLeadIn":false}]},'
+        '"questionPlayCount":2,"questionGapMs":2000,"includesLeadIn":false}]},'
         '"dialogueLines":[{"speaker":"F","text":"..."},{"speaker":"M","text":"..."}]}\n'
-        "要求：严格遵循广东高考顺序——30s读情景→3-2-1→对话播1遍→三问（20s准备→10s提问→电脑回答播2遍间隔5s）→五答（系统引导语+2.7s→电脑提问播2遍间隔5s→10s准备→10s作答）。"
+        "要求：严格遵循广东高考顺序——30s读情景→3-2-1→对话播1遍→三问（20s准备→10s提问→电脑回答播2遍间隔2s）→五答（0.9s静默缓冲→电脑提问播2遍间隔2s→10s准备→10s作答）。"
         "上方模板仅展示了 1 个示例元素，实际输出时 threeQuestions 数组必须完整包含正好 3 个对象（reply1.mp3~reply3.mp3，严禁只写 1~2 题，computerReplyTranscript 仅写单遍），"
         "fiveAnswers 数组必须完整包含正好 5 个对象（question1.mp3~question5.mp3，第1~2题考对话，第3~5题考三问回答，questionEn 仅写纯英文问句本体，严禁包含 Please get ready to answer 引导语，includesLeadIn 固定 false）。"
     ),
@@ -2540,10 +2613,10 @@ def _default_flow_dict() -> dict:
         "partBAskPrepSec": 20,
         "partBAskRecordSec": 10,
         "partBReplyPlayCount": 2,
-        "partBReplyGapMs": 5000,
-        "partBAnsLeadPauseMs": 2700,
+        "partBReplyGapMs": 2000,
+        "partBAnsLeadPauseMs": 900,
         "partBAnsPlayCount": 2,
-        "partBAnsGapMs": 5000,
+        "partBAnsGapMs": 2000,
         "partBAnsPrepSec": 10,
         "partBAnsRecordSec": 10,
         "partCSynopsisReadSec": 15,
@@ -3903,6 +3976,23 @@ async def get_generate_paper_job(
     return JSONResponse(snapshot, headers=_NO_CACHE_HEADERS)
 
 
+@app.post("/api/generate-paper/jobs/{job_id}/ack")
+async def ack_generate_paper_job(
+    job_id: str,
+    request: Request,
+    x_access_token: Optional[str] = Header(default=None),
+):
+    _check_token(x_access_token, request=request)
+    existing = PAPER_JOBS.get_job(job_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    _require_paper_job_owner(request, existing, "确认")
+    snapshot = PAPER_JOBS.ack_job(job_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="出卷任务不存在或已过期")
+    return JSONResponse({"ok": True, "job": snapshot}, headers=_NO_CACHE_HEADERS)
+
+
 @app.post("/api/generate-paper/jobs/{job_id}/cancel")
 async def cancel_generate_paper_job(
     job_id: str,
@@ -3939,6 +4029,7 @@ def _sanitize_http_headers(headers: dict[str, str]) -> dict[str, str]:
 def download_generate_paper_job(
     job_id: str,
     request: Request,
+    proxy: Optional[str] = Query(default=None),
     token: Optional[str] = Query(default=None),
     x_access_token: Optional[str] = Header(default=None),
 ):
@@ -3967,8 +4058,9 @@ def download_generate_paper_job(
             "Access-Control-Allow-Credentials": "true",
             "Vary": "Origin",
         }
+    want_proxy = str(proxy or "").strip().lower() in ("1", "true", "yes")
     paper_id = str(snapshot.get("paper_id") or "").strip()
-    if paper_id:
+    if paper_id and not want_proxy:
         from fastapi.responses import RedirectResponse
 
         raw = EXERCISE_CATALOG.get_item_raw(paper_id)
@@ -3993,6 +4085,32 @@ def download_generate_paper_job(
                         url=presigned,
                         status_code=302,
                         headers={**clean_headers, **_NO_CACHE_HEADERS, **cors_headers},
+                    )
+    if want_proxy and zip_path is not None and zip_path.exists():
+        return FileResponse(
+            zip_path,
+            media_type="application/zip",
+            filename=zip_path.name,
+            headers={**clean_headers, **_NO_CACHE_HEADERS, **cors_headers},
+        )
+    if want_proxy and paper_id:
+        raw = EXERCISE_CATALOG.get_item_raw(paper_id)
+        if isinstance(raw, dict):
+            r2_key = str(raw.get("r2Key") or "").strip()
+            filename = str(raw.get("filename") or f"{paper_id}.zip")
+            if r2_key:
+                data = r2_storage.get_r2_client().download_bytes(r2_key)
+                if data:
+                    from fastapi.responses import Response
+                    return Response(
+                        content=data,
+                        media_type="application/zip",
+                        headers={
+                            **clean_headers,
+                            **_NO_CACHE_HEADERS,
+                            **cors_headers,
+                            "Content-Disposition": f'attachment; filename="{filename}"',
+                        },
                     )
     if zip_path is None or not zip_path.exists():
         raise HTTPException(status_code=404, detail="生成的题包文件不存在")

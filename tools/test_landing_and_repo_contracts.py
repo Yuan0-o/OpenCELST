@@ -162,7 +162,7 @@ class RepoAndDartContractTests(unittest.TestCase):
         self.assertIsNotNone(m_needs, "deploy-vps needs block not found")
         assert m_needs is not None
         deps = {d.strip() for d in m_needs.group(1).split(",") if d.strip()}
-        self.assertEqual(len(deps), 7, msg=f"deploy-vps needs mismatch: {deps}")
+        self.assertEqual(len(deps), 8, msg=f"deploy-vps needs mismatch: {deps}")
         self.assertEqual(
             deps,
             {
@@ -171,7 +171,8 @@ class RepoAndDartContractTests(unittest.TestCase):
                 "build-android-apk",
                 "build-windows-exe",
                 "build-linux-appimage",
-                "build-apple",
+                "build-ios",
+                "build-macos",
                 "publish-release",
             },
         )
@@ -274,11 +275,11 @@ class RepoAndDartContractTests(unittest.TestCase):
         self.assertNotIn("播 1 遍", text)
         self.assertNotIn('"partBAnsPlayCount": 1', text)
         self.assertNotIn('"questionPlayCount": 1', text)
-        self.assertIn("提问 2 遍（间隔 5 秒）", text)
+        self.assertIn("提问 2 遍（间隔 2 秒）", text)
         self.assertIn('"partBAnsPlayCount": 2', text)
-        self.assertIn('"partBAnsGapMs": 5000', text)
+        self.assertIn('"partBAnsGapMs": 2000', text)
         self.assertIn('"questionPlayCount": 2', text)
-        self.assertIn('"questionGapMs": 5000', text)
+        self.assertIn('"questionGapMs": 2000', text)
 
 
 if __name__ == "__main__":

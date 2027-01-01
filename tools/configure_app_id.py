@@ -1379,6 +1379,8 @@ def _configure_android(root: Path, app_id: str) -> None:
             "android.permission.INTERNET",
             "android.permission.ACCESS_WIFI_STATE",
             "android.permission.RECORD_AUDIO",
+            "android.permission.MODIFY_AUDIO_SETTINGS",
+            "android.permission.CAMERA",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.REQUEST_INSTALL_PACKAGES",
             "android.permission.FOREGROUND_SERVICE",
@@ -2114,14 +2116,34 @@ def _configure_windows(root: Path, app_id: str) -> None:
     if not runner_dir.exists():
         return
 
-    # 1. Window title in main.cpp
+    # 1. Window title + single-instance named mutex in main.cpp
     main_cpp = runner_dir / "main.cpp"
     if main_cpp.exists():
         mtxt = main_cpp.read_text(encoding="utf-8")
         new_mtxt = mtxt.replace('L"opencelst"', 'L"OpenCELST"')
+        if "OpenCELST_SingleInstance_Mutex" not in new_mtxt:
+            mutex_guard = (
+                '  HANDLE oc_mutex = ::CreateMutexW(nullptr, TRUE, L"Local\\\\OpenCELST_SingleInstance_Mutex");\n'
+                '  if (oc_mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {\n'
+                '    HWND existing = ::FindWindowW(nullptr, L"OpenCELST");\n'
+                '    if (existing != nullptr) {\n'
+                '      if (::IsIconic(existing)) ::ShowWindow(existing, SW_RESTORE);\n'
+                '      ::SetForegroundWindow(existing);\n'
+                '    }\n'
+                '    ::CloseHandle(oc_mutex);\n'
+                '    return EXIT_SUCCESS;\n'
+                '  }\n'
+            )
+            anchor = "  if (!::AttachConsole"
+            if anchor in new_mtxt:
+                new_mtxt = new_mtxt.replace(anchor, mutex_guard + anchor, 1)
+            elif "wWinMain(" in new_mtxt and "{" in new_mtxt:
+                pos = new_mtxt.find("{", new_mtxt.find("wWinMain("))
+                if pos != -1:
+                    new_mtxt = new_mtxt[: pos + 1] + "\n" + mutex_guard + new_mtxt[pos + 1 :]
         if new_mtxt != mtxt:
             main_cpp.write_text(new_mtxt, encoding="utf-8")
-            print(f"[Windows] {main_cpp.relative_to(root)} updated (title -> OpenCELST)")
+            print(f"[Windows] {main_cpp.relative_to(root)} updated (title + single-instance mutex)")
 
     # 2. Ensure shell32.lib is linked for Shell_NotifyIconW
     cmake_path = runner_dir / "CMakeLists.txt"
@@ -2539,10 +2561,12 @@ def _configure_linux(root: Path, app_id: str) -> None:
     cmake_path.write_text(new_txt, encoding="utf-8")
     print(f"[Linux] {cmake_path.relative_to(root)} updated (APPLICATION_ID = {app_id})")
 
-    # Patch linux/runner/my_application.cc with wakelock MethodChannel (gtk_application_inhibit)
+    # Patch linux/runner/my_application.cc for single-instance + wakelock MethodChannel
     my_app = linux_dir / "runner" / "my_application.cc"
     if my_app.exists():
         mtxt = my_app.read_text(encoding="utf-8")
+        # Ensure single-instance GTK application (avoid G_APPLICATION_NON_UNIQUE)
+        mtxt = mtxt.replace("G_APPLICATION_NON_UNIQUE", "G_APPLICATION_DEFAULT_FLAGS")
         if "cv.opencelst.app/wakelock" not in mtxt:
             updated = mtxt
             if "guint inhibit_cookie;" not in updated:

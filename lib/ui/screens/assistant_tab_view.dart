@@ -106,6 +106,8 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
+  bool _wasComposing = false;
+  DateTime? _lastComposingEndAt;
   final ScrollController _scroll = ScrollController();
   final ValueNotifier<bool> _showJump = ValueNotifier<bool>(false);
 
@@ -129,6 +131,14 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   void initState() {
     super.initState();
     _inputFocus.onKeyEvent = _onKey;
+    _input.addListener(() {
+      final comp = _input.value.composing;
+      final isComposing = comp.isValid && !comp.isCollapsed;
+      if (_wasComposing && !isComposing) {
+        _lastComposingEndAt = DateTime.now();
+      }
+      _wasComposing = isComposing;
+    });
     _auth?.addListener(_onAuthChanged);
     widget.historyStore?.addListener(_onHistoryChanged);
     AssistantCustomLlm.changes.addListener(_onCustomLlmChanged);
@@ -1234,6 +1244,11 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     }
     final comp = _input.value.composing;
     if (comp.isValid && !comp.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final endedAt = _lastComposingEndAt;
+    if (endedAt != null &&
+        DateTime.now().difference(endedAt).inMilliseconds < 120) {
       return KeyEventResult.ignored;
     }
     if (e is KeyRepeatEvent) {

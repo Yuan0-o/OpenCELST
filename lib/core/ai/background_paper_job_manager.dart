@@ -515,6 +515,9 @@ class BackgroundPaperJobManager extends ChangeNotifier {
       changed = true;
     }
     if (changed) {
+      if (j.isNotEmpty) {
+        unawaited(service.ackJobById(j));
+      }
       notifyListeners();
     }
   }
@@ -539,6 +542,11 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     unawaited(requestLocalNotificationPermission());
     unawaited(loadCachedSnapshot().then((_) => syncNow()));
     _ensureTimer();
+  }
+
+  void stopWatching() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
   }
 
   void stopAndClear() {
@@ -575,11 +583,12 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     _polling = true;
     try {
       final rawList = await service.listUserJobs();
-      if (_disposed) return;
+      if (_disposed || rawList == null) return;
       final next = <BackgroundPaperJob>[];
       for (final raw in rawList) {
         final jid = (raw['job_id'] ?? '').toString().trim();
         if (jid.isEmpty) continue;
+        final isAcked = raw['acknowledged'] == true;
         final pid = (raw['paper_id'] ?? '').toString().trim();
         final sec = (raw['section'] ?? 'full').toString().trim();
         final diff = (raw['difficulty'] ?? 'standard').toString().trim();
@@ -599,6 +608,13 @@ class BackgroundPaperJobManager extends ChangeNotifier {
           _ => BackgroundJobStatus.running,
         };
         if (status == BackgroundJobStatus.cancelled) continue;
+        if (isAcked &&
+            (status == BackgroundJobStatus.succeeded ||
+                status == BackgroundJobStatus.failed)) {
+          _dismissedIds.add(jid);
+          _notifiedTerminalIds.add(jid);
+          continue;
+        }
         final pct = ((raw['progress'] as num?)?.toInt() ?? 0).clamp(0, 100);
         final msg = (raw['message'] ?? '').toString().trim();
         final err = raw['error']?.toString().trim();
@@ -712,6 +728,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
 
   void dismissJob(String jobId) {
     _dismissedIds.add(jobId);
+    unawaited(service.ackJobById(jobId));
     notifyListeners();
   }
 

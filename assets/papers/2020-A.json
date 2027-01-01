@@ -45,7 +45,7 @@
   "partB": {
     "title": "Part B Role Play（角色扮演）",
     "fullScore": 16,
-    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与同学Mary谈论古扇展览的话题； (2)根据谈话内容回答另一同学的提问。",
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论古扇展览的话题； (2)根据谈话内容回答另一同学的提问。",
     "vocabHints": [
       "ivory象牙"
     ],
@@ -76,7 +76,7 @@
         "replyStartSec": 86.93,
         "replyEndSec": 108.43,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这些问题是关于什么的呢？",
@@ -93,7 +93,7 @@
         "replyStartSec": 168.5,
         "replyEndSec": 190.13,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "展览上有多少把扇子？",
@@ -112,7 +112,7 @@
         "replyStartSec": 250.13,
         "replyEndSec": 278.29,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -131,7 +131,7 @@
         "questionStartSec": 327.2,
         "questionEndSec": 331.5,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -150,7 +150,7 @@
         "questionStartSec": 359.78,
         "questionEndSec": 363.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -171,7 +171,7 @@
         "questionStartSec": 392.88,
         "questionEndSec": 397.84,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -192,7 +192,7 @@
         "questionStartSec": 427.0,
         "questionEndSec": 431.36,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -211,7 +211,7 @@
         "questionStartSec": 459.58,
         "questionEndSec": 462.77,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -277,10 +277,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

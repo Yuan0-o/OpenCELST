@@ -58,10 +58,10 @@ CANONICAL_FLOW: dict[str, int] = {
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -114,10 +114,10 @@ def normalize_manifest_for_celst(manifest: dict[str, Any]) -> bool:
     merged_flow["partBAskPrepSec"] = 20
     merged_flow["partBAskRecordSec"] = 10
     merged_flow["partBReplyPlayCount"] = 2
-    merged_flow["partBReplyGapMs"] = 5000
-    merged_flow["partBAnsLeadPauseMs"] = 2700
+    merged_flow["partBReplyGapMs"] = 2000
+    merged_flow["partBAnsLeadPauseMs"] = 900
     merged_flow["partBAnsPlayCount"] = 2
-    merged_flow["partBAnsGapMs"] = 5000
+    merged_flow["partBAnsGapMs"] = 2000
     merged_flow["partBAnsPrepSec"] = 10
     merged_flow["partBAnsRecordSec"] = 10
     manifest["flow"] = merged_flow
@@ -138,7 +138,7 @@ def normalize_manifest_for_celst(manifest: dict[str, Any]) -> bool:
                 q["prepareSec"] = 20
                 q["recordSec"] = 10
                 q["replyPlayCount"] = 2
-                q["replyGapMs"] = 5000
+                q["replyGapMs"] = 2000
         five_as = pb.get("fiveAnswers")
         if isinstance(five_as, list):
             for q in five_as:
@@ -147,7 +147,7 @@ def normalize_manifest_for_celst(manifest: dict[str, Any]) -> bool:
                 q["prepareSec"] = 10
                 q["recordSec"] = 10
                 q["questionPlayCount"] = 2
-                q["questionGapMs"] = 5000
+                q["questionGapMs"] = 2000
                 q["includesLeadIn"] = False
                 if "questionEn" in q:
                     q["questionEn"] = strip_question_lead_in(q.get("questionEn"))

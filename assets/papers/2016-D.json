@@ -77,7 +77,7 @@
         "replyStartSec": 101.8,
         "replyEndSec": 122.39,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你是怎么成为一名喜剧演员的？",
@@ -97,7 +97,7 @@
         "replyStartSec": 179.4,
         "replyEndSec": 200.27,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你有什么成功的秘诀吗？",
@@ -119,7 +119,7 @@
         "replyStartSec": 257.4,
         "replyEndSec": 281.95,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -138,7 +138,7 @@
         "questionStartSec": 326.7,
         "questionEndSec": 330.26,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -157,7 +157,7 @@
         "questionStartSec": 357.86,
         "questionEndSec": 362.56,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -180,7 +180,7 @@
         "questionStartSec": 391.02,
         "questionEndSec": 396.6,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -200,7 +200,7 @@
         "questionStartSec": 425.6,
         "questionEndSec": 431.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -221,7 +221,7 @@
         "questionStartSec": 459.16,
         "questionEndSec": 463.56,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -287,10 +287,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

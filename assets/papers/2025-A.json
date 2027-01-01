@@ -79,7 +79,7 @@
         "replyStartSec": 93.8,
         "replyEndSec": 124.73,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "那位老师在邮件里说了什么？",
@@ -100,7 +100,7 @@
         "replyStartSec": 192.8,
         "replyEndSec": 222.93,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "到目前为止，你拍了多少张照片？",
@@ -127,7 +127,7 @@
         "replyStartSec": 290.9,
         "replyEndSec": 317.23,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -148,7 +148,7 @@
         "questionStartSec": 366.6,
         "questionEndSec": 371.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -170,7 +170,7 @@
         "questionStartSec": 398.96,
         "questionEndSec": 404.12,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -191,7 +191,7 @@
         "questionStartSec": 434.16,
         "questionEndSec": 440.5,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -213,7 +213,7 @@
         "questionStartSec": 467.42,
         "questionEndSec": 471.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -236,7 +236,7 @@
         "questionStartSec": 498.4,
         "questionEndSec": 502.62,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -302,10 +302,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

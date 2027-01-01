@@ -75,7 +75,7 @@
         "replyStartSec": 91.3,
         "replyEndSec": 114.87,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：你只是看树叶吗？",
@@ -96,7 +96,7 @@
         "replyStartSec": 173.7,
         "replyEndSec": 203.49,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：什么时候看树叶最好？",
@@ -117,7 +117,7 @@
         "replyStartSec": 268.5,
         "replyEndSec": 298.39,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -136,7 +136,7 @@
         "questionStartSec": 351.38,
         "questionEndSec": 356.22,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -153,7 +153,7 @@
         "questionStartSec": 382.36,
         "questionEndSec": 385.8,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -172,7 +172,7 @@
         "questionStartSec": 413.54,
         "questionEndSec": 418.72,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -192,7 +192,7 @@
         "questionStartSec": 446.86,
         "questionEndSec": 453.06,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -209,7 +209,7 @@
         "questionStartSec": 480.76,
         "questionEndSec": 486.46,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -275,10 +275,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

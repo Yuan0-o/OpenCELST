@@ -25,7 +25,7 @@
   - **首页选卷与 AI 出卷**：支持按年份筛选并下拉「选择试题」（内置 **48 套 2016–2026 广东高考真题** `2016-A`～`2026-D`；在线题库多套整卷 + 多套专项模块特训题目）、严格导入符合规范的 `.zip` 试卷包（支持全卷与 `part_a` / `part_b` / `part_c` 专项包），以及「AI 生成新卷」（支持 **基础入门 / 标准实战 / 进阶突破 / 极限挑战** 难度选择，系统**均衡轮询 `Vimeo / Europeana / Coverr` 并支持 `Pexels / Pixabay / Wikimedia Commons` 自动降级抓取高清横屏 Part A 视频直链，VPS 零视频存储/转码**，并据画面编写 95～115 词字幕；AI 生卷成功后自动选中并显示在首页）。
   - **板块特训、Aure 助手与历史成绩分析**：首页内置 Part A / B / C 专项特训入口（真题库与「更多在线资源」分离）；**Aure** AI 助手支持多会话、图片/文档附件与实时网页检索；内置纯净浏览器支持 **必应（国内版）/ 百度 / Google / DuckDuckGo** 四个搜索引擎；历史成绩页提供趋势图、成绩分布饼图（三列右对齐单行百分比）与诊断报告。
   - **独立设备试音页与防自动锁屏**：进入后自动播放中英试音音频（`assets/audio/soundcheck.mp3`），放音音量与录音音量均采用 **36 dB 感知线性对数曲线**（Web 端用户音量置于压缩限幅器之后，native libmpv 抵消立方曲线），拖动 **0%～100%** 进度条体感均匀；试音录音固定 **10 秒倒计时自动结束**（可点击「跳过试音」直接进入考试）。试音、正式考试与自由练习全流程均启用跨平台屏幕常亮（Web Screen Wake Lock API + 原生平台常亮通道），防止自动锁屏。
-  - **完整机考流程（1:1 还原广东高考英语听说考试）**：开场导语（`assets/audio/exam_intro.mp3`，Part B/C 停顿与 A/B 一致）→ **Part A 模仿朗读（20 分**：题型说明 → 看视频原声 → 准备指令 + 60 秒练读 → 再听指令 + 5 秒倒计时 + 原声 → 录音指令 + 5 秒倒计时 + 滴声消音跟读录音）→ **Part B 角色扮演（16 分**：题型说明 → 30 秒情景阅读 + 叠加红色大数字 3-2-1 → 对话 1 遍 → 三问说明 → 3×[20 秒准备 + 滴声 10 秒提问 + 电脑回答 2 遍（间隔 5 秒）] → 五答说明 → 5×[引导语 + 2.7 秒停顿 + 提问 2 遍（间隔 5 秒） + 10 秒准备 + 滴声 10 秒作答]）→ **Part C 故事复述（24 分**：题型说明 → 15 秒看梗概与关键词 → 故事第 1 遍 → 5 秒倒计时 → 故事第 2 遍 → 60 秒准备 → 复述指令 + 5 秒倒计时 + 滴声 120 秒复述；录音阶段自动隐藏梗概与关键词）。
+  - **完整机考流程（1:1 还原广东高考英语听说考试）**：开场导语（`assets/audio/exam_intro.mp3`，Part B/C 停顿与 A/B 一致）→ **Part A 模仿朗读（20 分**：题型说明 → 看视频原声 → 准备指令 + 60 秒练读 → 再听指令 + 5 秒倒计时 + 原声 → 录音指令 + 5 秒倒计时 + 滴声消音跟读录音）→ **Part B 角色扮演（16 分**：题型说明 → 30 秒情景阅读 + 叠加红色大数字 3-2-1 → 对话 1 遍 → 三问说明 → 3×[20 秒准备 + 滴声 10 秒提问 + 电脑回答 2 遍（间隔 2 秒）] → 五答说明 → 5×[0.9 秒静默缓冲 + 提问 2 遍（间隔 2 秒） + 10 秒准备 + 滴声 10 秒作答]）→ **Part C 故事复述（24 分**：题型说明 → 15 秒看梗概与关键词 → 故事第 1 遍 → 5 秒倒计时 → 故事第 2 遍 → 60 秒准备 → 复述指令 + 5 秒倒计时 + 滴声 120 秒复述；录音阶段自动隐藏梗概与关键词）。
 - **考后统一批量评分与诊断成绩单**
   - 考中录音全程暂存于内存（零 `dart:io File` 依赖，规避考中网络抖动），交卷后统一并发上传评分。
   - 按广东高考规则 `round(卷面 60 分 ÷ 3)` 折算为 **20 分制**：
@@ -70,10 +70,10 @@ my-paper.zip
     │   └── subtitles.srt         # 【可选】Part A 外挂 SRT/VTT 字幕（UTF-8，自动解析）
     ├── partB/                    # section 为 full 或 part_b 时使用
     │   ├── dialogue.mp3          # 【必填】Part B 双人对话音频（单遍，默认播放 1 遍，须 > 1KB）
-    │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（单遍，考试中默认播放 2 遍，间隔 5 秒）
+    │   ├── reply1.mp3            # 【必填】三问第 1 题电脑回答音频（单遍，考试中默认播放 2 遍，间隔 2 秒）
     │   ├── reply2.mp3            # 【必填】三问第 2 题电脑回答音频
     │   ├── reply3.mp3            # 【必填】三问第 3 题电脑回答音频
-    │   ├── question1.mp3         # 【必填】五答第 1 题英文提问音频（仅题目本体，单遍，考试中默认播放 2 遍，间隔 5 秒）
+    │   ├── question1.mp3         # 【必填】五答第 1 题英文提问音频（仅题目本体，单遍，考试中默认播放 2 遍，间隔 2 秒）
     │   ├── question2.mp3         # 【必填】五答第 2 题英文提问音频
     │   ├── question3.mp3         # 【必填】五答第 3 题英文提问音频
     │   ├── question4.mp3         # 【必填】五答第 4 题英文提问音频
@@ -103,10 +103,10 @@ my-paper.zip
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -175,7 +175,7 @@ my-paper.zip
         "computerReplyAudio": "media/partB/reply1.mp3",
         "computerReplyTranscript": "We held it last Saturday morning.",
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "谁负责组织志愿者？",
@@ -186,7 +186,7 @@ my-paper.zip
         "computerReplyAudio": "media/partB/reply2.mp3",
         "computerReplyTranscript": "Our class monitor organized all the volunteers.",
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这个活动带来了什么变化？",
@@ -197,7 +197,7 @@ my-paper.zip
         "computerReplyAudio": "media/partB/reply3.mp3",
         "computerReplyTranscript": "The campus became much cleaner than before.",
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -209,7 +209,7 @@ my-paper.zip
         "keyPoints": ["last Saturday morning"],
         "references": ["Last Saturday morning."],
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -220,7 +220,7 @@ my-paper.zip
         "keyPoints": ["class monitor"],
         "references": ["Their class monitor."],
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -231,7 +231,7 @@ my-paper.zip
         "keyPoints": ["teaching buildings"],
         "references": ["Near the teaching buildings."],
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -242,7 +242,7 @@ my-paper.zip
         "keyPoints": ["forty students"],
         "references": ["About forty students."],
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -253,7 +253,7 @@ my-paper.zip
         "keyPoints": ["cleaner"],
         "references": ["It became much cleaner."],
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]

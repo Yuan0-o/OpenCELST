@@ -79,7 +79,7 @@
         "replyStartSec": 80.6,
         "replyEndSec": 112.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：网球和服装业有什么关系？",
@@ -100,7 +100,7 @@
         "replyStartSec": 178.7,
         "replyEndSec": 204.59,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：你为什么要放弃呢？",
@@ -119,7 +119,7 @@
         "replyStartSec": 266.7,
         "replyEndSec": 295.89,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -140,7 +140,7 @@
         "questionStartSec": 347.38,
         "questionEndSec": 351.76,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -158,7 +158,7 @@
         "questionStartSec": 379.98,
         "questionEndSec": 385.9,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -180,7 +180,7 @@
         "questionStartSec": 414.84,
         "questionEndSec": 421.76,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -199,7 +199,7 @@
         "questionStartSec": 450.02,
         "questionEndSec": 455.92,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -222,7 +222,7 @@
         "questionStartSec": 482.96,
         "questionEndSec": 487.78,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -288,10 +288,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

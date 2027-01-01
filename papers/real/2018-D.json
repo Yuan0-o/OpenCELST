@@ -72,7 +72,7 @@
         "replyStartSec": 80.5,
         "replyEndSec": 102.65,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "让你印象最深刻的设计是什么？",
@@ -92,7 +92,7 @@
         "replyStartSec": 161.1,
         "replyEndSec": 187.65,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这栋大楼里还有其他新设计吗？",
@@ -113,7 +113,7 @@
         "replyStartSec": 250.2,
         "replyEndSec": 276.87,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -133,7 +133,7 @@
         "questionStartSec": 324.36,
         "questionEndSec": 328.24,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -151,7 +151,7 @@
         "questionStartSec": 354.66,
         "questionEndSec": 357.94,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -170,7 +170,7 @@
         "questionStartSec": 386.36,
         "questionEndSec": 391.58,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -190,7 +190,7 @@
         "questionStartSec": 420.58,
         "questionEndSec": 426.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -212,7 +212,7 @@
         "questionStartSec": 454.98,
         "questionEndSec": 460.38,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -278,10 +278,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

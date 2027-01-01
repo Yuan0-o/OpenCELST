@@ -135,10 +135,10 @@ class RealPapersCatalogIntegrityTests(unittest.TestCase):
             self.assertEqual(paper["id"], pid)
             flow = paper.get("flow") or {}
             self.assertEqual(flow.get("partBReplyPlayCount"), 2, msg=f"{pid} flow.partBReplyPlayCount")
-            self.assertEqual(flow.get("partBReplyGapMs"), 5000, msg=f"{pid} flow.partBReplyGapMs")
+            self.assertEqual(flow.get("partBReplyGapMs"), 2000, msg=f"{pid} flow.partBReplyGapMs")
             self.assertEqual(flow.get("partBAnsPlayCount"), 2, msg=f"{pid} flow.partBAnsPlayCount")
-            self.assertEqual(flow.get("partBAnsGapMs"), 5000, msg=f"{pid} flow.partBAnsGapMs")
-            self.assertEqual(flow.get("partBAnsLeadPauseMs"), 2700, msg=f"{pid} flow.partBAnsLeadPauseMs")
+            self.assertEqual(flow.get("partBAnsGapMs"), 2000, msg=f"{pid} flow.partBAnsGapMs")
+            self.assertEqual(flow.get("partBAnsLeadPauseMs"), 900, msg=f"{pid} flow.partBAnsLeadPauseMs")
             self.assertEqual(flow.get("partBAskPrepSec"), 20, msg=f"{pid} flow.partBAskPrepSec")
             self.assertEqual(flow.get("partBAskRecordSec"), 10, msg=f"{pid} flow.partBAskRecordSec")
             self.assertEqual(flow.get("partBAnsPrepSec"), 10, msg=f"{pid} flow.partBAnsPrepSec")
@@ -156,12 +156,12 @@ class RealPapersCatalogIntegrityTests(unittest.TestCase):
             self.assertTrue(len(pb.get("audioUrls") or []) >= 1, msg=pid)
             for idx, q in enumerate(pb["threeQuestions"]):
                 self.assertEqual(q.get("replyPlayCount"), 2, msg=f"{pid} 3Q[{idx}] replyPlayCount")
-                self.assertEqual(q.get("replyGapMs"), 5000, msg=f"{pid} 3Q[{idx}] replyGapMs")
+                self.assertEqual(q.get("replyGapMs"), 2000, msg=f"{pid} 3Q[{idx}] replyGapMs")
                 dur = float(q["replyEndSec"]) - float(q["replyStartSec"])
                 self.assertTrue(10.0 <= dur <= 42.0, msg=f"{pid} 3Q[{idx}] dur={dur:.2f}s")
             for idx, a in enumerate(pb["fiveAnswers"]):
                 self.assertEqual(a.get("questionPlayCount"), 2, msg=f"{pid} 5A[{idx}] questionPlayCount")
-                self.assertEqual(a.get("questionGapMs"), 5000, msg=f"{pid} 5A[{idx}] questionGapMs")
+                self.assertEqual(a.get("questionGapMs"), 2000, msg=f"{pid} 5A[{idx}] questionGapMs")
                 self.assertIs(a.get("includesLeadIn"), False, msg=f"{pid} 5A[{idx}] includesLeadIn")
                 dur = float(a["questionEndSec"]) - float(a["questionStartSec"])
                 self.assertTrue(0.8 <= dur <= 12.0, msg=f"{pid} 5A[{idx}] dur={dur:.2f}s")

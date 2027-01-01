@@ -76,7 +76,7 @@
         "replyStartSec": 113.5,
         "replyEndSec": 128.21,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你怎么知道女性在学习语言方面做得更好？",
@@ -99,7 +99,7 @@
         "replyStartSec": 179.5,
         "replyEndSec": 205.11,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "他们的行为有哪些不同？",
@@ -119,7 +119,7 @@
         "replyStartSec": 267.4,
         "replyEndSec": 294.87,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -142,7 +142,7 @@
         "questionStartSec": 342.12,
         "questionEndSec": 345.56,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -159,7 +159,7 @@
         "questionStartSec": 372.82,
         "questionEndSec": 377.02,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -180,7 +180,7 @@
         "questionStartSec": 405.34,
         "questionEndSec": 410.38,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -198,7 +198,7 @@
         "questionStartSec": 439.28,
         "questionEndSec": 444.9,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -217,7 +217,7 @@
         "questionStartSec": 474.04,
         "questionEndSec": 480.14,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -283,10 +283,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

@@ -25,8 +25,11 @@ import '../../core/notifications/local_notification_service.dart';
 import '../../core/papers/paper_repository.dart';
 import '../../core/update/app_update_manager.dart';
 import '../../core/update/external_url_opener.dart';
+import '../../core/xfyun/background_grading_manager.dart';
+import '../ios/desktop_sidebar_nav.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/desktop_layout_mode.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../widgets/ai_generation_progress_view.dart';
@@ -113,6 +116,8 @@ class HomeScreen extends StatefulWidget {
   final HomeTab initialTab;
   final bool openIssueOnStart;
   final String? initialIssueTicket;
+  final ExamSection? initialSectionDetail;
+  final ValueChanged<ExamSection?>? onTrackReturnSection;
   final ValueChanged<ExamStartConfig> onEnterSoundCheck;
   final ValueChanged<HomeTab>? onTrackReturnTab;
   final Future<bool> Function(ExamStartConfig cfg)? onEnterExamDirect;
@@ -137,6 +142,8 @@ class HomeScreen extends StatefulWidget {
     this.initialTab = HomeTab.home,
     this.openIssueOnStart = false,
     this.initialIssueTicket,
+    this.initialSectionDetail,
+    this.onTrackReturnSection,
     required this.onEnterSoundCheck,
     this.onTrackReturnTab,
     this.onEnterExamDirect,
@@ -172,6 +179,8 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   HomeTab _activeTab = HomeTab.home;
+  bool _sidebarExpanded = false;
+  bool _tabletPromptChecked = false;
   bool _returnToAssistantOnRootBack = false;
   int _historyActivationSeq = 0;
   DateTime? _lastBackPressAt;
@@ -612,6 +621,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       });
+    } else if (widget.initialSectionDetail != null &&
+        widget.initialSectionDetail!.isSectionTraining) {
+      final sec = widget.initialSectionDetail!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _openSectionTrainingDetail(sec, returnTab: _activeTab);
+      });
     }
   }
 
@@ -995,24 +1011,25 @@ class _HomeScreenState extends State<HomeScreen> {
       rotated.add(_onlineFeedPapers[(_feedOffset + i) % total]);
     }
     final shown = rotated.take(_visibleFeedCount).toList();
+    final cols = desktop ? 4 : 2;
     final cardH = desktop ? 118.0 : 112.0;
     final rows = <Widget>[];
-    for (var i = 0; i < shown.length; i += 2) {
-      final left = shown[i];
-      final right = (i + 1 < shown.length) ? shown[i + 1] : null;
+    for (var i = 0; i < shown.length; i += cols) {
+      final slice = shown.skip(i).take(cols).toList();
       rows.add(
         Padding(
           padding: const EdgeInsets.only(bottom: IosSpacing.s12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _buildFeedCard(p, left, height: cardH)),
-              const SizedBox(width: IosSpacing.s12),
-              Expanded(
-                child: right != null
-                    ? _buildFeedCard(p, right, height: cardH)
-                    : const SizedBox.shrink(),
-              ),
+              for (var c = 0; c < cols; c++) ...[
+                if (c > 0) const SizedBox(width: IosSpacing.s12),
+                Expanded(
+                  child: c < slice.length
+                      ? _buildFeedCard(p, slice[c], height: cardH)
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ],
           ),
         ),
@@ -1836,7 +1853,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final target =
         section.isSectionTraining ? section : ExamSection.partA;
     widget.onTrackReturnTab?.call(returnTab);
-    Navigator.of(context).push(
+    widget.onTrackReturnSection?.call(target);
+    var enteringExam = false;
+    Navigator.of(context)
+        .push(
       MaterialPageRoute<void>(
         builder: (_) => SectionTrainingDetailPage(
           section: target,
@@ -1857,9 +1877,9 @@ class _HomeScreenState extends State<HomeScreen> {
           authController: widget.authController,
           isPaperLocked: _isPaperLocked,
           onStartTrainingAsync: widget.onEnterExamDirect != null
-              ? (paper, sec) {
+              ? (paper, sec) async {
                   final user = widget.authController?.user;
-                  return widget.onEnterExamDirect!(
+                  final ok = await widget.onEnterExamDirect!(
                     ExamStartConfig(
                       candidateNo: user?.userId ?? '202700010088',
                       candidateName: user?.username ?? '考生',
@@ -1870,9 +1890,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       section: sec,
                     ),
                   );
+                  if (ok) enteringExam = true;
+                  return ok;
                 }
               : null,
           onStartTraining: (paper, sec) {
+            enteringExam = true;
             final user = widget.authController?.user;
             widget.onEnterSoundCheck(
               ExamStartConfig(
@@ -1898,7 +1921,11 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
       ),
-    );
+    ).whenComplete(() {
+      if (!enteringExam) {
+        widget.onTrackReturnSection?.call(null);
+      }
+    });
   }
 
   void _handleAssistantNavigate(String target) {
@@ -1916,6 +1943,15 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }());
         break;
+      case 'training_part_a':
+        _openSectionTrainingDetail(ExamSection.partA, returnTab: HomeTab.assistant);
+        break;
+      case 'training_part_b':
+        _openSectionTrainingDetail(ExamSection.partB, returnTab: HomeTab.assistant);
+        break;
+      case 'training_part_c':
+        _openSectionTrainingDetail(ExamSection.partC, returnTab: HomeTab.assistant);
+        break;
       case 'history':
         _returnToAssistantOnRootBack = true;
         _switchTab(HomeTab.history);
@@ -1932,6 +1968,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 authController: widget.authController!,
                 historyStore: _effectiveHistoryStore,
                 updateManager: widget.updateManager,
+                onDeleteAccount: () =>
+                    openDeleteAccountFlow(context, widget.authController!),
               ),
             ),
           );
@@ -1963,9 +2001,157 @@ class _HomeScreenState extends State<HomeScreen> {
     CelstToast.show(context, '再按一次退出应用', duration: const Duration(seconds: 2));
   }
 
+  bool _resolveDesktopMode(BuildContext context) {
+    final pref = DesktopLayoutPreference.shared.mode;
+    if (DesktopLayoutPreference.isAndroidPlatform) {
+      if (pref == DesktopLayoutMode.desktop) return true;
+      if (pref == DesktopLayoutMode.mobile) return false;
+      if (!_tabletPromptChecked &&
+          !DesktopLayoutPreference.shared.tabletPromptShown &&
+          MediaQuery.sizeOf(context).shortestSide >= 600) {
+        _tabletPromptChecked = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(_promptAndroidTabletMode());
+        });
+      }
+    }
+    return isDesktopLandscape(context);
+  }
+
+  Future<void> _promptAndroidTabletMode() async {
+    await DesktopLayoutPreference.shared.markTabletPromptShown();
+    if (!mounted) return;
+    final chooseDesktop = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        return CelstAlertDialog(
+          title: Text('检测到平板设备', style: IosText.headline(color: p.label)),
+          content: Text(
+            '是否进入电脑显示模式？',
+            textAlign: TextAlign.center,
+            style: IosText.footnote(color: p.secondaryLabel),
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('暂不进入'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('进入电脑模式'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (chooseDesktop == true && mounted) {
+      await DesktopLayoutPreference.shared.setMode(DesktopLayoutMode.desktop);
+      setState(() {});
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final desktop = isDesktopLandscape(context);
+    final desktop = _resolveDesktopMode(context);
+    final navStack = Stack(
+      children: [
+        Positioned.fill(
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: IndexedStack(
+              index: _activeTab.index,
+              children: [
+                desktop ? _buildDesktopBody() : _buildMobileBody(),
+                HistoryTabView(
+                  historyStore: _effectiveHistoryStore,
+                  scrollController: _tabScrollCtrls[HomeTab.history.index],
+                  isActive: _activeTab == HomeTab.history,
+                  activationSeq: _historyActivationSeq,
+                  onGoHome: () => _switchTab(HomeTab.home),
+                  onTrainSection: (sec) {
+                    _openSectionTrainingDetail(
+                      sec,
+                      returnTab: HomeTab.history,
+                    );
+                  },
+                ),
+                AssistantTabView(
+                  authController: widget.authController,
+                  historyStore: _effectiveHistoryStore,
+                  store: widget.assistantStore,
+                  controller: widget.assistantController,
+                  initialConversation: widget.initialAssistantConversation,
+                  onConversationChanged: widget.onAssistantConversationChanged,
+                  onNavigate: _handleAssistantNavigate,
+                ),
+                (widget.authController != null &&
+                        widget.authController!.user != null)
+                    ? AccountTabView(
+                        authController: widget.authController!,
+                        scrollController:
+                            _tabScrollCtrls[HomeTab.account.index],
+                        historyStore: _effectiveHistoryStore,
+                        updateManager: widget.updateManager,
+                        onGoHome: () => _switchTab(HomeTab.home),
+                      )
+                    : AccountPlaceholderView(
+                        scrollController:
+                            _tabScrollCtrls[HomeTab.account.index],
+                      ),
+              ],
+            ),
+          ),
+        ),
+        if (!kIsWeb && widget.updateManager != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: (desktop ? 20 : 92) + MediaQuery.paddingOf(context).bottom,
+            child: AppUpdateFloatingBanner(
+              manager: widget.updateManager!,
+              onTap: () {
+                showAppUpdateDialog(
+                  context,
+                  manager: widget.updateManager!,
+                  onOpenExternalUrl: (url) async {
+                    final ok = await openExternalUrl(url);
+                    if (!ok && mounted) {
+                      await Clipboard.setData(ClipboardData(text: url));
+                      if (mounted) {
+                        CelstToast.show(context, '已复制链接，请在浏览器中打开：$url');
+                      }
+                    }
+                  },
+                  onCopyUrl: (url) async {
+                    await Clipboard.setData(ClipboardData(text: url));
+                    if (mounted) {
+                      CelstToast.show(context, '已复制下载链接');
+                    }
+                  },
+                );
+              },
+            ),
+          ),
+        if (!desktop)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: FloatingGlassNavBar(
+              selectedIndex: _activeTab.index,
+              items: _navItems,
+              onSelected: (index) {
+                _returnToAssistantOnRootBack = false;
+                _switchTab(HomeTab.values[index]);
+              },
+            ),
+          ),
+      ],
+    );
 
     return PopScope(
       canPop: kIsWeb && _activeTab == HomeTab.home && !_returnToAssistantOnRootBack,
@@ -1975,101 +2161,24 @@ class _HomeScreenState extends State<HomeScreen> {
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: celstSystemUiOverlayStyle(Theme.of(context).brightness),
         child: Scaffold(
-          body: Stack(
-            children: [
-              Positioned.fill(
-                child: SafeArea(
-                  top: false,
-                  bottom: false,
-                  child: IndexedStack(
-                    index: _activeTab.index,
-                    children: [
-                      desktop ? _buildDesktopBody() : _buildMobileBody(),
-                      HistoryTabView(
-                        historyStore: _effectiveHistoryStore,
-                        scrollController: _tabScrollCtrls[HomeTab.history.index],
-                        isActive: _activeTab == HomeTab.history,
-                        activationSeq: _historyActivationSeq,
-                        onGoHome: () => _switchTab(HomeTab.home),
-                        onTrainSection: (sec) {
-                          _openSectionTrainingDetail(
-                            sec,
-                            returnTab: HomeTab.history,
-                          );
-                        },
-                      ),
-                      AssistantTabView(
-                        authController: widget.authController,
-                        historyStore: _effectiveHistoryStore,
-                        store: widget.assistantStore,
-                        controller: widget.assistantController,
-                        initialConversation: widget.initialAssistantConversation,
-                        onConversationChanged: widget.onAssistantConversationChanged,
-                        onNavigate: _handleAssistantNavigate,
-                      ),
-                      (widget.authController != null &&
-                              widget.authController!.user != null)
-                          ? AccountTabView(
-                              authController: widget.authController!,
-                              scrollController:
-                                  _tabScrollCtrls[HomeTab.account.index],
-                              historyStore: _effectiveHistoryStore,
-                              updateManager: widget.updateManager,
-                              onGoHome: () => _switchTab(HomeTab.home),
-                            )
-                          : AccountPlaceholderView(
-                              scrollController:
-                                  _tabScrollCtrls[HomeTab.account.index],
-                            ),
-                    ],
-                  ),
-                ),
-              ),
-              if (!kIsWeb && widget.updateManager != null)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 92 + MediaQuery.paddingOf(context).bottom,
-                  child: AppUpdateFloatingBanner(
-                    manager: widget.updateManager!,
-                    onTap: () {
-                      showAppUpdateDialog(
-                        context,
-                        manager: widget.updateManager!,
-                        onOpenExternalUrl: (url) async {
-                          final ok = await openExternalUrl(url);
-                          if (!ok && mounted) {
-                            await Clipboard.setData(ClipboardData(text: url));
-                            if (mounted) {
-                              CelstToast.show(context, '已复制链接，请在浏览器中打开：$url');
-                            }
-                          }
-                        },
-                        onCopyUrl: (url) async {
-                          await Clipboard.setData(ClipboardData(text: url));
-                          if (mounted) {
-                            CelstToast.show(context, '已复制下载链接');
-                          }
-                        },
-                      );
-                    },
-                  ),
-                ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: FloatingGlassNavBar(
-                  selectedIndex: _activeTab.index,
-                  items: _navItems,
-                  onSelected: (index) {
-                    _returnToAssistantOnRootBack = false;
-                    _switchTab(HomeTab.values[index]);
-                  },
-                ),
-              ),
-            ],
-          ),
+          body: desktop
+              ? Row(
+                  children: [
+                    DesktopSidebarNav(
+                      items: _navItems,
+                      currentIndex: _activeTab.index,
+                      expanded: _sidebarExpanded,
+                      onToggleExpanded: () =>
+                          setState(() => _sidebarExpanded = !_sidebarExpanded),
+                      onTap: (index) {
+                        _returnToAssistantOnRootBack = false;
+                        _switchTab(HomeTab.values[index]);
+                      },
+                    ),
+                    Expanded(child: navStack),
+                  ],
+                )
+              : navStack,
         ),
       ),
     );
@@ -2117,28 +2226,82 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHomeHeroCard(
-                desktop: true,
-                trailing: SizedBox(
-                  height: IosSpacing.s44,
-                  child: PressableScale(
-                    enabled: _selectedPaper != null && !_loadingPaper,
-                    child: ElevatedButton.icon(
-                      onPressed: (_selectedPaper == null || _loadingPaper)
-                          ? null
-                          : _enterSoundCheck,
-                      icon: const Icon(Icons.mic_none_rounded, size: 19),
-                      label: CelstOpticalText(
-                        '进入考试',
-                        style: IosText.subheadline(color: Colors.white)
-                            .copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              _buildHomeHeroCard(desktop: true),
               const SizedBox(height: IosSpacing.s16),
               _buildBackgroundJobsBanner(),
+              AnimatedBuilder(
+                animation: BackgroundGradingManager.shared,
+                builder: (context, _) {
+                  final jobs = BackgroundGradingManager.shared.visibleJobs;
+                  if (jobs.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: IosSpacing.s12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final j in jobs)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: GlassSurface(
+                              material: GlassMaterial.regular,
+                              shape: CelstShape.squircle(IosRadius.md),
+                              backdrop: false,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  if (j.isWaitingOrActive)
+                                    const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  else
+                                    Icon(
+                                      j.status == GradingQueueStatus.succeeded
+                                          ? Icons.check_circle_rounded
+                                          : Icons.error_outline_rounded,
+                                      size: 18,
+                                      color: j.status ==
+                                              GradingQueueStatus.succeeded
+                                          ? p.green
+                                          : p.red,
+                                    ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      '${j.paperTitle} · ${j.displayLabel}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: IosText.footnote(color: p.label)
+                                          .copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  if (!j.isWaitingOrActive)
+                                    IconButton(
+                                      icon: Icon(
+                                        Icons.close_rounded,
+                                        size: 16,
+                                        color: p.secondaryLabel,
+                                      ),
+                                      onPressed: () => unawaited(
+                                        BackgroundGradingManager.shared
+                                            .acknowledge(j.ticketId),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
               IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2236,16 +2399,42 @@ class _HomeScreenState extends State<HomeScreen> {
                                               Icons.auto_awesome_rounded,
                                               size: 17,
                                             ),
-                                            label: Text(
-                                              'AI 生成新卷',
-                                              style: IosText.footnote(
-                                                color: p.accent,
-                                              ).copyWith(
-                                                fontWeight: FontWeight.w600,
+                                              label: Text(
+                                                'AI 生成新卷',
+                                                style: IosText.footnote(
+                                                  color: p.accent,
+                                                ).copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
+                                          SizedBox(
+                                            height: IosSpacing.s44,
+                                            child: PressableScale(
+                                              enabled: _selectedPaper != null &&
+                                                  !_loadingPaper,
+                                              child: ElevatedButton.icon(
+                                                onPressed: (_selectedPaper ==
+                                                            null ||
+                                                        _loadingPaper)
+                                                    ? null
+                                                    : _enterSoundCheck,
+                                                icon: const Icon(
+                                                  Icons.mic_none_rounded,
+                                                  size: 19,
+                                                ),
+                                                label: CelstOpticalText(
+                                                  '进入考试',
+                                                  style: IosText.subheadline(
+                                                    color: Colors.white,
+                                                  ).copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ],

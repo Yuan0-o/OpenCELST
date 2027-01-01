@@ -162,7 +162,7 @@ class CfIpSettings {
   final List<String> acceleratedHosts;
 
   const CfIpSettings({
-    this.enabled = true,
+    this.enabled = false,
     this.customIp = '',
     this.selectedIp,
     this.selectedColo = '',
@@ -245,7 +245,7 @@ class CfIpSettings {
     final hosts = readStringList(json['acceleratedHosts']);
 
     return CfIpSettings(
-      enabled: json['enabled'] is bool ? json['enabled'] as bool : true,
+      enabled: json['enabled'] is bool ? json['enabled'] as bool : false,
       customIp: validCustom,
       selectedIp: validSelected,
       selectedColo: json['selectedColo']?.toString().trim() ?? '',

@@ -93,7 +93,7 @@ void main() {
   });
 
   group('CfIpAccelerator', () {
-    test('defaults enabled=true and persists changes', () async {
+    test('defaults enabled=false and persists changes', () async {
       final accel = CfIpAccelerator(
         isSupportedOverride: true,
         probeFn: (ip, {host = '', path = '', timeout = const Duration(seconds: 2)}) async =>
@@ -102,6 +102,10 @@ void main() {
             const <String>[],
       );
       await accel.initialize(installOverrides: false);
+      expect(accel.enabled, isFalse);
+      expect(accel.resolvePreferredIp('api.opencelst.cv'), isNull);
+
+      await accel.setEnabled(true);
       expect(accel.enabled, isTrue);
       // Before any probe succeeds or a custom IP is set, stay on system DNS.
       expect(accel.resolvePreferredIp('api.opencelst.cv'), isNull);
@@ -155,6 +159,7 @@ void main() {
         },
       );
       await accel.initialize(installOverrides: false);
+      await accel.setEnabled(true);
       final winner = await accel.warmupIfNeeded(
         apiBaseUrl: 'https://api.opencelst.cv',
         force: true,
@@ -189,6 +194,7 @@ void main() {
         },
       );
       await accel.initialize(installOverrides: false);
+      await accel.setEnabled(true);
       await accel.rebenchmarkNow();
       expect(accel.resolvePreferredIp('api.opencelst.cv'), '104.16.132.229');
 
@@ -221,6 +227,7 @@ void main() {
         },
       );
       await accel.initialize(installOverrides: false);
+      await accel.setEnabled(true);
       final first = await accel.rebenchmarkNow();
       expect(first?.ip, '104.16.132.229');
       expect(accel.resolvePreferredIp('api.opencelst.cv'), '104.16.132.229');
@@ -251,6 +258,7 @@ void main() {
         },
       );
       await accel.initialize(installOverrides: false);
+      await accel.setEnabled(true);
       await accel.rebenchmarkNow();
       expect(accel.rankedIps, const <String>['104.16.132.229', '104.17.148.22']);
 
@@ -282,6 +290,7 @@ void main() {
         },
       );
       await accel.initialize(installOverrides: false);
+      await accel.setEnabled(true);
 
       await tester.pumpWidget(
         MaterialApp(

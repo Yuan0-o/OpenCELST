@@ -81,7 +81,7 @@
         "replyStartSec": 93.3,
         "replyEndSec": 124.23,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "在夜校学一门课程要花多少钱？",
@@ -109,7 +109,7 @@
         "replyStartSec": 192.6,
         "replyEndSec": 222.31,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你晚上去上课累吗？",
@@ -133,7 +133,7 @@
         "replyStartSec": 288.9,
         "replyEndSec": 314.33,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -156,7 +156,7 @@
         "questionStartSec": 362.26,
         "questionEndSec": 366.96,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -174,7 +174,7 @@
         "questionStartSec": 395.52,
         "questionEndSec": 400.14,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -193,7 +193,7 @@
         "questionStartSec": 429.6,
         "questionEndSec": 435.02,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -216,7 +216,7 @@
         "questionStartSec": 462.5,
         "questionEndSec": 467.04,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -240,7 +240,7 @@
         "questionStartSec": 496.12,
         "questionEndSec": 501.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -306,10 +306,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

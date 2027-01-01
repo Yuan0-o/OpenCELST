@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../core/audio/boosted_audio_player.dart';
+import '../../core/audio/dual_track_recorder.dart';
 import '../../core/audio/pcm_wav_utils.dart';
 import '../../core/models/celst_paper.dart';
 import '../../core/models/exam_result.dart';
@@ -15,15 +17,18 @@ import '../theme/squircle.dart';
 import '../widgets/back_navigation_guard.dart';
 import '../widgets/exam_chrome.dart';
 
-/// Screen 5: Responsive, overflow-proof score report screen with per-item re-upload retry.
+/// Screen 5: Responsive, overflow-proof score report screen with unified
+/// pause/resume/seek playback and in-place per-question redo recording.
 class ScoreReportScreen extends StatefulWidget {
-  final CelstPaper paper;
+  final CelstPaper? paper;
   final ExamRecord record;
   final double volume;
   final CelstEvaluator? evaluator;
   final ValueChanged<ExamRecord>? onRecordUpdated;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
   final VoidCallback onHome;
+  final bool isHistoryDetail;
+  final String? titleOverride;
 
   const ScoreReportScreen({
     super.key,
@@ -32,8 +37,10 @@ class ScoreReportScreen extends StatefulWidget {
     required this.volume,
     this.evaluator,
     this.onRecordUpdated,
-    required this.onRetry,
+    this.onRetry,
     required this.onHome,
+    this.isHistoryDetail = false,
+    this.titleOverride,
   });
 
   @override
@@ -42,6 +49,13 @@ class ScoreReportScreen extends StatefulWidget {
 
 class _ScoreReportScreenState extends State<ScoreReportScreen> {
   final BoostedAudioPlayer _player = BoostedAudioPlayer();
+  final DualTrackRecorder _recorder = DualTrackRecorder();
+
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<void>? _completeSub;
+  StreamSubscription<double>? _levelSub;
+  Timer? _recordTimer;
+
   int _tabIndex = 0;
   double _volume = 1.0;
   WordEvalResult? _selectedWord;
@@ -49,16 +63,306 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   bool _retrying = false;
   bool _exiting = false;
 
+  // Unified playback state (supports pause/resume + seek slider across Part A/B/C)
+  String? _activeAudioKey;
+  bool _isPlaying = false;
+  bool _isPaused = false;
+  Duration _playPosition = Duration.zero;
+  Duration _playDuration = Duration.zero;
+  double? _scrubbingMs;
+
+  // In-place redo recording state
+  String? _redoKey;
+  bool _redoRecording = false;
+  bool _redoGrading = false;
+  int _redoElapsedSec = 0;
+  int _redoLimitSec = 60;
+  double _redoLevel = 0.0;
+
+  CelstPaper? get _paper => widget.paper;
+
+  @override
+  void initState() {
+    super.initState();
+    _volume = widget.volume;
+    _selectedWord = _pickDefaultWord(widget.record.partA.words);
+    _tabIndex = switch (widget.record.section) {
+      ExamSection.partB => 1,
+      ExamSection.partC => 2,
+      _ => 0,
+    };
+    _posSub = _player.onPositionChanged.listen((pos) {
+      if (!mounted || _activeAudioKey == null || _scrubbingMs != null) return;
+      final d = _player.currentDuration;
+      setState(() {
+        _playPosition = pos;
+        if (d != null && d > Duration.zero) {
+          _playDuration = d;
+        }
+      });
+    });
+    _completeSub = _player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _isPaused = false;
+        _playPosition = Duration.zero;
+      });
+    });
+    _levelSub = _recorder.levelStream.listen((lv) {
+      if (!mounted || !_redoRecording) return;
+      setState(() => _redoLevel = lv.clamp(0.0, 1.0));
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ScoreReportScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.record.partA.words, widget.record.partA.words)) {
+      if (_selectedWord == null ||
+          !widget.record.partA.words.contains(_selectedWord)) {
+        _selectedWord = _pickDefaultWord(widget.record.partA.words);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _recordTimer?.cancel();
+    _posSub?.cancel();
+    _completeSub?.cancel();
+    _levelSub?.cancel();
+    unawaited(_recorder.dispose());
+    unawaited(_player.dispose());
+    super.dispose();
+  }
+
+  WordEvalResult? _pickDefaultWord(List<WordEvalResult> words) {
+    final badWords = words.where((w) => w.isBad || w.isWarning);
+    if (badWords.isNotEmpty) return badWords.first;
+    if (words.isNotEmpty) return words.first;
+    return null;
+  }
+
+  Duration _estimateWavDuration(Uint8List bytes) {
+    if (bytes.length <= 44) return Duration.zero;
+    final pcmBytes = bytes.length - 44;
+    // Standard CELST recordings are 16kHz, 16-bit mono = 32000 bytes/sec
+    final ms = (pcmBytes * 1000) ~/ 32000;
+    return Duration(milliseconds: ms < 100 ? 100 : ms);
+  }
+
+  String _formatDuration(Duration d) {
+    final totalSec = d.inSeconds < 0 ? 0 : d.inSeconds;
+    final mm = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final ss = (totalSec % 60).toString().padLeft(2, '0');
+    return '$mm:$ss';
+  }
+
+  Future<void> _stopPlayback() async {
+    try {
+      await _player.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _activeAudioKey = null;
+      _isPlaying = false;
+      _isPaused = false;
+      _playPosition = Duration.zero;
+      _playDuration = Duration.zero;
+      _scrubbingMs = null;
+    });
+  }
+
+  Future<void> _togglePlayBytes({
+    required String key,
+    required Uint8List? bytes,
+    required String mime,
+    required String label,
+  }) async {
+    if (_redoRecording) {
+      await _cancelRedo();
+    }
+    if (_activeAudioKey == key && (_isPlaying || _isPaused)) {
+      if (_isPlaying && !_isPaused) {
+        await _player.pause();
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = false;
+          _isPaused = true;
+        });
+        return;
+      }
+      if (_isPaused) {
+        await _player.resume();
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = true;
+          _isPaused = false;
+        });
+        return;
+      }
+    }
+    if (bytes == null || bytes.length <= 44) {
+      if (mounted) setState(() => _toast = '$label：暂无可回放音频');
+      return;
+    }
+    try {
+      await _player.setVolume(_volume);
+      if (!mounted) return;
+      final est = mime == 'audio/wav' ? _estimateWavDuration(bytes) : Duration.zero;
+      setState(() {
+        _activeAudioKey = key;
+        _isPlaying = true;
+        _isPaused = false;
+        _playPosition = Duration.zero;
+        _playDuration = est;
+        _scrubbingMs = null;
+        _toast = null;
+      });
+      final dur = await _player.playBytes(bytes, mimeType: mime);
+      if (!mounted || _activeAudioKey != key) return;
+      if (dur != null && dur > Duration.zero) {
+        setState(() => _playDuration = dur);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _isPaused = false;
+        _toast = '播放失败：$e';
+      });
+    }
+  }
+
+  Future<void> _togglePlayPartAModel() async {
+    const key = 'partA_model';
+    if (_redoRecording) {
+      await _cancelRedo();
+    }
+    if (_activeAudioKey == key && (_isPlaying || _isPaused)) {
+      if (_isPlaying && !_isPaused) {
+        await _player.pause();
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = false;
+          _isPaused = true;
+        });
+        return;
+      }
+      if (_isPaused) {
+        await _player.resume();
+        if (!mounted) return;
+        setState(() {
+          _isPlaying = true;
+          _isPaused = false;
+        });
+        return;
+      }
+    }
+
+    final paper = _paper;
+    final modelBytes = paper?.audioAssets[paper.partA.modelAudio];
+    if (modelBytes != null && modelBytes.length > 44) {
+      await _togglePlayBytes(
+        key: key,
+        bytes: modelBytes,
+        mime: 'audio/mpeg',
+        label: '标准原音',
+      );
+      return;
+    }
+
+    final pid = (paper?.id ?? widget.record.paperId).trim();
+    if (pid.isEmpty) {
+      if (mounted) setState(() => _toast = '标准原音：暂无可回放音频');
+      return;
+    }
+    final url =
+        'https://api.opencelst.cv/api/media/paper-audio/${Uri.encodeComponent(pid)}/partA';
+    try {
+      await _player.setVolume(_volume);
+      if (!mounted) return;
+      setState(() {
+        _activeAudioKey = key;
+        _isPlaying = true;
+        _isPaused = false;
+        _playPosition = Duration.zero;
+        _playDuration = Duration.zero;
+        _scrubbingMs = null;
+        _toast = null;
+      });
+      final dur = await _player.playUrlSegment([url]);
+      if (!mounted || _activeAudioKey != key) return;
+      if (dur == null) {
+        setState(() {
+          _isPlaying = false;
+          _isPaused = false;
+          _activeAudioKey = null;
+          _toast = '标准原音：暂不可用';
+        });
+        return;
+      }
+      if (dur > Duration.zero) {
+        setState(() => _playDuration = dur);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _isPaused = false;
+        _activeAudioKey = null;
+        _toast = '标准原音播放失败：$e';
+      });
+    }
+  }
+
+  Future<void> _seekTo(double targetMs) async {
+    final dur = _playDuration.inMilliseconds;
+    final clamped = dur > 0 ? targetMs.clamp(0.0, dur.toDouble()) : 0.0;
+    await _player.seek(Duration(milliseconds: clamped.round()));
+    if (!mounted) return;
+    setState(() {
+      _playPosition = Duration(milliseconds: clamped.round());
+      _scrubbingMs = null;
+    });
+  }
+
+  Future<void> _playSelectedWordSlice(WordEvalResult w) async {
+    final fullWav = widget.record.partA.recordingWav;
+    if (fullWav == null || fullWav.length <= 44) {
+      setState(() => _toast = '当前没有可切片的录音数据');
+      return;
+    }
+    if (w.endPosFrames <= w.begPosFrames) {
+      setState(() => _toast = '该单词暂无有效时间片段');
+      return;
+    }
+    final slice = sliceWavBy10msFrames(
+      fullWav,
+      w.begPosFrames,
+      w.endPosFrames,
+      padFrames: 12,
+    );
+    await _togglePlayBytes(
+      key: 'word_${w.word}_${w.begPosFrames}',
+      bytes: slice,
+      mime: 'audio/wav',
+      label: '单词 "${w.word}"',
+    );
+  }
+
   Future<void> _retryPartA() async {
     final ev = widget.evaluator;
     final bundle = widget.record.recordingBundle;
-    if (ev == null || bundle == null || _retrying) return;
+    final paper = _paper;
+    if (ev == null || bundle == null || paper == null || _retrying) return;
     setState(() {
       _retrying = true;
       _toast = '正在重新上传 Part A 评分...';
     });
     final res = await ev.evaluatePartA(
-      partA: widget.paper.partA,
+      partA: paper.partA,
       audio: bundle.partAAudio,
     );
     if (!mounted) return;
@@ -121,75 +425,304 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     if (mounted) setState(() => _retrying = false);
   }
 
-  WordEvalResult? _pickDefaultWord(List<WordEvalResult> words) {
-    final badWords = words.where((w) => w.isBad || w.isWarning);
-    if (badWords.isNotEmpty) return badWords.first;
-    if (words.isNotEmpty) return words.first;
-    return null;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _volume = widget.volume;
-    _selectedWord = _pickDefaultWord(widget.record.partA.words);
-    _tabIndex = switch (widget.record.section) {
-      ExamSection.partB => 1,
-      ExamSection.partC => 2,
-      _ => 0,
-    };
-  }
-
-  @override
-  void didUpdateWidget(covariant ScoreReportScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.record.partA.words, widget.record.partA.words)) {
-      if (_selectedWord == null || !widget.record.partA.words.contains(_selectedWord)) {
-        _selectedWord = _pickDefaultWord(widget.record.partA.words);
+  int _resolveRedoLimitSec(String key, OpenQuestionResult? openQ) {
+    final paper = _paper;
+    if (key == 'partA') {
+      return (paper?.partA.recordSec ?? 60).clamp(15, 180);
+    }
+    if (openQ == null) return 30;
+    if (key == widget.record.partC.label) {
+      return (paper?.partC.recordSec ?? 120).clamp(30, 180);
+    }
+    final idx = widget.record.partBQuestions.indexWhere((e) => e.label == key);
+    if (paper != null && idx >= 0) {
+      final q3 = paper.partB.threeQuestions;
+      if (idx < q3.length) {
+        return q3[idx].recordSec.clamp(5, 60);
+      }
+      final aIdx = idx - q3.length;
+      if (aIdx >= 0 && aIdx < paper.partB.fiveAnswers.length) {
+        return paper.partB.fiveAnswers[aIdx].recordSec.clamp(5, 60);
       }
     }
+    return 15;
   }
 
-  @override
-  void dispose() {
-    _player.dispose();
-    super.dispose();
-  }
-
-  Future<void> _playBytes(Uint8List? bytes, String mime, String label) async {
-    if (bytes == null || bytes.length <= 44) {
-      if (mounted) setState(() => _toast = '$label：暂无可回放音频');
-      return;
+  RecordedOpenItem? _resolveOpenItemMeta(OpenQuestionResult q) {
+    final bundle = widget.record.recordingBundle;
+    if (bundle != null) {
+      if (bundle.partCItem.label == q.label) return bundle.partCItem;
+      for (final it in bundle.partBItems) {
+        if (it.label == q.label) return it;
+      }
     }
-    try {
-      await _player.setVolume(_volume);
-      if (!mounted) return;
-      await _player.playBytes(bytes, mimeType: mime);
-      if (!mounted) return;
-      setState(() => _toast = '正在播放：$label');
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _toast = '播放失败：$e');
+    final paper = _paper;
+    if (paper != null) {
+      if (q.label == widget.record.partC.label) {
+        return RecordedOpenItem(
+          label: q.label,
+          taskType: 'retell',
+          prompt: paper.partC.storyHintZh.isNotEmpty
+              ? paper.partC.storyHintZh
+              : q.prompt,
+          keyPoints: paper.partC.keyPoints.isNotEmpty
+              ? paper.partC.keyPoints
+              : q.keyPointsMissed,
+          fullScore: q.fullScore,
+          referenceAnswer: (paper.partC.sampleAnswer ?? '').isNotEmpty
+              ? paper.partC.sampleAnswer!
+              : q.referenceAnswer,
+          audio: RecordedAudio(
+            pcmBytes: Uint8List(0),
+            wavBytes: Uint8List(0),
+            durationMs: 0,
+          ),
+        );
+      }
+      final idx = widget.record.partBQuestions.indexWhere((e) => e.label == q.label);
+      if (idx >= 0 && idx < paper.partB.threeQuestions.length) {
+        final tq = paper.partB.threeQuestions[idx];
+        return RecordedOpenItem(
+          label: q.label,
+          taskType: 'ask',
+          prompt: tq.promptZh,
+          keyPoints: tq.keyPoints,
+          fullScore: q.fullScore,
+          referenceAnswer:
+              tq.references.isNotEmpty ? tq.references.first : q.referenceAnswer,
+          audio: RecordedAudio(
+            pcmBytes: Uint8List(0),
+            wavBytes: Uint8List(0),
+            durationMs: 0,
+          ),
+        );
+      }
+      final aIdx = idx - paper.partB.threeQuestions.length;
+      if (aIdx >= 0 && aIdx < paper.partB.fiveAnswers.length) {
+        final fa = paper.partB.fiveAnswers[aIdx];
+        return RecordedOpenItem(
+          label: q.label,
+          taskType: 'answer',
+          prompt: fa.questionEn,
+          keyPoints: fa.keyPoints,
+          fullScore: q.fullScore,
+          referenceAnswer:
+              fa.references.isNotEmpty ? fa.references.first : q.referenceAnswer,
+          audio: RecordedAudio(
+            pcmBytes: Uint8List(0),
+            wavBytes: Uint8List(0),
+            durationMs: 0,
+          ),
+        );
+      }
     }
-  }
-
-  Future<void> _playSelectedWordSlice(WordEvalResult w) async {
-    final fullWav = widget.record.partA.recordingWav;
-    if (fullWav == null || fullWav.length <= 44) {
-      setState(() => _toast = '当前没有可切片的录音数据');
-      return;
-    }
-    if (w.endPosFrames <= w.begPosFrames) {
-      setState(() => _toast = '该单词暂无有效时间片段，可点击下方「我的录音」整段回放');
-      return;
-    }
-    final slice = sliceWavBy10msFrames(
-      fullWav,
-      w.begPosFrames,
-      w.endPosFrames,
-      padFrames: 12,
+    return RecordedOpenItem(
+      label: q.label,
+      taskType: q.label == widget.record.partC.label ? 'retell' : 'answer',
+      prompt: q.prompt,
+      keyPoints: [...q.keyPointsHit, ...q.keyPointsMissed],
+      fullScore: q.fullScore,
+      referenceAnswer: q.referenceAnswer,
+      audio: RecordedAudio(
+        pcmBytes: Uint8List(0),
+        wavBytes: Uint8List(0),
+        durationMs: 0,
+      ),
     );
-    await _playBytes(slice, 'audio/wav', '单词 "${w.word}" 片段');
+  }
+
+  Future<void> _startRedo({
+    required String key,
+    OpenQuestionResult? openQ,
+  }) async {
+    if (widget.evaluator == null || _redoGrading || _retrying) return;
+    await _stopPlayback();
+    if (_redoRecording) {
+      await _cancelRedo();
+    }
+    final limit = _resolveRedoLimitSec(key, openQ);
+    final ok = await _recorder.start();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _toast = '无法开启麦克风，请检查权限设置');
+      return;
+    }
+    setState(() {
+      _redoKey = key;
+      _redoRecording = true;
+      _redoElapsedSec = 0;
+      _redoLimitSec = limit;
+      _redoLevel = 0.0;
+      _toast = null;
+    });
+    _recordTimer?.cancel();
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || !_redoRecording) {
+        t.cancel();
+        return;
+      }
+      final next = _redoElapsedSec + 1;
+      if (next >= _redoLimitSec) {
+        t.cancel();
+        unawaited(_finishRedoAndGrade(key: key, openQ: openQ));
+      } else {
+        setState(() => _redoElapsedSec = next);
+      }
+    });
+  }
+
+  Future<void> _cancelRedo() async {
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    try {
+      await _recorder.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _redoKey = null;
+      _redoRecording = false;
+      _redoElapsedSec = 0;
+      _redoLevel = 0.0;
+    });
+  }
+
+  Future<void> _finishRedoAndGrade({
+    required String key,
+    OpenQuestionResult? openQ,
+  }) async {
+    if (!_redoRecording || _redoGrading) return;
+    final ev = widget.evaluator;
+    if (ev == null) return;
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    setState(() {
+      _redoRecording = false;
+      _redoGrading = true;
+      _redoLevel = 0.0;
+      _toast = '正在评分...';
+    });
+    final audio = await _recorder.stop();
+    if (!mounted) return;
+
+    final bundle = widget.record.recordingBundle;
+    if (key == 'partA') {
+      final partAData = _paper?.partA;
+      if (partAData == null) {
+        setState(() {
+          _redoGrading = false;
+          _redoKey = null;
+          _toast = '缺少题目原稿，无法重评 Part A';
+        });
+        return;
+      }
+      final res = await ev.evaluatePartA(partA: partAData, audio: audio);
+      if (!mounted) return;
+      final nextBundle = bundle != null
+          ? ExamRecordingBundle(
+              partAAudio: audio,
+              partBItems: bundle.partBItems,
+              partCItem: bundle.partCItem,
+            )
+          : null;
+      final updated = widget.record.copyWith(
+        partA: res,
+        recordingBundle: nextBundle,
+      );
+      widget.onRecordUpdated?.call(updated);
+      setState(() {
+        _redoGrading = false;
+        _redoKey = null;
+        _selectedWord = _pickDefaultWord(res.words);
+        _toast = res.hasError ? 'Part A 评分失败，请重试' : 'Part A 成绩已更新';
+      });
+      return;
+    }
+
+    if (openQ == null) {
+      setState(() {
+        _redoGrading = false;
+        _redoKey = null;
+      });
+      return;
+    }
+
+    final meta = _resolveOpenItemMeta(openQ)!;
+    final res = await ev.evaluateOpenQuestion(
+      label: meta.label,
+      taskType: meta.taskType,
+      prompt: meta.prompt,
+      keyPoints: meta.keyPoints,
+      fullScore: meta.fullScore,
+      referenceAnswer: meta.referenceAnswer,
+      audio: audio,
+    );
+    if (!mounted) return;
+
+    final updatedItem = RecordedOpenItem(
+      label: meta.label,
+      taskType: meta.taskType,
+      prompt: meta.prompt,
+      keyPoints: meta.keyPoints,
+      fullScore: meta.fullScore,
+      referenceAnswer: meta.referenceAnswer,
+      audio: audio,
+    );
+
+    if (key == widget.record.partC.label) {
+      final nextBundle = bundle != null
+          ? ExamRecordingBundle(
+              partAAudio: bundle.partAAudio,
+              partBItems: bundle.partBItems,
+              partCItem: updatedItem,
+            )
+          : null;
+      final updated = widget.record.copyWith(
+        partC: res,
+        recordingBundle: nextBundle,
+      );
+      widget.onRecordUpdated?.call(updated);
+      setState(() {
+        _redoGrading = false;
+        _redoKey = null;
+        _toast = res.hasError ? 'Part C 评分失败，请重试' : 'Part C 成绩已更新';
+      });
+      return;
+    }
+
+    final bIdx = widget.record.partBQuestions.indexWhere((e) => e.label == key);
+    if (bIdx != -1) {
+      final list = List<OpenQuestionResult>.from(widget.record.partBQuestions);
+      list[bIdx] = res;
+      ExamRecordingBundle? nextBundle;
+      if (bundle != null) {
+        final bItems = List<RecordedOpenItem>.from(bundle.partBItems);
+        final bi = bItems.indexWhere((e) => e.label == key);
+        if (bi != -1) {
+          bItems[bi] = updatedItem;
+        }
+        nextBundle = ExamRecordingBundle(
+          partAAudio: bundle.partAAudio,
+          partBItems: bItems,
+          partCItem: bundle.partCItem,
+        );
+      }
+      final updated = widget.record.copyWith(
+        partBQuestions: list,
+        recordingBundle: nextBundle,
+      );
+      widget.onRecordUpdated?.call(updated);
+      setState(() {
+        _redoGrading = false;
+        _redoKey = null;
+        _toast = res.hasError ? '$key 评分失败，请重试' : '$key 成绩已更新';
+      });
+      return;
+    }
+
+    setState(() {
+      _redoGrading = false;
+      _redoKey = null;
+    });
   }
 
   Future<void> _exitToHome() async {
@@ -197,6 +730,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     _exiting = true;
     try {
       await _player.stop();
+      if (_redoRecording) await _recorder.stop();
     } catch (_) {}
     if (!mounted) return;
     widget.onHome();
@@ -209,13 +743,16 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     final rec = widget.record;
     final isSection = rec.isSectionTraining;
 
+    final title = widget.titleOverride ??
+        (isSection ? '${rec.section.label} · 诊断报告' : '模考诊断成绩单');
+
     return BackNavigationGuard(
       onBackRequested: _exitToHome,
       child: Scaffold(
         body: Column(
           children: [
             CelstTopBar(
-              title: isSection ? '${rec.section.label} · 诊断报告' : '模考诊断成绩单',
+              title: title,
               activePart: 4,
               volume: _volume,
               showExit: true,
@@ -234,7 +771,8 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                   padding: EdgeInsets.all(compact ? 12 : 24),
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                      constraints:
+                          const BoxConstraints(maxWidth: kDesktopMaxWidth),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -249,7 +787,11 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Text(
                                 _toast!,
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: CelstColors.of(context).accentDark),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: CelstColors.of(context).accentDark,
+                                ),
                               ),
                             ),
                           switch (isSection
@@ -270,9 +812,155 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 ),
               ),
             ),
-            _buildCompareFooter(compact),
+            if (!widget.isHistoryDetail || widget.onRetry != null)
+              _buildFooter(compact),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildPlaybackSlider(String key) {
+    final p = CelstColors.of(context);
+    if (_activeAudioKey != key) return const SizedBox.shrink();
+    final totalMs = _playDuration.inMilliseconds > 0
+        ? _playDuration.inMilliseconds.toDouble()
+        : 1000.0;
+    final curMs =
+        (_scrubbingMs ?? _playPosition.inMilliseconds.toDouble()).clamp(0.0, totalMs);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Text(
+            _formatDuration(Duration(milliseconds: curMs.round())),
+            style: IosText.caption2(color: p.secondaryLabel).copyWith(
+              fontFeatures: IosText.tabular,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Expanded(
+            child: Slider(
+              value: curMs,
+              min: 0.0,
+              max: totalMs,
+              onChanged: (v) {
+                setState(() => _scrubbingMs = v);
+              },
+              onChangeEnd: (v) {
+                unawaited(_seekTo(v));
+              },
+            ),
+          ),
+          Text(
+            _formatDuration(_playDuration),
+            style: IosText.caption2(color: p.secondaryLabel).copyWith(
+              fontFeatures: IosText.tabular,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRedoRecordingBar({
+    required String key,
+    OpenQuestionResult? openQ,
+  }) {
+    if (_redoKey != key) return const SizedBox.shrink();
+    final p = CelstColors.of(context);
+    if (_redoGrading) {
+      return Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: CelstShape.squircleDecoration(
+          radius: IosRadius.sm,
+          color: p.fill.withValues(alpha: 0.6),
+        ),
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '正在评分...',
+              style: IosText.footnote(color: p.label)
+                  .copyWith(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      );
+    }
+    if (!_redoRecording) return const SizedBox.shrink();
+    final remaining = (_redoLimitSec - _redoElapsedSec).clamp(0, _redoLimitSec);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: CelstShape.squircleDecoration(
+        radius: IosRadius.sm,
+        color: p.red.withValues(alpha: p.isDark ? 0.18 : 0.08),
+        side: BorderSide(color: p.red.withValues(alpha: 0.35), width: 0.8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: p.red, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${_formatDuration(Duration(seconds: _redoElapsedSec))} / ${_formatDuration(Duration(seconds: _redoLimitSec))}',
+                style: IosText.subheadline(color: p.redText).copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: IosText.tabular,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: _redoLevel,
+                    minHeight: 6,
+                    backgroundColor: p.fill,
+                    valueColor: AlwaysStoppedAnimation<Color>(p.red),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '${remaining}s',
+                style: IosText.caption2(color: p.secondaryLabel)
+                    .copyWith(fontFeatures: IosText.tabular),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: _cancelRedo,
+                child: const Text('取消'),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: () =>
+                    unawaited(_finishRedoAndGrade(key: key, openQ: openQ)),
+                icon: const Icon(Icons.stop_rounded, size: 16),
+                label: const Text('完成并评分', style: TextStyle(fontSize: 12.5)),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -352,7 +1040,8 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                     decoration: BoxDecoration(
                       color: secColor.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(IosRadius.capsule),
@@ -606,6 +1295,9 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     final p = CelstColors.of(context);
     final pa = widget.record.partA;
     final wide = isDesktopLandscape(context);
+    final isMyPlaying = _activeAudioKey == 'partA' && _isPlaying && !_isPaused;
+    final isModelPlaying =
+        _activeAudioKey == 'partA_model' && _isPlaying && !_isPaused;
 
     return GlassSurface(
       material: GlassMaterial.regular,
@@ -632,11 +1324,19 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(pa.statusNote, style: TextStyle(color: p.redText, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    child: Text(
+                      pa.statusNote,
+                      style: TextStyle(
+                        color: p.redText,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                      ),
+                    ),
                   ),
                   if ((pa.hasError || pa.exceptInfo != 0) &&
                       widget.evaluator != null &&
-                      widget.record.recordingBundle != null)
+                      widget.record.recordingBundle != null &&
+                      _paper != null)
                     TextButton(
                       onPressed: _retrying ? null : _retryPartA,
                       child: const Text('重新评分'),
@@ -653,7 +1353,54 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               Expanded(child: _dimBar('完整度', pa.integrity, CelstColors.amber)),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _togglePlayBytes(
+                  key: 'partA',
+                  bytes: pa.recordingWav,
+                  mime: 'audio/wav',
+                  label: 'Part A 录音',
+                ),
+                icon: Icon(
+                  isMyPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  isMyPlaying ? '暂停播放' : '回放录音',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _togglePlayPartAModel,
+                icon: Icon(
+                  isModelPlaying
+                      ? Icons.pause_rounded
+                      : Icons.volume_up_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  isModelPlaying ? '暂停原音' : '标准原音',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              if (widget.evaluator != null && _paper != null)
+                OutlinedButton.icon(
+                  onPressed: (_retrying || _redoGrading || _redoRecording)
+                      ? null
+                      : () => unawaited(_startRedo(key: 'partA')),
+                  icon: const Icon(Icons.mic_rounded, size: 16),
+                  label: const Text('重做此题', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          _buildPlaybackSlider('partA'),
+          _buildPlaybackSlider('partA_model'),
+          _buildRedoRecordingBar(key: 'partA'),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 10,
             runSpacing: 4,
@@ -693,7 +1440,11 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           '$label ${score.toStringAsFixed(0)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color),
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
         ),
         const SizedBox(height: 4),
         ClipRRect(
@@ -720,7 +1471,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           border: Border.all(color: p.border),
         ),
         child: Text(
-          '暂无逐词评测结果，可点击下方「我的录音」确认录音正常后重新评分',
+          '暂无逐词评测结果',
           style: TextStyle(fontSize: 13, color: p.textMuted, height: 1.5),
         ),
       );
@@ -746,9 +1497,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               ? p.fill
               : (w.isBad
                   ? p.red.withValues(alpha: 0.18)
-                  : (w.isWarning
-                      ? warnBg
-                      : p.green.withValues(alpha: 0.16)));
+                  : (w.isWarning ? warnBg : p.green.withValues(alpha: 0.16)));
           return InkWell(
             onTap: () => setState(() => _selectedWord = w),
             borderRadius: BorderRadius.circular(IosRadius.xs),
@@ -764,7 +1513,9 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                 style: TextStyle(
                   fontSize: 16.5,
                   color: fg,
-                  fontWeight: (w.isBad || w.isWarning) ? FontWeight.w700 : FontWeight.w500,
+                  fontWeight: (w.isBad || w.isWarning)
+                      ? FontWeight.w700
+                      : FontWeight.w500,
                   decoration: w.isMissed ? TextDecoration.lineThrough : null,
                 ),
               ),
@@ -813,7 +1564,14 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           ),
           if (w.ipaHint.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text('读音提示：${w.ipaHint}', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.textPrimary)),
+            Text(
+              '读音提示：${w.ipaHint}',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: p.textPrimary,
+              ),
+            ),
           ],
           const SizedBox(height: 6),
           Text(
@@ -845,7 +1603,12 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
   Widget _buildPartBTab() {
     final qs = widget.record.partBQuestions;
     if (qs.isEmpty) {
-      return const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('暂无 Part B 作答记录')));
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(20),
+          child: Text('暂无 Part B 作答记录'),
+        ),
+      );
     }
     return Column(children: qs.map(_openQuestionCard).toList());
   }
@@ -854,6 +1617,8 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
 
   Widget _openQuestionCard(OpenQuestionResult q) {
     final p = CelstColors.of(context);
+    final isPlayingThis =
+        _activeAudioKey == q.label && _isPlaying && !_isPaused;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
@@ -868,16 +1633,31 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
           Row(
             children: [
               Expanded(
-                child: Text(q.label, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: p.accentDark)),
+                child: Text(
+                  q.label,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.accentDark,
+                  ),
+                ),
               ),
               Text(
                 '${q.score.toStringAsFixed(1)} / ${q.fullScore.toStringAsFixed(1)}',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accentDark),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: p.accentDark,
+                  fontFeatures: IosText.tabular,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 5),
-          Text('题目：${q.prompt}', style: TextStyle(fontSize: 12.5, color: p.textBody)),
+          Text(
+            '题目：${q.prompt}',
+            style: TextStyle(fontSize: 12.5, color: p.textBody),
+          ),
           const SizedBox(height: 6),
           Container(
             width: double.infinity,
@@ -886,7 +1666,10 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               color: p.surfaceAlt,
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text('转写：${q.transcript.isEmpty ? "（未检测到朗读或有效语音）" : q.transcript}', style: TextStyle(fontSize: 12.5, color: p.textPrimary)),
+            child: Text(
+              '转写：${q.transcript.isEmpty ? "（未检测到朗读或有效语音）" : q.transcript}',
+              style: TextStyle(fontSize: 12.5, color: p.textPrimary),
+            ),
           ),
           if (q.keyPointsHit.isNotEmpty || q.keyPointsMissed.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -895,21 +1678,44 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
               runSpacing: 4,
               children: [
                 ...q.keyPointsHit.map((kp) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: p.greenBg, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.greenBorder)),
-                      child: Text('已命中: $kp', style: TextStyle(fontSize: 11, color: p.greenText)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: p.greenBg,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: p.greenBorder),
+                      ),
+                      child: Text(
+                        '已命中: $kp',
+                        style: TextStyle(fontSize: 11, color: p.greenText),
+                      ),
                     )),
                 ...q.keyPointsMissed.map((kp) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(color: p.redBg, borderRadius: BorderRadius.circular(4), border: Border.all(color: p.redBorder)),
-                      child: Text('遗漏: $kp', style: TextStyle(fontSize: 11, color: p.redText)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: p.redBg,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: p.redBorder),
+                      ),
+                      child: Text(
+                        '遗漏: $kp',
+                        style: TextStyle(fontSize: 11, color: p.redText),
+                      ),
                     )),
               ],
             ),
           ],
           if (q.referenceAnswer.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text('参考：${q.referenceAnswer}', style: TextStyle(fontSize: 12, color: p.greenText, fontWeight: FontWeight.w600)),
+            Text(
+              '参考：${q.referenceAnswer}',
+              style: TextStyle(
+                fontSize: 12,
+                color: p.greenText,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
           if (q.feedback.trim().isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -918,7 +1724,8 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
                   q.hasError || (q.transcript.trim().isEmpty && q.score == 0);
               return Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
                   color: isWarn ? p.redBg : p.infoBg,
                   borderRadius: BorderRadius.circular(6),
@@ -944,37 +1751,49 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
             runSpacing: 6,
             children: [
               OutlinedButton.icon(
-                onPressed: () => _playBytes(q.recordingWav, 'audio/wav', '${q.label} 录音'),
-                icon: const Icon(Icons.play_arrow, size: 16),
-                label: const Text('回放录音', style: TextStyle(fontSize: 12)),
+                onPressed: () => _togglePlayBytes(
+                  key: q.label,
+                  bytes: q.recordingWav,
+                  mime: 'audio/wav',
+                  label: '${q.label} 录音',
+                ),
+                icon: Icon(
+                  isPlayingThis
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  isPlayingThis ? '暂停播放' : '回放录音',
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
-              if (widget.evaluator != null && widget.record.recordingBundle != null)
+              if (widget.evaluator != null)
+                OutlinedButton.icon(
+                  onPressed: (_retrying || _redoGrading || _redoRecording)
+                      ? null
+                      : () => unawaited(_startRedo(key: q.label, openQ: q)),
+                  icon: const Icon(Icons.mic_rounded, size: 16),
+                  label: const Text('重做此题', style: TextStyle(fontSize: 12)),
+                ),
+              if (q.hasError &&
+                  widget.evaluator != null &&
+                  widget.record.recordingBundle != null)
                 OutlinedButton.icon(
                   onPressed: _retrying ? null : () => _retryOpenItem(q),
                   icon: const Icon(Icons.refresh, size: 16),
-                  label: Text(q.hasError ? '重新上传评分' : '重评此题', style: const TextStyle(fontSize: 12)),
+                  label: const Text('重新上传评分', style: TextStyle(fontSize: 12)),
                 ),
             ],
           ),
+          _buildPlaybackSlider(q.label),
+          _buildRedoRecordingBar(key: q.label, openQ: q),
         ],
       ),
     );
   }
 
-  Future<void> _playModelAudio() async {
-    final modelBytes = widget.paper.audioAssets[widget.paper.partA.modelAudio];
-    if (modelBytes == null || modelBytes.length <= 44) {
-      setState(() {
-        _toast = widget.paper.hasPartAVideo
-            ? '真题 Part A 原音为在线视频流，可点「重考」重新观看原声视频'
-            : '标准原音：暂无可回放音频';
-      });
-      return;
-    }
-    await _playBytes(modelBytes, 'audio/mpeg', '标准原音');
-  }
-
-  Widget _buildCompareFooter(bool compact) {
+  Widget _buildFooter(bool compact) {
     final p = CelstColors.of(context);
     return GlassSurface(
       material: GlassMaterial.chrome,
@@ -989,103 +1808,38 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         child: SafeArea(
           top: false,
           child: Padding(
-            padding:
-                EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 12),
-            child: compact
-                ? Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          ElevatedButton.icon(
-                            onPressed: () => _playBytes(
-                              widget.record.partA.recordingWav,
-                              'audio/wav',
-                              '我的整段录音',
-                            ),
-                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                            label: const Text('我的录音',
-                                style: TextStyle(fontSize: 13)),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _playModelAudio,
-                            icon: const Icon(Icons.volume_up_rounded, size: 17),
-                            label:
-                                const Text('原音', style: TextStyle(fontSize: 13)),
-                          ),
-                        ],
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 12 : 24,
+              vertical: 12,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(maxWidth: kDesktopMaxWidth),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (widget.onRetry != null) ...[
+                      OutlinedButton(
+                        onPressed: widget.onRetry,
+                        child: Text(
+                          '重考',
+                          style: TextStyle(fontSize: compact ? 13 : 13.5),
+                        ),
                       ),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          OutlinedButton(
-                            onPressed: widget.onRetry,
-                            child: const Text('重考',
-                                style: TextStyle(fontSize: 13)),
-                          ),
-                          OutlinedButton(
-                            onPressed: _exitToHome,
-                            child: const Text('首页',
-                                style: TextStyle(fontSize: 13)),
-                          ),
-                        ],
-                      ),
+                      const SizedBox(width: 10),
                     ],
-                  )
-                : Center(
-                    child: ConstrainedBox(
-                      constraints:
-                          const BoxConstraints(maxWidth: kDesktopMaxWidth),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              ElevatedButton.icon(
-                                onPressed: () => _playBytes(
-                                  widget.record.partA.recordingWav,
-                                  'audio/wav',
-                                  '我的整段录音',
-                                ),
-                                icon: const Icon(Icons.play_arrow_rounded,
-                                    size: 18),
-                                label: const Text('播放我的整段录音',
-                                    style: TextStyle(fontSize: 13.5)),
-                              ),
-                              const SizedBox(width: 10),
-                              OutlinedButton.icon(
-                                onPressed: _playModelAudio,
-                                icon: const Icon(Icons.volume_up_rounded,
-                                    size: 17),
-                                label: const Text('标准原音对比',
-                                    style: TextStyle(fontSize: 13.5)),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              OutlinedButton(
-                                onPressed: widget.onRetry,
-                                child: const Text('重考',
-                                    style: TextStyle(fontSize: 13.5)),
-                              ),
-                              const SizedBox(width: 10),
-                              OutlinedButton(
-                                onPressed: _exitToHome,
-                                child: const Text('首页',
-                                    style: TextStyle(fontSize: 13.5)),
-                              ),
-                            ],
-                          ),
-                        ],
+                    OutlinedButton(
+                      onPressed: _exitToHome,
+                      child: Text(
+                        widget.isHistoryDetail ? '返回' : '首页',
+                        style: TextStyle(fontSize: compact ? 13 : 13.5),
                       ),
                     ),
-                  ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -1178,9 +1932,23 @@ class _LegendDot extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(width: 9, height: 9, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
         const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: p.textBody)),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: p.textBody,
+          ),
+        ),
       ],
     );
   }

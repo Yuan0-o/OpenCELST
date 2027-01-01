@@ -1475,9 +1475,10 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     );
   }
 
-  Widget _buildPaperSliceList(CelstPalette p) {
+  Widget _buildPaperSliceList(CelstPalette p, {bool desktop = false}) {
     final entries = _filteredEntries;
     final meta = _metaForSection(widget.section, p);
+    final selected = _selectedEntry;
     const stepHeight = SectionTrainingDetailPage.sliceRowHeight +
         SectionTrainingDetailPage.sliceDividerHeight;
     final listHeight = entries.isEmpty
@@ -1502,38 +1503,100 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: IosSpacing.s16),
-            child: Row(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
               children: [
-                Flexible(
-                  child: Text(
-                    '${widget.section.shortLabel} 专项题库',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: IosText.headline(color: p.label),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: meta.color.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(IosRadius.capsule),
-                  ),
-                  child: Text(
-                    '共 ${entries.length} 题',
-                    maxLines: 1,
-                    style: IosText.caption2(color: meta.color).copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: IosText.tabular,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '${widget.section.shortLabel} 专项题库',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IosText.headline(color: p.label),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: meta.color.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(IosRadius.capsule),
+                      ),
+                      child: Text(
+                        '共 ${entries.length} 题',
+                        maxLines: 1,
+                        style: IosText.caption2(color: meta.color).copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: IosText.tabular,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
+                if (desktop)
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      PressableScale(
+                        enabled: !_loadingPaper && !_generating,
+                        child: OutlinedButton.icon(
+                          onPressed: (_loadingPaper || _generating)
+                              ? null
+                              : _openAiSectionDialog,
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                          label: CelstOpticalText(
+                            'AI 生成 ${widget.section.shortLabel} 专项',
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        height: IosSpacing.s44,
+                        child: PressableScale(
+                          enabled: selected != null &&
+                              !_loadingPaper &&
+                              !_generating,
+                          child: ElevatedButton.icon(
+                            onPressed: (selected == null ||
+                                    _loadingPaper ||
+                                    _generating)
+                                ? null
+                                : () => _startEntry(selected),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                            label: CelstOpticalText(
+                              '开始${widget.section.shortLabel}特训',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
+          if (desktop && _statusMessage != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                IosSpacing.s16,
+                8,
+                IosSpacing.s16,
+                0,
+              ),
+              child: Text(
+                _statusMessage!,
+                style: IosText.caption1(color: p.accentDark)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
           const SizedBox(height: 8),
           _buildYearFilterChips(),
           const SizedBox(height: 8),
@@ -1705,29 +1768,30 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
     );
   }
 
-  Widget _buildMoreOnlineResourcesSection(CelstPalette p) {
+  Widget _buildMoreOnlineResourcesSection(CelstPalette p, {bool desktop = false}) {
     final items = _onlineBankEntries;
     if (!_loadingOnlineBank && items.isEmpty && _onlineBankApiBase.isEmpty) {
       return const SizedBox.shrink();
     }
     final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final cols = desktop ? 4 : 2;
     final rows = <Widget>[];
-    for (var i = 0; i < items.length; i += 2) {
-      final left = items[i];
-      final right = (i + 1 < items.length) ? items[i + 1] : null;
+    for (var i = 0; i < items.length; i += cols) {
+      final slice = items.skip(i).take(cols).toList();
       rows.add(
         Padding(
           padding: const EdgeInsets.only(bottom: IosSpacing.s12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _buildOnlineResourceCard(p, left)),
-              const SizedBox(width: IosSpacing.s12),
-              Expanded(
-                child: right != null
-                    ? _buildOnlineResourceCard(p, right)
-                    : const SizedBox.shrink(),
-              ),
+              for (var c = 0; c < cols; c++) ...[
+                if (c > 0) const SizedBox(width: IosSpacing.s12),
+                Expanded(
+                  child: c < slice.length
+                      ? _buildOnlineResourceCard(p, slice[c])
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ],
           ),
         ),
@@ -2033,33 +2097,13 @@ class _SectionTrainingDetailPageState extends State<SectionTrainingDetailPage> {
                           maxWidth: desktop ? kDesktopMaxWidth : 520.0,
                         ),
                         child: desktop
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Expanded(
-                                    flex: 5,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        _buildBackgroundJobsBanner(p),
-                                        _buildActionPanel(p, desktop: true),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: IosSpacing.s24),
-                                  Expanded(
-                                    flex: 7,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        _buildPaperSliceList(p),
-                                        const SizedBox(height: IosSpacing.s16),
-                                        _buildMoreOnlineResourcesSection(p),
-                                      ],
-                                    ),
-                                  ),
+                                  _buildBackgroundJobsBanner(p),
+                                  _buildPaperSliceList(p, desktop: true),
+                                  const SizedBox(height: IosSpacing.s16),
+                                  _buildMoreOnlineResourcesSection(p, desktop: true),
                                 ],
                               )
                             : Column(

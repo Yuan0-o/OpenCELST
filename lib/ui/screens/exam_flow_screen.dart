@@ -95,7 +95,7 @@ const String _kPartARecordEn = 'Now read as the speaker in the video.';
 const String _kPartARecordZh = '现在开始录音。';
 
 const String _kPartBIntroText =
-    'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions. Now please listen to the speaker.';
+    'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions.';
 const String _kPartBAskPromptText =
     'Now please ask the speaker three questions. You have twenty seconds to prepare the question. When you hear a beep, begin to ask the question.';
 const String _kPartBAskPromptZh =
@@ -113,7 +113,6 @@ const String _kPartCRetellZh = '现在开始复述。';
 
 const List<String> _kOrdinalsEn = ['first', 'second', 'third', 'fourth', 'fifth'];
 const List<String> _kOrdinalsZh = ['1', '2', '3', '4', '5'];
-const List<int> _kAnsLeadFallbackMs = [4000, 4000, 3900, 4000, 3800];
 
 /// Authentic Guangdong Gaokao CELST exam flow matching CELST流程规格.md:
 /// - Opening Welcome -> Part A Intro -> Watch Video -> Prep Prompt -> Prep (60s)
@@ -205,13 +204,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   DateTime? _lastSubtitleTick;
 
   // Pause, speed & unified virtual clock state
-  static const double kPromptOverallSpeedMultiplier = 1.03;
-  static const double kWelcomeIntroSpeedFactor =
-      1.02 * kPromptOverallSpeedMultiplier;
-  static const double kPartIntroSpeedFactor =
-      1.06 * kPromptOverallSpeedMultiplier;
-  static const double kOfficialPromptSpeedFactor =
-      1.08 * kPromptOverallSpeedMultiplier;
+  static const double kWelcomeIntroSpeedFactor = 0.96;
+  static const double kPartIntroSpeedFactor = 0.96;
+  static const double kOfficialPromptSpeedFactor = 0.96;
   bool _isPaused = false;
   double _playbackSpeed = 1.0;
 
@@ -331,10 +326,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   _Stage _ansStartStageForIndex(int index) {
     final answers = paper.partB.fiveAnswers;
     if (answers.isEmpty) return _Stage.cIntro;
-    final safeIdx = index.clamp(0, answers.length - 1);
-    return paper.effectiveQuestionIncludesLeadIn(answers[safeIdx])
-        ? _Stage.bAnsListen1
-        : _Stage.bAnsLead;
+    return _Stage.bAnsLeadGap;
   }
 
   int get _partAPrepMs =>
@@ -406,7 +398,13 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       });
     });
     _completeSub = _player.onPlayerComplete.listen((_) {
-      if (!mounted || _isPaused || _waitingBeep) return;
+      if (!mounted ||
+          _isPaused ||
+          _waitingBeep ||
+          _waitingForMedia ||
+          _isRecordingStage) {
+        return;
+      }
       if (_isAudioDrivenStage) {
         _advanceStage();
       }
@@ -1497,7 +1495,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')));
         }
-        unawaited(_playSystemPrompt('partB_intro', 'assets/audio/partB_intro.mp3', epoch, fallbackMs: 23373));
+        unawaited(_playSystemPrompt('partB_intro', 'assets/audio/partB_intro.mp3', epoch, fallbackMs: 20272));
       case _Stage.bScenarioPrep:
         if (paper.partB.audioUrls.isNotEmpty) {
           unawaited(_player.prefetchUrls(_withVpsPaperAudioProxy(paper.partB.audioUrls, 'partB')));
@@ -1552,18 +1550,9 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
       case _Stage.bAnsPrompt:
         unawaited(_playSystemPrompt('partB_ans_prompt', 'assets/audio/partB_ans_prompt.mp3', epoch, fallbackMs: 11463));
       case _Stage.bAnsLead:
-        final idx = _bIndex.clamp(0, 4);
-        final numIdx = idx + 1;
-        unawaited(
-          _playSystemPrompt(
-            'partB_q${numIdx}_lead',
-            'assets/audio/partB_q${numIdx}_lead.mp3',
-            epoch,
-            fallbackMs: _kAnsLeadFallbackMs[idx],
-          ),
-        );
+        unawaited(_enterStage(_Stage.bAnsLeadGap));
       case _Stage.bAnsLeadGap:
-        _startVirtualCountdown(paper.flow.partBAnsLeadPauseMs > 0 ? paper.flow.partBAnsLeadPauseMs : 2700);
+        _startVirtualCountdown(paper.effectiveAnsLeadPauseMs());
       case _Stage.bAnsListen1:
       case _Stage.bAnsListen2:
         final ansItem = paper.partB.fiveAnswers[_bIndex];
@@ -2060,9 +2049,11 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
                 state: fState,
                 statusTitle: _isPaused ? '已暂停' : fTitle,
                 stageText: fStageText,
-                progressRight: '${formatMmSs(elapsedSec)} / ${formatMmSs(_totalSec)}',
-                progressPct: _progressPct,
-                remainingSec: _remainSec,
+                progressRight: _stage == _Stage.bAnsLeadGap
+                    ? ''
+                    : '${formatMmSs(elapsedSec)} / ${formatMmSs(_totalSec)}',
+                progressPct: _stage == _Stage.bAnsLeadGap ? 0.0 : _progressPct,
+                remainingSec: _stage == _Stage.bAnsLeadGap ? 0 : _remainSec,
                 isLoading: _waitingForMedia,
                 isPaused: _isPaused,
                 waveLevels: _waveLevels,
@@ -3212,16 +3203,24 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
           )
         : (inAsk ? _buildSingleAskCard(desktop) : _buildSingleAnsCard(desktop));
 
+    final inAns = !inDialogue && !inAsk;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _stepRow([
           ('听对话', inDialogue, !inDialogue),
-          ('三问', inAsk, !inDialogue && !inAsk),
-          ('五答', !inDialogue && !inAsk, false),
+          ('三问', inAsk, inAns),
+          ('五答', inAns, false),
         ]),
         SizedBox(height: desktop ? 20 : 10),
-        if (desktop)
+        if (inAns)
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: desktop ? 720 : double.infinity),
+              child: activePanel,
+            ),
+          )
+        else if (desktop)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -3358,7 +3357,7 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     final ordIdx = safeIdx.clamp(0, 4);
     final (stateTxt, icon, color) = switch (_stage) {
       _Stage.bAnsLead || _Stage.bAnsLeadGap => (
-          '听语音（引导语）',
+          '准备提问',
           Icons.headphones_rounded,
           p.accent,
         ),

@@ -36,6 +36,7 @@ class HistoryQuestionSnapshot {
   final List<String> keyPointsMissed;
   final String feedback;
   final String referenceAnswer;
+  final bool hasError;
 
   const HistoryQuestionSnapshot({
     required this.label,
@@ -47,6 +48,7 @@ class HistoryQuestionSnapshot {
     this.keyPointsMissed = const [],
     this.feedback = '',
     this.referenceAnswer = '',
+    this.hasError = false,
   });
 
   factory HistoryQuestionSnapshot.fromOpenResult(OpenQuestionResult q) =>
@@ -60,6 +62,7 @@ class HistoryQuestionSnapshot {
         keyPointsMissed: q.keyPointsMissed,
         feedback: q.feedback,
         referenceAnswer: q.referenceAnswer,
+        hasError: q.hasError,
       );
 
   factory HistoryQuestionSnapshot.fromJson(Map<String, dynamic> j) =>
@@ -73,6 +76,7 @@ class HistoryQuestionSnapshot {
         keyPointsMissed: (j['missed'] as List?)?.map((e) => e.toString()).toList() ?? const [],
         feedback: (j['feedback'] ?? '').toString(),
         referenceAnswer: (j['ref'] ?? '').toString(),
+        hasError: j['has_error'] == true,
       );
 
   Map<String, dynamic> toJson() => {
@@ -85,7 +89,58 @@ class HistoryQuestionSnapshot {
         if (keyPointsMissed.isNotEmpty) 'missed': keyPointsMissed,
         if (feedback.isNotEmpty) 'feedback': feedback,
         if (referenceAnswer.isNotEmpty) 'ref': referenceAnswer,
+        if (hasError) 'has_error': true,
       };
+}
+
+class HistoryWordSnapshot {
+  final String word;
+  final double score;
+  final String phonemeNote;
+  final String ipaHint;
+  final bool isMissed;
+
+  const HistoryWordSnapshot({
+    required this.word,
+    required this.score,
+    this.phonemeNote = '',
+    this.ipaHint = '',
+    this.isMissed = false,
+  });
+
+  factory HistoryWordSnapshot.fromWordEval(WordEvalResult w) =>
+      HistoryWordSnapshot(
+        word: w.word,
+        score: w.score,
+        phonemeNote: w.phonemeNote,
+        ipaHint: w.ipaHint,
+        isMissed: w.isMissed,
+      );
+
+  factory HistoryWordSnapshot.fromJson(Map<String, dynamic> j) =>
+      HistoryWordSnapshot(
+        word: (j['w'] ?? '').toString(),
+        score: (j['s'] as num?)?.toDouble() ?? 0.0,
+        phonemeNote: (j['n'] ?? '').toString(),
+        ipaHint: (j['i'] ?? '').toString(),
+        isMissed: j['m'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'w': word,
+        's': score,
+        if (phonemeNote.isNotEmpty) 'n': phonemeNote,
+        if (ipaHint.isNotEmpty) 'i': ipaHint,
+        if (isMissed) 'm': true,
+      };
+
+  WordEvalResult toWordEval() => WordEvalResult(
+        word: word,
+        score: score,
+        dpMessage: isMissed ? 16 : 0,
+        phonemeNote: phonemeNote,
+        ipaHint: ipaHint,
+      );
 }
 
 class ExamHistoryEntry {
@@ -104,8 +159,10 @@ class ExamHistoryEntry {
   final double partAFluency;
   final double partAIntegrity;
   final String partAStatusNote;
+  final List<HistoryWordSnapshot> partAWords;
   final List<HistoryQuestionSnapshot> partBItems;
   final HistoryQuestionSnapshot? partCItem;
+  final List<double> attemptScores;
   final int elapsedMs;
   final DateTime createdAt;
   final bool synced;
@@ -127,8 +184,10 @@ class ExamHistoryEntry {
     this.partAFluency = 0,
     this.partAIntegrity = 0,
     this.partAStatusNote = '',
+    this.partAWords = const [],
     this.partBItems = const [],
     this.partCItem,
+    this.attemptScores = const [],
     this.elapsedMs = 0,
     required this.createdAt,
     this.synced = false,
@@ -172,11 +231,68 @@ class ExamHistoryEntry {
   double get displayScore20 =>
       section == ExamSection.full ? score20 : (ratio * 20.0);
 
+  ExamRecord toExamRecord() => ExamRecord(
+        id: id,
+        section: section,
+        paperId: paperId,
+        paperTitle: paperTitle,
+        paperSourceType: paperSourceType,
+        paperSourceLabel: paperSourceLabel,
+        candidateNo: '',
+        finishedAt: createdAt,
+        elapsedMs: elapsedMs,
+        partA: PartAResult(
+          score20: partA,
+          accuracy: partAAccuracy,
+          fluency: partAFluency,
+          integrity: partAIntegrity,
+          statusNote: partAStatusNote,
+          words: partAWords.map((w) => w.toWordEval()).toList(),
+        ),
+        partBQuestions: partBItems
+            .map(
+              (q) => OpenQuestionResult(
+                label: q.label,
+                prompt: q.prompt,
+                transcript: q.transcript,
+                score: q.score,
+                fullScore: q.fullScore,
+                keyPointsHit: q.keyPointsHit,
+                keyPointsMissed: q.keyPointsMissed,
+                feedback: q.feedback,
+                referenceAnswer: q.referenceAnswer,
+                hasError: q.hasError,
+              ),
+            )
+            .toList(),
+        partC: partCItem != null
+            ? OpenQuestionResult(
+                label: partCItem!.label,
+                prompt: partCItem!.prompt,
+                transcript: partCItem!.transcript,
+                score: partCItem!.score,
+                fullScore: partCItem!.fullScore,
+                keyPointsHit: partCItem!.keyPointsHit,
+                keyPointsMissed: partCItem!.keyPointsMissed,
+                feedback: partCItem!.feedback,
+                referenceAnswer: partCItem!.referenceAnswer,
+                hasError: partCItem!.hasError,
+              )
+            : const OpenQuestionResult(
+                label: 'Part C',
+                prompt: '',
+                transcript: '',
+                score: 0,
+                fullScore: 24,
+              ),
+      );
+
   ExamHistoryEntry copyWith({
     bool? synced,
     bool? archived,
     String? paperSourceType,
     String? paperSourceLabel,
+    List<double>? attemptScores,
   }) =>
       ExamHistoryEntry(
         id: id,
@@ -194,8 +310,10 @@ class ExamHistoryEntry {
         partAFluency: partAFluency,
         partAIntegrity: partAIntegrity,
         partAStatusNote: partAStatusNote,
+        partAWords: partAWords,
         partBItems: partBItems,
         partCItem: partCItem,
+        attemptScores: attemptScores ?? this.attemptScores,
         elapsedMs: elapsedMs,
         createdAt: createdAt,
         synced: synced ?? this.synced,
@@ -228,6 +346,9 @@ class ExamHistoryEntry {
       partAFluency: record.partA.fluency,
       partAIntegrity: record.partA.integrity,
       partAStatusNote: record.partA.statusNote,
+      partAWords: record.partA.words
+          .map(HistoryWordSnapshot.fromWordEval)
+          .toList(),
       partBItems: record.partBQuestions
           .map(HistoryQuestionSnapshot.fromOpenResult)
           .toList(),
@@ -247,6 +368,17 @@ class ExamHistoryEntry {
         ? rawDetails
         : (rawDetails is Map ? Map<String, dynamic>.from(rawDetails) : <String, dynamic>{});
     final section = ExamSection.fromCode(details['section']?.toString());
+    final rawW = details['part_a_words'];
+    final partAWords = rawW is List
+        ? rawW
+            .whereType<Map>()
+            .map((e) => HistoryWordSnapshot.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <HistoryWordSnapshot>[];
+    final rawScores = details['attempt_scores'];
+    final attemptScores = rawScores is List
+        ? rawScores.whereType<num>().map((e) => e.toDouble()).toList()
+        : const <double>[];
     final rawB = details['part_b_items'];
     final partBItems = rawB is List
         ? rawB
@@ -276,8 +408,10 @@ class ExamHistoryEntry {
       partAFluency: (details['part_a_flu'] as num?)?.toDouble() ?? 0.0,
       partAIntegrity: (details['part_a_int'] as num?)?.toDouble() ?? 0.0,
       partAStatusNote: (details['part_a_note'] ?? '').toString(),
+      partAWords: partAWords,
       partBItems: partBItems,
       partCItem: partCItem,
+      attemptScores: attemptScores,
       elapsedMs: (details['elapsed_ms'] as num?)?.toInt() ?? 0,
       createdAt: parsedDt,
       synced: j['synced'] is bool ? (j['synced'] as bool) : true,
@@ -298,9 +432,12 @@ class ExamHistoryEntry {
       if (partAFluency > 0) 'part_a_flu': partAFluency,
       if (partAIntegrity > 0) 'part_a_int': partAIntegrity,
       if (partAStatusNote.isNotEmpty) 'part_a_note': _truncate(partAStatusNote, 300),
+      if (partAWords.isNotEmpty)
+        'part_a_words': partAWords.map((e) => e.toJson()).toList(),
       if (partBItems.isNotEmpty)
         'part_b_items': partBItems.map((e) => e.toJson()).toList(),
       if (partCItem != null) 'part_c_item': partCItem!.toJson(),
+      if (attemptScores.isNotEmpty) 'attempt_scores': attemptScores,
     };
     return {
       'id': id,
@@ -610,24 +747,27 @@ class ExamHistoryStore extends ChangeNotifier {
     _lastError = null;
     _safeNotify();
     try {
-      final remoteRaw = await auth.fetchExamHistory(limit: 200);
-      final remoteEntries = remoteRaw
+      final bundle = await auth.fetchExamHistoryBundle(limit: 200);
+      final deletedSet = bundle.deletedIds.toSet();
+      final remoteEntries = bundle.records
           .map(ExamHistoryEntry.fromServerJson)
+          .where((r) => r.id.isNotEmpty && !deletedSet.contains(r.id))
           .toList();
 
       final merged = <String, ExamHistoryEntry>{};
       for (final r in remoteEntries) {
-        if (r.id.isNotEmpty) merged[r.id] = r.copyWith(synced: true);
+        merged[r.id] = r.copyWith(synced: true);
       }
 
       final unsyncedLocal = <ExamHistoryEntry>[];
       for (final l in _entries) {
-        if (l.id.isEmpty) continue;
+        if (l.id.isEmpty || deletedSet.contains(l.id)) continue;
         if (!l.synced) {
           merged[l.id] = l;
           unsyncedLocal.add(l);
         } else if (!merged.containsKey(l.id)) {
-          merged[l.id] = l;
+          // Server-deleted record should stay deleted across devices.
+          continue;
         }
       }
 
@@ -640,8 +780,8 @@ class ExamHistoryStore extends ChangeNotifier {
       }
       await _persistLocal();
 
-      // Best-effort backfill of any local-only records
-      for (final item in unsyncedLocal.take(20)) {
+      // Backfill all unsynced local records (no 20-item truncation).
+      for (final item in unsyncedLocal) {
         final ok = await auth.saveExamHistoryPayload(item.toServerPayload());
         if (ok) {
           final idx = _entries.indexWhere((e) => e.id == item.id);
@@ -662,7 +802,16 @@ class ExamHistoryStore extends ChangeNotifier {
   }
 
   Future<void> recordExam(ExamRecord record) async {
-    final entry = ExamHistoryEntry.fromExamRecord(record, synced: false);
+    final baseEntry = ExamHistoryEntry.fromExamRecord(record, synced: false);
+    final existingIdx = _entries.indexWhere((e) => e.id == baseEntry.id);
+    final entry = existingIdx != -1
+        ? baseEntry.copyWith(
+            attemptScores: <double>[
+              ..._entries[existingIdx].attemptScores,
+              _entries[existingIdx].effectiveScore,
+            ],
+          )
+        : baseEntry;
     final next = List<ExamHistoryEntry>.from(_entries)
       ..removeWhere((e) => e.id == entry.id)
       ..insert(0, entry)
@@ -688,7 +837,11 @@ class ExamHistoryStore extends ChangeNotifier {
     }
   }
 
-  Future<void> setArchived(String id, bool archived) async {
+  Future<void> setArchived(
+    String id,
+    bool archived, {
+    bool syncRemote = true,
+  }) async {
     final idx = _entries.indexWhere((e) => e.id == id);
     if (idx == -1) return;
     final updatedEntry = _entries[idx].copyWith(archived: archived, synced: false);
@@ -697,9 +850,19 @@ class ExamHistoryStore extends ChangeNotifier {
     _entries = next;
     _safeNotify();
     await _persistLocal();
+    if (syncRemote) {
+      await commitRemoteArchive(id, archived);
+    }
+  }
+
+  Future<void> commitRemoteArchive(String id, bool archived) async {
+    final idx = _entries.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final entry = _entries[idx];
+    if (entry.archived != archived) return;
     final auth = _auth;
     if (auth != null && auth.isAuthenticated) {
-      final ok = await auth.saveExamHistoryPayload(updatedEntry.toServerPayload());
+      final ok = await auth.saveExamHistoryPayload(entry.toServerPayload());
       if (ok && !_disposed) {
         final curIdx = _entries.indexWhere((e) => e.id == id);
         if (curIdx != -1) {

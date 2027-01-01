@@ -77,7 +77,7 @@
         "replyStartSec": 89.8,
         "replyEndSec": 118.65,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：你和这家人一起做了什么？",
@@ -95,7 +95,7 @@
         "replyStartSec": 184.85,
         "replyEndSec": 212.51,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "：你和这个英国家庭还保持联系吗？",
@@ -117,7 +117,7 @@
         "replyStartSec": 275.4,
         "replyEndSec": 296.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -140,7 +140,7 @@
         "questionStartSec": 338.74,
         "questionEndSec": 343.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -159,7 +159,7 @@
         "questionStartSec": 371.0,
         "questionEndSec": 376.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -176,7 +176,7 @@
         "questionStartSec": 404.04,
         "questionEndSec": 408.88,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -196,7 +196,7 @@
         "questionStartSec": 435.4,
         "questionEndSec": 439.38,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -217,7 +217,7 @@
         "questionStartSec": 467.1,
         "questionEndSec": 472.4,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -283,10 +283,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

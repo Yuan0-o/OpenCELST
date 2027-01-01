@@ -57,6 +57,14 @@ LEGACY_ENV_PATH = SERVER_DIR / ".env"
 ROUTE_DERIVATION_LABEL = b"opencelst-vault-route-v1"
 DEFAULT_ALLOWED_REPO = "Yuan0-o/OpenCELST"
 DEFAULT_ALLOWED_WORKFLOW = "Yuan0-o/OpenCELST/.github/workflows/build_release.yml"
+DEFAULT_ALLOWED_WORKFLOWS = (
+    "Yuan0-o/OpenCELST/.github/workflows/build_release.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/build_alpha.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/build_stable.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_deploy_vps.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_sync_r2.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/sync_release_to_r2.yml",
+)
 DEFAULT_ALLOWED_REF = "refs/heads/main"
 DEFAULT_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 DEFAULT_OIDC_AUDIENCE = "https://api.opencelst.cv"
@@ -1125,10 +1133,18 @@ def _verify_oidc_jwt(token: str, entries: Mapping[str, str]) -> bool:
         return False
     if str(claims.get("event_name") or "") not in ALLOWED_OIDC_EVENTS:
         return False
-    if str(claims.get("ref") or "") != allowed_ref:
+    claim_ref = str(claims.get("ref") or "")
+    if claim_ref != allowed_ref and not (
+        claim_ref.startswith("refs/tags/v") and allowed_ref == DEFAULT_ALLOWED_REF
+    ):
         return False
     wf_ref = str(claims.get("job_workflow_ref") or "")
-    if not wf_ref.startswith(f"{allowed_workflow}@"):
+    allowed_set = set(DEFAULT_ALLOWED_WORKFLOWS)
+    for item in allowed_workflow.split(","):
+        s = item.strip()
+        if s:
+            allowed_set.add(s)
+    if not any(wf_ref.startswith(f"{w}@") for w in allowed_set):
         return False
     return True
 

@@ -3744,9 +3744,22 @@ class AccountStore:
                     pro_permanent INTEGER NOT NULL DEFAULT 0,
                     pro_expires_at INTEGER,
                     builtin_spark_access INTEGER,
+                    register_ip TEXT,
+                    last_login_ip TEXT,
+                    last_login_at INTEGER,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS user_ip_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    ip TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_ip_history_user ON user_ip_history(user_id, created_at DESC);
 
                 CREATE TABLE IF NOT EXISTS pro_redeem_codes (
                     code_hash TEXT PRIMARY KEY,
@@ -3856,6 +3869,47 @@ class AccountStore:
                     FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_exam_records_user ON exam_records(user_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS exam_record_tombstones (
+                    id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    deleted_at INTEGER NOT NULL,
+                    PRIMARY KEY (user_id, id),
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_exam_record_tombstones_user ON exam_record_tombstones(user_id, deleted_at DESC);
+
+                CREATE TABLE IF NOT EXISTS user_announcement_acks (
+                    user_id TEXT NOT NULL,
+                    announcement_id TEXT NOT NULL,
+                    ack_date TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY (user_id, announcement_id, ack_date),
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS assistant_conversations (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    messages_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at INTEGER NOT NULL,
+                    deleted_at INTEGER,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_assistant_conv_user ON assistant_conversations(user_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS assistant_attachments (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    storage_key TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_assistant_att_user ON assistant_attachments(user_id, created_at DESC);
                 """
             )
             self._conn.execute(
@@ -3871,13 +3925,25 @@ class AccountStore:
                 self._conn.execute("ALTER TABLE users ADD COLUMN pro_permanent INTEGER NOT NULL DEFAULT 0")
             if "pro_expires_at" not in user_cols:
                 self._conn.execute("ALTER TABLE users ADD COLUMN pro_expires_at INTEGER")
-            # 迁移旧库：将用户名唯一约束从 username_lower 切换为区分大小写的 username
-            self._migrate_users_username_case_sensitive_locked()
-            # 迁移后再次确保 invited_by / invite_code_used 列存在
+            # Keep legacy username casing migration off; enforce case-insensitive uniqueness safely.
             user_cols_post = {
                 str(r["name"])
                 for r in self._conn.execute("PRAGMA table_info(users)").fetchall()
             }
+            if "register_ip" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN register_ip TEXT")
+            if "last_login_ip" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN last_login_ip TEXT")
+            if "last_login_at" not in user_cols_post:
+                self._conn.execute("ALTER TABLE users ADD COLUMN last_login_at INTEGER")
+            dup_lower = self._conn.execute(
+                "SELECT 1 FROM users GROUP BY username_lower HAVING COUNT(*) > 1 LIMIT 1"
+            ).fetchone()
+            if dup_lower is None:
+                self._conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower_unique "
+                    "ON users(username_lower)"
+                )
             if "invited_by" not in user_cols_post:
                 self._conn.execute("ALTER TABLE users ADD COLUMN invited_by TEXT")
             if "invite_code_used" not in user_cols_post:
@@ -4718,7 +4784,10 @@ class AccountStore:
                 extra={"code": "email_blacklisted", "field": "email"},
             )
         username_taken = (
-            self._conn.execute("SELECT 1 FROM users WHERE username = ?", (clean_name,)).fetchone()
+            self._conn.execute(
+                "SELECT 1 FROM users WHERE username_lower = ?",
+                (clean_name.lower(),),
+            ).fetchone()
             is not None
         )
         canon_email = canonicalize_email(clean_email) if clean_email else None
@@ -5252,15 +5321,16 @@ class AccountStore:
             pro_perm = 1 if clean_name in PERMANENT_PRO_USERNAMES else 0
             reward_bundle: Optional[dict[str, Any]] = None
             try:
+                raw_reg_ip = (ip or "").strip() or None
                 self._conn.execute(
                     """
                     INSERT INTO users (
                         user_id, username, username_lower, password_hash,
                         email, email_lower, email_canonical, email_bound_at, email_bound_at_signup, password_changed_at,
                         avatar_file, avatar_version, pro_permanent, pro_expires_at,
-                        invited_by, invite_code_used,
+                        invited_by, invite_code_used, register_ip,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, NULL, ?, ?, ?, ?, ?)
                     """,
                     (
                         user_id,
@@ -5275,10 +5345,19 @@ class AccountStore:
                         pro_perm,
                         inviter_uid,
                         clean_invite or None,
+                        raw_reg_ip,
                         ts,
                         ts,
                     ),
                 )
+                if raw_reg_ip:
+                    self._conn.execute(
+                        """
+                        INSERT INTO user_ip_history (user_id, ip, event_type, created_at)
+                        VALUES (?, ?, 'register', ?)
+                        """,
+                        (user_id, raw_reg_ip[:128], ts),
+                    )
                 if clean_invite and inviter_uid and clean_email:
                     self._conn.execute(
                         "UPDATE invite_codes SET used_by = COALESCE(used_by, ?), used_at = COALESCE(used_at, ?) WHERE code = ?",
@@ -5853,11 +5932,11 @@ class AccountStore:
                     extra={"code": "username_reserved", "field": "username"},
                 )
             taken = self._conn.execute(
-                "SELECT 1 FROM users WHERE username = ? AND user_id != ?",
-                (clean_name, str(user_id)),
+                "SELECT 1 FROM users WHERE username_lower = ? AND user_id != ?",
+                (clean_name.lower(), str(user_id)),
             ).fetchone()
             if taken:
-                raise ConflictError("该昵称已被其他用户使用，请换一个", extra={"code": "username_taken", "field": "username"})
+                raise ConflictError("该昵称已被使用，请更换其他昵称", extra={"code": "username_taken", "field": "username"})
             try:
                 self._conn.execute(
                     "UPDATE users SET username = ?, username_lower = ?, updated_at = ? WHERE user_id = ?",
@@ -6232,13 +6311,17 @@ class AccountStore:
             raise AuthError("成绩数值格式无效") from exc
         created_at = str(payload.get("created_at") or "").strip()[:40] or iso_utc()
         raw_json = json.dumps(payload.get("details") if isinstance(payload.get("details"), dict) else {}, ensure_ascii=False)
-        if len(raw_json) > 65536:
+        if len(raw_json) > 524288:
             raise AuthError("成绩详情过大")
         with self._lock:
             # 防止覆盖其他用户的同 id 记录
             existing = self._conn.execute("SELECT user_id FROM exam_records WHERE id = ?", (rec_id,)).fetchone()
             if existing and existing["user_id"] != str(user_id):
                 rec_id = f"{user_id}-{secrets.token_hex(8)}"
+            self._conn.execute(
+                "DELETE FROM exam_record_tombstones WHERE id = ? AND user_id = ?",
+                (rec_id, str(user_id)),
+            )
             self._conn.execute(
                 """
                 INSERT INTO exam_records (id, user_id, paper_id, paper_title, score_20, score_60, part_a, part_b, part_c, payload_json, created_at)
@@ -6271,13 +6354,222 @@ class AccountStore:
         rec_id = str(record_id or "").strip()
         if not rec_id:
             return False
+        ts = now_ts()
         with self._lock:
             cur = self._conn.execute(
                 "DELETE FROM exam_records WHERE id = ? AND user_id = ?",
                 (rec_id, str(user_id)),
             )
+            # Record tombstone even if already absent so multi-device sync won't resurrect it.
+            self._conn.execute(
+                """
+                INSERT INTO exam_record_tombstones (id, user_id, deleted_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id, id) DO UPDATE SET deleted_at = excluded.deleted_at
+                """,
+                (rec_id, str(user_id), ts),
+            )
             self._conn.commit()
             return cur.rowcount > 0
+
+    def list_exam_record_tombstones(self, user_id: str, *, limit: int = 500) -> list[str]:
+        lim = max(1, min(int(limit), 1000))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id FROM exam_record_tombstones
+                WHERE user_id = ?
+                ORDER BY deleted_at DESC
+                LIMIT ?
+                """,
+                (str(user_id), lim),
+            ).fetchall()
+        return [str(r["id"]) for r in rows]
+
+    # ---- Per-account system announcement daily ack ----
+
+    def ack_announcement(self, user_id: str, announcement_id: str, ack_date: str) -> None:
+        uid = str(user_id or "").strip()
+        ann_id = str(announcement_id or "").strip()[:128]
+        day = str(ack_date or "").strip()[:16]
+        if not uid or not ann_id or not day:
+            return
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO user_announcement_acks (user_id, announcement_id, ack_date, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, announcement_id, ack_date) DO NOTHING
+                """,
+                (uid, ann_id, day, now_ts()),
+            )
+            self._conn.commit()
+
+    def is_announcement_acked(self, user_id: str, announcement_id: str, ack_date: str) -> bool:
+        uid = str(user_id or "").strip()
+        ann_id = str(announcement_id or "").strip()[:128]
+        day = str(ack_date or "").strip()[:16]
+        if not uid or not ann_id or not day:
+            return False
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT 1 FROM user_announcement_acks
+                WHERE user_id = ? AND announcement_id = ? AND ack_date = ?
+                LIMIT 1
+                """,
+                (uid, ann_id, day),
+            ).fetchone()
+            return row is not None
+
+    # ---- Multi-platform Aure assistant conversation & attachment sync ----
+
+    def list_assistant_conversations(self, user_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        lim = max(1, min(int(limit), 200))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, title, messages_json, updated_at, deleted_at
+                FROM assistant_conversations
+                WHERE user_id = ?
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (str(user_id), lim),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                msgs = json.loads(r["messages_json"])
+            except Exception:
+                msgs = []
+            out.append(
+                {
+                    "id": str(r["id"]),
+                    "title": str(r["title"] or ""),
+                    "messages": msgs if isinstance(msgs, list) else [],
+                    "updated_at": int(r["updated_at"]),
+                    "deleted_at": int(r["deleted_at"]) if r["deleted_at"] is not None else None,
+                }
+            )
+        return out
+
+    def upsert_assistant_conversation(self, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        cid = str(payload.get("id") or "").strip()[:64] or secrets.token_hex(12)
+        title = str(payload.get("title") or "").strip()[:160]
+        messages = payload.get("messages") if isinstance(payload.get("messages"), list) else []
+        raw_msgs = json.dumps(messages, ensure_ascii=False)
+        if len(raw_msgs) > 1048576:
+            raise AuthError("对话记录过大", status_code=413)
+        ts = int(payload.get("updated_at") or now_ts())
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT user_id, updated_at FROM assistant_conversations WHERE id = ?",
+                (cid,),
+            ).fetchone()
+            if existing and str(existing["user_id"]) != str(user_id):
+                cid = f"{user_id}-{secrets.token_hex(8)}"
+            if existing and str(existing["user_id"]) == str(user_id):
+                if int(existing["updated_at"]) > ts:
+                    return self.get_assistant_conversation(str(user_id), cid) or {"id": cid, "title": title, "updated_at": int(existing["updated_at"])}
+            self._conn.execute(
+                """
+                INSERT INTO assistant_conversations (id, user_id, title, messages_json, updated_at, deleted_at)
+                VALUES (?, ?, ?, ?, ?, NULL)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    messages_json = excluded.messages_json,
+                    updated_at = excluded.updated_at,
+                    deleted_at = NULL
+                WHERE assistant_conversations.user_id = excluded.user_id
+                """,
+                (cid, str(user_id), title, raw_msgs, ts),
+            )
+            self._conn.commit()
+        return {"id": cid, "title": title, "updated_at": ts, "deleted_at": None}
+
+    def get_assistant_conversation(self, user_id: str, conv_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT id, title, messages_json, updated_at, deleted_at FROM assistant_conversations WHERE id = ? AND user_id = ?",
+                (str(conv_id), str(user_id)),
+            ).fetchone()
+        if not r:
+            return None
+        try:
+            msgs = json.loads(r["messages_json"])
+        except Exception:
+            msgs = []
+        return {
+            "id": str(r["id"]),
+            "title": str(r["title"] or ""),
+            "messages": msgs if isinstance(msgs, list) else [],
+            "updated_at": int(r["updated_at"]),
+            "deleted_at": int(r["deleted_at"]) if r["deleted_at"] is not None else None,
+        }
+
+    def delete_assistant_conversation(self, user_id: str, conv_id: str) -> bool:
+        cid = str(conv_id or "").strip()
+        if not cid:
+            return False
+        ts = now_ts()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                UPDATE assistant_conversations
+                SET deleted_at = ?, updated_at = ?, messages_json = '[]'
+                WHERE id = ? AND user_id = ?
+                """,
+                (ts, ts, cid, str(user_id)),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def register_assistant_attachment(
+        self,
+        *,
+        user_id: str,
+        att_id: str,
+        filename: str,
+        mime_type: str,
+        size_bytes: int,
+        storage_key: str,
+    ) -> dict[str, Any]:
+        ts = now_ts()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO assistant_attachments (id, user_id, filename, mime_type, size_bytes, storage_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (att_id, str(user_id), filename[:200], mime_type[:120], int(size_bytes), storage_key, ts),
+            )
+            self._conn.commit()
+        return {
+            "id": att_id,
+            "filename": filename[:200],
+            "mime_type": mime_type[:120],
+            "size_bytes": int(size_bytes),
+            "created_at": ts,
+        }
+
+    def get_assistant_attachment(self, user_id: str, att_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT id, user_id, filename, mime_type, size_bytes, storage_key, created_at FROM assistant_attachments WHERE id = ? AND user_id = ?",
+                (str(att_id), str(user_id)),
+            ).fetchone()
+        if not r:
+            return None
+        return {
+            "id": str(r["id"]),
+            "user_id": str(r["user_id"]),
+            "filename": str(r["filename"]),
+            "mime_type": str(r["mime_type"]),
+            "size_bytes": int(r["size_bytes"]),
+            "storage_key": str(r["storage_key"]),
+            "created_at": int(r["created_at"]),
+        }
 
     def list_exam_records(self, user_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
         lim = max(1, min(int(limit), 200))
@@ -8418,6 +8710,49 @@ class AccountStore:
             self._conn.commit()
             return self._get_security_policy_locked()
 
+    def record_user_ip_event(
+        self,
+        *,
+        user_id: str,
+        ip: str,
+        event_type: str = "login",
+        current_ts: Optional[int] = None,
+    ) -> None:
+        """Unconditionally record raw client IP on register/login (including whitelisted IPs)."""
+        raw_ip = (ip or "").strip()
+        if not raw_ip:
+            return
+        raw_ip = raw_ip[:128]
+        ts = now_ts() if current_ts is None else int(current_ts)
+        uid = str(user_id)
+        ev = (event_type or "login").strip()[:32]
+        with self._lock:
+            if ev == "register":
+                self._conn.execute(
+                    "UPDATE users SET register_ip = COALESCE(NULLIF(register_ip, ''), ?) WHERE user_id = ?",
+                    (raw_ip, uid),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE users SET last_login_ip = ?, last_login_at = ? WHERE user_id = ?",
+                    (raw_ip, ts, uid),
+                )
+            self._conn.execute(
+                "INSERT INTO user_ip_history (user_id, ip, event_type, created_at) VALUES (?, ?, ?, ?)",
+                (uid, raw_ip, ev, ts),
+            )
+            # Cap per-user history to last 200 entries
+            self._conn.execute(
+                """
+                DELETE FROM user_ip_history
+                WHERE user_id = ? AND id NOT IN (
+                    SELECT id FROM user_ip_history WHERE user_id = ? ORDER BY id DESC LIMIT 200
+                )
+                """,
+                (uid, uid),
+            )
+            self._conn.commit()
+
     def record_user_ip_and_check_jump(
         self,
         *,
@@ -8672,6 +9007,9 @@ class AccountStore:
                 pub["ban_reason"] = str(row["ban_reason"] or "") if row["banned_at"] is not None else ""
                 pub["banned_by"] = str(row["banned_by"] or "") if row["banned_at"] is not None else ""
                 pub["is_whitelisted"] = uid in wl_ids
+                pub["register_ip"] = str(row["register_ip"] or "") if "register_ip" in row.keys() else ""
+                pub["last_login_ip"] = str(row["last_login_ip"] or "") if "last_login_ip" in row.keys() else ""
+                pub["last_login_at"] = int(row["last_login_at"]) if ("last_login_at" in row.keys() and row["last_login_at"] is not None) else None
                 pub["created_at"] = int(row["created_at"])
                 pub["updated_at"] = int(row["updated_at"])
                 items.append(pub)
@@ -8702,6 +9040,21 @@ class AccountStore:
             pub["banned_by"] = str(row["banned_by"] or "") if row["banned_at"] is not None else ""
             pub["is_whitelisted"] = is_wl
             pub["active_session_count"] = active_sessions
+            pub["register_ip"] = str(row["register_ip"] or "") if "register_ip" in row.keys() else ""
+            pub["last_login_ip"] = str(row["last_login_ip"] or "") if "last_login_ip" in row.keys() else ""
+            pub["last_login_at"] = int(row["last_login_at"]) if ("last_login_at" in row.keys() and row["last_login_at"] is not None) else None
+            ip_rows = self._conn.execute(
+                "SELECT ip, event_type, created_at FROM user_ip_history WHERE user_id = ? ORDER BY id DESC LIMIT 30",
+                (uid,),
+            ).fetchall()
+            pub["ip_history"] = [
+                {
+                    "ip": str(r["ip"]),
+                    "event_type": str(r["event_type"]),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in ip_rows
+            ]
             pub["created_at"] = int(row["created_at"])
             pub["updated_at"] = int(row["updated_at"])
             return pub

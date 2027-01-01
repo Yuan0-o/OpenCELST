@@ -84,7 +84,7 @@
         "replyStartSec": 93.4,
         "replyEndSec": 123.57,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你爸爸为什么拒绝教你？",
@@ -113,7 +113,7 @@
         "replyStartSec": 190.9,
         "replyEndSec": 221.97,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你的第一次表演怎么样？",
@@ -136,7 +136,7 @@
         "replyStartSec": 291.6,
         "replyEndSec": 317.03,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -155,7 +155,7 @@
         "questionStartSec": 368.3,
         "questionEndSec": 373.38,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -173,7 +173,7 @@
         "questionStartSec": 404.28,
         "questionEndSec": 410.36,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -192,7 +192,7 @@
         "questionStartSec": 438.82,
         "questionEndSec": 443.26,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -214,7 +214,7 @@
         "questionStartSec": 472.46,
         "questionEndSec": 477.6,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -233,7 +233,7 @@
         "questionStartSec": 506.86,
         "questionEndSec": 512.4,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -299,10 +299,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

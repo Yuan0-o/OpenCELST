@@ -73,7 +73,7 @@
         "replyStartSec": 91.2,
         "replyEndSec": 116.57,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你为比赛准备了多长时间？",
@@ -94,7 +94,7 @@
         "replyStartSec": 177.9,
         "replyEndSec": 203.73,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "长跑对你有哪些益处？",
@@ -114,7 +114,7 @@
         "replyStartSec": 265.5,
         "replyEndSec": 280.65,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -133,7 +133,7 @@
         "questionStartSec": 316.66,
         "questionEndSec": 320.9,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -153,7 +153,7 @@
         "questionStartSec": 349.74,
         "questionEndSec": 355.24,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -173,7 +173,7 @@
         "questionStartSec": 383.84,
         "questionEndSec": 389.4,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -192,7 +192,7 @@
         "questionStartSec": 417.32,
         "questionEndSec": 422.0,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -212,7 +212,7 @@
         "questionStartSec": 449.72,
         "questionEndSec": 454.36,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -278,10 +278,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

@@ -426,8 +426,12 @@ void main() {
       ),
     );
     await tester.pump();
-    final iconBtnRect =
-        tester.getRect(find.widgetWithText(ElevatedButton, '前往首页模考'));
+    final iconBtnRect = tester.getRect(
+      find.ancestor(
+        of: find.text('前往首页模考'),
+        matching: find.bySubtype<ElevatedButton>(),
+      ),
+    );
     final iconTextRect = tester.getRect(find.text('前往首页模考'));
     expect((iconBtnRect.center.dy - iconTextRect.center.dy).abs(), lessThanOrEqualTo(2.0));
 

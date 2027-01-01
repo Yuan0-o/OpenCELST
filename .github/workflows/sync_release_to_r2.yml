@@ -3,6 +3,7 @@ name: Sync GitHub Release to Cloudflare R2
 on:
   release:
     types: [published, released, edited]
+  workflow_call:
   workflow_dispatch:
 
 permissions:

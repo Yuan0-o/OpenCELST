@@ -74,7 +74,7 @@
         "replyStartSec": 89.7,
         "replyEndSec": 110.61,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "作为老师，你是怎么使用这个系统的？",
@@ -101,7 +101,7 @@
         "replyStartSec": 167.5,
         "replyEndSec": 192.81,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "学生们喜欢这种提交作业的方式吗？",
@@ -131,7 +131,7 @@
         "replyStartSec": 254.2,
         "replyEndSec": 268.41,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -152,7 +152,7 @@
         "questionStartSec": 304.28,
         "questionEndSec": 309.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -171,7 +171,7 @@
         "questionStartSec": 335.86,
         "questionEndSec": 339.26,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -190,7 +190,7 @@
         "questionStartSec": 368.9,
         "questionEndSec": 375.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -210,7 +210,7 @@
         "questionStartSec": 403.24,
         "questionEndSec": 408.08,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -228,7 +228,7 @@
         "questionStartSec": 436.68,
         "questionEndSec": 441.96,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -294,10 +294,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

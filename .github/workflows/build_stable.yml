@@ -1,0 +1,65 @@
+name: Build Stable Release (GitHub Release + R2 + Download Page)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Target stable version (e.g. 1.0.1; bumps repo version and updates R2 latest)'
+        required: true
+        type: string
+      skip_apple:
+        description: 'Skip iOS/MacOS build (only during runner outage)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  bump-version:
+    name: Bump Repo Stable Version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Bump pubspec.yaml & build_release.yml APP_VERSION
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          v = os.environ["TARGET_VERSION"].strip().lstrip("v")
+          if not re.fullmatch(r"\d+\.\d+\.\d+", v):
+              raise SystemExit(f"Invalid stable version: {v}")
+          pub = Path("pubspec.yaml")
+          txt = pub.read_text(encoding="utf-8")
+          pub.write_text(re.sub(r"^version:\s*[^\s+]+", f"version: {v}", txt, count=1, flags=re.M), encoding="utf-8")
+          wf = Path(".github/workflows/build_release.yml")
+          wtxt = wf.read_text(encoding="utf-8")
+          wf.write_text(re.sub(r"APP_VERSION:\s*'[^']+'", f"APP_VERSION: '{v}'", wtxt, count=1), encoding="utf-8")
+          print(f"Bumped repo version to {v}")
+          PY
+      - name: Commit & push version bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --quiet || (git add pubspec.yaml .github/workflows/build_release.yml && git commit -m "chore(release): bump version to ${{ inputs.version }}" && git push origin HEAD:main)
+
+  run-stable:
+    needs: bump-version
+    uses: ./.github/workflows/build_release.yml
+    with:
+      channel: stable
+      version: ${{ inputs.version }}
+      skip_apple: ${{ inputs.skip_apple }}
+    secrets: inherit
+
+  sync-r2-latest:
+    needs: run-stable
+    uses: ./.github/workflows/sync_release_to_r2.yml
+    secrets: inherit

@@ -73,7 +73,7 @@
         "replyStartSec": 77.4,
         "replyEndSec": 96.75,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "提问真的很难吗？",
@@ -97,7 +97,7 @@
         "replyStartSec": 152.6,
         "replyEndSec": 185.55,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "我怎么加入这个社团？",
@@ -117,7 +117,7 @@
         "replyStartSec": 254.7,
         "replyEndSec": 274.09,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -141,7 +141,7 @@
         "questionStartSec": 313.66,
         "questionEndSec": 317.44,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -166,7 +166,7 @@
         "questionStartSec": 343.86,
         "questionEndSec": 347.08,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -192,7 +192,7 @@
         "questionStartSec": 376.48,
         "questionEndSec": 382.68,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -221,7 +221,7 @@
         "questionStartSec": 409.96,
         "questionEndSec": 414.06,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -245,7 +245,7 @@
         "questionStartSec": 441.22,
         "questionEndSec": 445.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -311,10 +311,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

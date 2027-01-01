@@ -49,7 +49,9 @@ class BoostedAudioPlayer {
 
   AudioPlayer? _player;
   final StreamController<void> _completeCtrl = StreamController<void>.broadcast();
+  final StreamController<Duration> _positionCtrl = StreamController<Duration>.broadcast();
   StreamSubscription<void>? _nativeCompleteSub;
+  StreamSubscription<Duration>? _nativePositionSub;
   final Map<String, Future<File?>> _inFlightDownloads = {};
   Timer? _segmentTimer;
   Timer? _completeDrainTimer;
@@ -65,10 +67,16 @@ class BoostedAudioPlayer {
   int? _segmentRemainingMs;
   DateTime? _segmentStartAt;
   int? _segmentEndMs;
+  int _segmentStartMediaMs = 0;
+  Duration? _lastDuration;
   int _segmentExtendedMs = 0;
   int? _lastCheckedPosMs;
   int _stalePosChecks = 0;
   bool _isBeepPlayback = false;
+
+  bool get isPaused => _isPaused;
+  Duration? get currentDuration => _lastDuration;
+  Stream<Duration> get onPositionChanged => _positionCtrl.stream;
 
   /// Pause/resume single-flight state, mirroring the Web player: every
   /// pause/resume/stop bumps [_pauseResumeGen], operations run
@@ -85,6 +93,13 @@ class BoostedAudioPlayer {
     if (existing != null) return existing;
     final p = AudioPlayer();
     _player = p;
+    _nativePositionSub = p.onPositionChanged.listen((pos) {
+      if (_disposed) return;
+      final relMs = pos.inMilliseconds - _segmentStartMediaMs;
+      if (!_positionCtrl.isClosed) {
+        _positionCtrl.add(Duration(milliseconds: relMs < 0 ? 0 : relMs));
+      }
+    });
     _nativeCompleteSub = p.onPlayerComplete.listen((_) {
       if (_disposed || _isPaused) return;
       _segmentTimer?.cancel();
@@ -304,12 +319,15 @@ class BoostedAudioPlayer {
   }
 
   Future<void> _resumeNow(int gen) async {
+    var ranDeferred = false;
     while (!_disposed && gen == _pauseResumeGen && !_isPaused) {
       final deferred = _deferredStart;
       if (deferred == null) break;
       _deferredStart = null;
+      ranDeferred = true;
       await deferred();
     }
+    if (ranDeferred) return;
     if (_disposed || gen != _pauseResumeGen || _isPaused) return;
     if (_segmentTimer != null) return;
     final player = _player;
@@ -402,6 +420,8 @@ class BoostedAudioPlayer {
 
     final player = _ensurePlayer();
     _isBeepPlayback = false;
+    _segmentStartMediaMs = (safeStart * 1000).round();
+    _lastDuration = knownDur;
     _lastCheckedPosMs = null;
     _stalePosChecks = 0;
     final targetVol = perceptualPlaybackGain(_volume);
@@ -582,6 +602,9 @@ class BoostedAudioPlayer {
     }
     try {
       final dur = await player.getDuration().timeout(const Duration(milliseconds: 1500));
+      if (dur != null && dur > Duration.zero) {
+        _lastDuration = dur;
+      }
       if (_isPaused) {
         try {
           await player.pause().timeout(const Duration(milliseconds: 800));
@@ -642,6 +665,8 @@ class BoostedAudioPlayer {
       return null;
     }
     final player = _ensurePlayer();
+    _segmentStartMediaMs = 0;
+    _lastDuration = null;
     try {
       await player
           .setVolume(perceptualPlaybackGain(_volume))
@@ -692,6 +717,9 @@ class BoostedAudioPlayer {
     }
     try {
       final dur = await player.getDuration().timeout(const Duration(milliseconds: 200));
+      if (dur != null && dur > Duration.zero) {
+        _lastDuration = dur;
+      }
       if (_isPaused) {
         try {
           await player.pause().timeout(const Duration(milliseconds: 800));
@@ -746,6 +774,8 @@ class BoostedAudioPlayer {
       return expectedDur;
     }
     final player = _ensurePlayer();
+    _segmentStartMediaMs = 0;
+    _lastDuration = null;
     try {
       await player
           .setVolume(perceptualPlaybackGain(volume))
@@ -895,13 +925,35 @@ class BoostedAudioPlayer {
     );
   }
 
+  Future<void> seek(Duration position) async {
+    final player = _player;
+    if (player == null || _disposed) return;
+    final targetMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
+    final absPos = Duration(milliseconds: _segmentStartMediaMs + targetMs);
+    try {
+      await player.seek(absPos).timeout(const Duration(milliseconds: 1200));
+    } catch (_) {}
+    if (_segmentEndMs != null) {
+      final rem = (_segmentEndMs! - absPos.inMilliseconds).clamp(0, 600000);
+      _segmentRemainingMs = rem;
+      if (!_isPaused && rem > 0) {
+        _scheduleSegmentTimer(_playGen, rem, endMediaMs: _segmentEndMs);
+      }
+    }
+    if (!_positionCtrl.isClosed) {
+      _positionCtrl.add(Duration(milliseconds: targetMs));
+    }
+  }
+
   Future<Duration?> getDuration() async {
     final player = _player;
-    if (player == null) return null;
+    if (player == null) return _lastDuration;
     try {
-      return await player.getDuration().timeout(const Duration(milliseconds: 200));
+      final d = await player.getDuration().timeout(const Duration(milliseconds: 200));
+      if (d != null && d > Duration.zero) _lastDuration = d;
+      return d ?? _lastDuration;
     } catch (_) {
-      return null;
+      return _lastDuration;
     }
   }
 
@@ -941,8 +993,13 @@ class BoostedAudioPlayer {
     await stop();
     await _nativeCompleteSub?.cancel();
     _nativeCompleteSub = null;
+    await _nativePositionSub?.cancel();
+    _nativePositionSub = null;
     if (!_completeCtrl.isClosed) {
       await _completeCtrl.close();
+    }
+    if (!_positionCtrl.isClosed) {
+      await _positionCtrl.close();
     }
     final player = _player;
     _player = null;

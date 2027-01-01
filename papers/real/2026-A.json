@@ -76,7 +76,7 @@
         "replyStartSec": 98.08,
         "replyEndSec": 129.13,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "什么让你后来改变主意了呢？",
@@ -96,7 +96,7 @@
         "replyStartSec": 194.87,
         "replyEndSec": 226.77,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你爸爸同意帮助你了吗？",
@@ -117,7 +117,7 @@
         "replyStartSec": 293.1,
         "replyEndSec": 322.59,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -138,7 +138,7 @@
         "questionStartSec": 370.78,
         "questionEndSec": 375.82,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -158,7 +158,7 @@
         "questionStartSec": 399.64,
         "questionEndSec": 403.94,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -181,7 +181,7 @@
         "questionStartSec": 429.4,
         "questionEndSec": 435.44,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -203,7 +203,7 @@
         "questionStartSec": 459.88,
         "questionEndSec": 464.94,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -226,7 +226,7 @@
         "questionStartSec": 488.8,
         "questionEndSec": 492.02,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -292,10 +292,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

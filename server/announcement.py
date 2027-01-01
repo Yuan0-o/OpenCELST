@@ -72,17 +72,79 @@ def _json_response(payload: dict[str, Any], status_code: int = 200) -> JSONRespo
     )
 
 
+def _today_shanghai_str(now: dt.datetime) -> str:
+    tz = dt.timezone(dt.timedelta(hours=8))
+    return now.astimezone(tz).strftime("%Y-%m-%d")
+
+
+def _resolve_optional_user_id(request: Request) -> str | None:
+    try:
+        try:
+            from server import auth as _auth_mod
+        except ImportError:
+            import auth as _auth_mod  # type: ignore
+        tok = _auth_mod._extract_token(request)
+        if not tok:
+            return None
+        row = _auth_mod.get_store().verify_session(tok)
+        if not row:
+            return None
+        return str(row["user_id"])
+    except Exception:
+        return None
+
+
 @router.get("/api/announcement")
-def get_public_announcement():
+def get_public_announcement(request: Request):
     now = dt.datetime.now(dt.timezone.utc)
     active = get_store().get_active(now=now)
+    acked = False
+    if active and active.get("id"):
+        uid = _resolve_optional_user_id(request)
+        if uid:
+            try:
+                try:
+                    from server import auth as _auth_mod
+                except ImportError:
+                    import auth as _auth_mod  # type: ignore
+                today = _today_shanghai_str(now)
+                if _auth_mod.get_store().is_announcement_acked(uid, str(active["id"]), today):
+                    active = None
+                    acked = True
+            except Exception:
+                pass
     return _json_response(
         {
             "ok": True,
             "server_time": core.format_shanghai_iso(now),
             "announcement": active,
+            "acked": acked,
         }
     )
+
+
+@router.post("/api/announcement/ack")
+async def ack_public_announcement(request: Request):
+    uid = _resolve_optional_user_id(request)
+    if not uid:
+        raise HTTPException(status_code=401, detail="请先登录后再同步不再显示状态")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ann_id = str((body or {}).get("id") or (body or {}).get("announcement_id") or "").strip()
+    if not ann_id:
+        active = get_store().get_active(now=dt.datetime.now(dt.timezone.utc))
+        ann_id = str((active or {}).get("id") or "").strip()
+    if not ann_id:
+        return _json_response({"ok": True, "acked": False})
+    today = _today_shanghai_str(dt.datetime.now(dt.timezone.utc))
+    try:
+        from server import auth as _auth_mod
+    except ImportError:
+        import auth as _auth_mod  # type: ignore
+    _auth_mod.get_store().ack_announcement(uid, ann_id, today)
+    return _json_response({"ok": True, "acked": True, "id": ann_id, "ack_date": today})
 
 
 @router.get("/api/admin/announcement")

@@ -75,7 +75,7 @@
         "replyStartSec": 95.61,
         "replyEndSec": 131.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你的工作室主要提供什么？",
@@ -96,7 +96,7 @@
         "replyStartSec": 200.58,
         "replyEndSec": 234.91,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "工作室的生意如何？",
@@ -117,7 +117,7 @@
         "replyStartSec": 303.49,
         "replyEndSec": 331.17,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -135,7 +135,7 @@
         "questionStartSec": 375.74,
         "questionEndSec": 381.0,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -159,7 +159,7 @@
         "questionStartSec": 405.54,
         "questionEndSec": 411.14,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -178,7 +178,7 @@
         "questionStartSec": 434.3,
         "questionEndSec": 438.96,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -200,7 +200,7 @@
         "questionStartSec": 462.72,
         "questionEndSec": 467.82,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -220,7 +220,7 @@
         "questionStartSec": 492.56,
         "questionEndSec": 498.08,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -285,10 +285,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

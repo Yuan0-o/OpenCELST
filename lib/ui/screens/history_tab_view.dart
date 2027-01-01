@@ -9,8 +9,10 @@ import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
+import '../widgets/collapsible_history_list.dart';
 import '../widgets/history_charts.dart';
 import '../widgets/tab_hero_card.dart';
+import 'score_report_screen.dart';
 import 'section_training_tab_view.dart';
 
 /// Full History & Analytics tab (历史成绩):
@@ -43,6 +45,144 @@ class HistoryTabView extends StatefulWidget {
 class _HistoryTabViewState extends State<HistoryTabView> {
   static const Duration _kUndoDuration = Duration(seconds: 3);
   final Map<String, Timer> _pendingDeleteTimers = {};
+  final Map<String, Timer> _pendingArchiveTimers = {};
+  DateTimeRange? _trendRange;
+  DateTimeRange? _pieRange;
+
+  List<ExamHistoryEntry> _applyDateRange(
+    List<ExamHistoryEntry> items,
+    DateTimeRange? range,
+  ) {
+    if (range == null) return items;
+    final start = DateTime(
+      range.start.year,
+      range.start.month,
+      range.start.day,
+    );
+    final end = DateTime(
+      range.end.year,
+      range.end.month,
+      range.end.day,
+      23,
+      59,
+      59,
+      999,
+    );
+    return items
+        .where((e) => !e.createdAt.isBefore(start) && !e.createdAt.isAfter(end))
+        .toList();
+  }
+
+  Future<void> _pickDateRange({required bool forTrend}) async {
+    final current = forTrend ? _trendRange : _pieRange;
+    final now = DateTime.now();
+    var draftStart = current?.start ?? now.subtract(const Duration(days: 30));
+    var draftEnd = current?.end ?? now;
+    final result = await showDialog<({bool reset, DateTimeRange? range})>(
+      context: context,
+      builder: (ctx) {
+        final p = CelstColors.of(ctx);
+        String fmt(DateTime d) =>
+            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+        return StatefulBuilder(
+          builder: (ctx, setLocal) => CelstAlertDialog(
+            title: Text(
+              forTrend ? '趋势日期范围' : '饼图日期范围',
+              style: IosText.headline(color: p.label),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('起始日期', style: IosText.footnote(color: p.secondaryLabel)),
+                  trailing: Text(
+                    fmt(draftStart),
+                    style: IosText.subheadline(color: p.accent)
+                        .copyWith(fontFeatures: IosText.tabular),
+                  ),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: draftStart,
+                      firstDate: DateTime(2020),
+                      lastDate: draftEnd.isAfter(now) ? draftEnd : now,
+                    );
+                    if (picked != null) {
+                      setLocal(() => draftStart = picked);
+                    }
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('结束日期', style: IosText.footnote(color: p.secondaryLabel)),
+                  trailing: Text(
+                    fmt(draftEnd),
+                    style: IosText.subheadline(color: p.accent)
+                        .copyWith(fontFeatures: IosText.tabular),
+                  ),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: draftEnd,
+                      firstDate: draftStart,
+                      lastDate: now.add(const Duration(days: 365)),
+                    );
+                    if (picked != null) {
+                      setLocal(() => draftEnd = picked);
+                    }
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              CelstAlertAction(
+                label: const Text('恢复默认'),
+                onPressed: () =>
+                    Navigator.of(ctx).pop((reset: true, range: null)),
+              ),
+              CelstAlertAction(
+                label: const Text('确定'),
+                isDefault: true,
+                onPressed: () => Navigator.of(ctx).pop((
+                  reset: false,
+                  range: DateTimeRange(start: draftStart, end: draftEnd),
+                )),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (forTrend) {
+        _trendRange = result.reset ? null : result.range;
+      } else {
+        _pieRange = result.reset ? null : result.range;
+      }
+    });
+  }
+
+  void _openFullReportFromHistory(ExamHistoryEntry entry) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (reportCtx) => ScoreReportScreen(
+          paper: null,
+          record: entry.toExamRecord(),
+          volume: 1.0,
+          isHistoryDetail: true,
+          titleOverride: entry.paperTitle,
+          onHome: () => Navigator.of(reportCtx).pop(),
+          onRecordUpdated: (updated) {
+            unawaited(widget.historyStore.recordExam(updated));
+          },
+        ),
+      ),
+    );
+  }
   final Set<String> _committedRemoteDeletes = {};
   String _filterKey = 'all';
 
@@ -56,6 +196,14 @@ class _HistoryTabViewState extends State<HistoryTabView> {
     for (final id in pendingIds) {
       _committedRemoteDeletes.add(id);
       unawaited(widget.historyStore.commitRemoteDelete(id));
+    }
+    final pendingArchiveIds = _pendingArchiveTimers.keys.toList();
+    for (final timer in _pendingArchiveTimers.values) {
+      timer.cancel();
+    }
+    _pendingArchiveTimers.clear();
+    for (final id in pendingArchiveIds) {
+      unawaited(widget.historyStore.commitRemoteArchive(id, true));
     }
     super.dispose();
   }
@@ -150,8 +298,14 @@ class _HistoryTabViewState extends State<HistoryTabView> {
 
   void _archiveEntryWithUndo(ExamHistoryEntry entry) {
     final p = CelstColors.of(context);
+    _pendingArchiveTimers.remove(entry.id)?.cancel();
     triggerIosHaptic(selection: true);
-    unawaited(widget.historyStore.setArchived(entry.id, true));
+    // Archive locally right away; defer remote sync until undo expires so undone archive never hits server.
+    unawaited(widget.historyStore.setArchived(entry.id, true, syncRemote: false));
+    _pendingArchiveTimers[entry.id] = Timer(_kUndoDuration, () {
+      _pendingArchiveTimers.remove(entry.id);
+      unawaited(widget.historyStore.commitRemoteArchive(entry.id, true));
+    });
     CelstToast.show(
       context,
       '已归档「${entry.paperTitle}」',
@@ -160,8 +314,11 @@ class _HistoryTabViewState extends State<HistoryTabView> {
       duration: _kUndoDuration,
       actionLabel: '撤销',
       onAction: () {
+        _pendingArchiveTimers.remove(entry.id)?.cancel();
         triggerIosHaptic(selection: true);
-        unawaited(widget.historyStore.setArchived(entry.id, false));
+        unawaited(
+          widget.historyStore.setArchived(entry.id, false, syncRemote: false),
+        );
       },
     );
   }
@@ -286,6 +443,14 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                         overflow: TextOverflow.ellipsis,
                         style: IosText.headline(color: p.label),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: '查看详细报告',
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _openFullReportFromHistory(entry);
+                      },
+                      icon: Icon(Icons.info_outline_rounded, color: p.accent),
                     ),
                     IconButton(
                       tooltip: '删除记录',
@@ -757,12 +922,16 @@ class _HistoryTabViewState extends State<HistoryTabView> {
         final filtered = widget.historyStore.filteredBy(_activeFilter);
         final allStats = HistorySummaryStats.compute(allEntries);
         final filteredStats = HistorySummaryStats.compute(filtered);
+        final trendEntries = _applyDateRange(filtered, _trendRange);
+        final pieStats = HistorySummaryStats.compute(
+          _applyDateRange(allEntries, _pieRange),
+        );
 
         return ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
           child: SingleChildScrollView(
             controller: widget.scrollController,
-            physics: const BouncingScrollPhysics(),
+            physics: const TopClampingBouncingScrollPhysics(),
             padding: celstTabScrollPadding(context),
             child: Align(
               alignment: Alignment.topCenter,
@@ -804,24 +973,48 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                       _buildKpiGrid(p, filteredStats, desktop: desktop),
                       const SizedBox(height: 14),
                       if (desktop)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 7,
-                              child: ScoreTrendChart(entries: filtered),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              flex: 5,
-                              child: ScoreDistributionPieChart(stats: allStats),
-                            ),
-                          ],
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                flex: 7,
+                                child: ScoreTrendChart(
+                                  entries: trendEntries,
+                                  onPickDateRange: () =>
+                                      unawaited(_pickDateRange(forTrend: true)),
+                                  hasDateFilter: _trendRange != null,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                flex: 5,
+                                child: ScoreDistributionPieChart(
+                                  stats: pieStats,
+                                  onPickDateRange: () =>
+                                      unawaited(_pickDateRange(forTrend: false)),
+                                  hasDateFilter: _pieRange != null,
+                                ),
+                              ),
+                            ],
+                          ),
                         )
                       else ...[
-                        ScoreTrendChart(entries: filtered, compact: true),
+                        ScoreTrendChart(
+                          entries: trendEntries,
+                          compact: true,
+                          onPickDateRange: () =>
+                              unawaited(_pickDateRange(forTrend: true)),
+                          hasDateFilter: _trendRange != null,
+                        ),
                         const SizedBox(height: 12),
-                        ScoreDistributionPieChart(stats: allStats, compact: true),
+                        ScoreDistributionPieChart(
+                          stats: pieStats,
+                          compact: true,
+                          onPickDateRange: () =>
+                              unawaited(_pickDateRange(forTrend: false)),
+                          hasDateFilter: _pieRange != null,
+                        ),
                       ],
                       const SizedBox(height: 14),
                       SectionMasteryBars(
@@ -849,13 +1042,15 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                           ),
                         )
                       else
-                        ...filtered.map((entry) {
-                          final secColor = _sectionColor(entry.section, p);
-                          final tierColor = _tierColor(entry.tier, p);
-                          final scoreText = entry.section == ExamSection.full
-                              ? '${entry.score20.toStringAsFixed(0)}/20'
-                              : '${entry.effectiveScore.toStringAsFixed(1)}/${entry.effectiveFullScore.toStringAsFixed(0)}';
-                          return Padding(
+                        CollapsibleHistoryList(
+                          entries: filtered,
+                          itemBuilder: (entry) {
+                            final secColor = _sectionColor(entry.section, p);
+                            final tierColor = _tierColor(entry.tier, p);
+                            final scoreText = entry.section == ExamSection.full
+                                ? '${entry.score20.toStringAsFixed(0)}/20'
+                                : '${entry.effectiveScore.toStringAsFixed(1)}/${entry.effectiveFullScore.toStringAsFixed(0)}';
+                            return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
                             child: Dismissible(
                               key: ValueKey('history-entry-${entry.id}'),
@@ -1050,7 +1245,8 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                               ),
                             ),
                           );
-                        }),
+                        },
+                      ),
                     ],
                     if (widget.historyStore.lastError != null) ...[
                       const SizedBox(height: 10),

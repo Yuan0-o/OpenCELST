@@ -293,6 +293,7 @@ class FeaturedThemeConfig {
   final FeaturedFireworksConfig? fireworks;
   final FeaturedBackgroundConfig? background;
   final FeaturedParticlesConfig? particles;
+  final Map<String, dynamic>? particleSpec;
   final FeaturedThemeColors light;
   final FeaturedThemeColors dark;
 
@@ -309,6 +310,7 @@ class FeaturedThemeConfig {
     this.fireworks,
     this.background,
     this.particles,
+    this.particleSpec,
     required this.light,
     required this.dark,
   });
@@ -388,6 +390,12 @@ class FeaturedThemeConfig {
     final parsedParticles = rawParticles is Map<String, dynamic>
         ? FeaturedParticlesConfig.fromJson(rawParticles)
         : null;
+    final rawSpec = json['particleSpec'];
+    final parsedParticleSpec = rawSpec is Map<String, dynamic>
+        ? Map<String, dynamic>.from(rawSpec)
+        : (rawParticles is Map<String, dynamic> && rawParticles['shape'] != null
+            ? Map<String, dynamic>.from(rawParticles)
+            : null);
     final rawLabel = (json['label'] ?? json['short_name'] ?? json['shortName'])
         ?.toString()
         .trim();
@@ -406,6 +414,7 @@ class FeaturedThemeConfig {
       fireworks: parsedFireworks,
       background: effectiveBg,
       particles: parsedParticles,
+      particleSpec: parsedParticleSpec,
       light: lightMap is Map<String, dynamic>
           ? FeaturedThemeColors.fromJson(lightMap, newYear2027.light)
           : newYear2027.light,

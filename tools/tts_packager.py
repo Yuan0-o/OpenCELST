@@ -65,12 +65,41 @@ _EDGE_VOICE_FALLBACKS = {
 _EDGE_RETRY_BACKOFFS = (0.8, 1.5, 2.5)
 
 
+def prosody_for_sentence(text, base_rate=RATE):
+    """Subtle expressive pitch/rate variations so TTS reads naturally instead of flat."""
+    s = (text or "").strip()
+    base_pct = 0
+    if isinstance(base_rate, str) and base_rate.endswith("%"):
+        try:
+            base_pct = int(base_rate[:-1])
+        except ValueError:
+            base_pct = 0
+    if s.endswith("?"):
+        return f"{base_pct - 2:+d}%", "+4Hz"
+    if s.endswith("!"):
+        return f"{base_pct + 2:+d}%", "+3Hz"
+    words = len(s.split())
+    if words >= 18:
+        return f"{base_pct - 2:+d}%", "-1Hz"
+    if words <= 6:
+        return f"{base_pct + 1:+d}%", "+2Hz"
+    return f"{base_pct:+d}%", "+0Hz"
+
+
 async def synth(text, voice, out_path, rate=RATE, timeout=30.0):
     attempts = _EDGE_VOICE_FALLBACKS.get(voice, (voice, voice, voice))
+    eff_rate, eff_pitch = prosody_for_sentence(text, base_rate=rate)
     last_err = None
     for idx, candidate_voice in enumerate(attempts):
         try:
-            communicate = edge_tts.Communicate(text, candidate_voice, rate=rate, proxy=proxy())
+            try:
+                communicate = edge_tts.Communicate(
+                    text, candidate_voice, rate=eff_rate, pitch=eff_pitch, proxy=proxy()
+                )
+            except TypeError:
+                communicate = edge_tts.Communicate(
+                    text, candidate_voice, rate=eff_rate, proxy=proxy()
+                )
             await asyncio.wait_for(communicate.save(out_path), timeout=timeout)
             if not os.path.isfile(out_path) or os.path.getsize(out_path) <= 0:
                 raise RuntimeError("edge-tts produced empty audio")

@@ -78,7 +78,7 @@
         "replyStartSec": 95.4,
         "replyEndSec": 125.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "长颈鹿在酒店停留了多久？",
@@ -99,7 +99,7 @@
         "replyStartSec": 190.2,
         "replyEndSec": 226.61,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这趟旅行你花了多少钱？",
@@ -120,7 +120,7 @@
         "replyStartSec": 298.9,
         "replyEndSec": 327.95,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -139,7 +139,7 @@
         "questionStartSec": 377.34,
         "questionEndSec": 381.9,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -156,7 +156,7 @@
         "questionStartSec": 408.86,
         "questionEndSec": 413.0,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -176,7 +176,7 @@
         "questionStartSec": 439.76,
         "questionEndSec": 443.64,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -196,7 +196,7 @@
         "questionStartSec": 472.82,
         "questionEndSec": 479.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -219,7 +219,7 @@
         "questionStartSec": 507.72,
         "questionEndSec": 513.5,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -285,10 +285,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

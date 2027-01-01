@@ -98,7 +98,7 @@ JSON 结构（字段名必须完全一致）：
           "computerReplyAudio": "media/partB/reply1.mp3",
           "computerReplyTranscript": "45~70 词（4~5 句）自然口语回答（仅写单遍文本，严禁重复），埋设时间/地点/数字/原因等可考细节",
           "replyPlayCount": 2,
-          "replyGapMs": 5000
+          "replyGapMs": 2000
         }
       ],
       "fiveAnswers": [
@@ -110,7 +110,7 @@ JSON 结构（字段名必须完全一致）：
           "keyPoints": ["答案踩分点"],
           "references": ["简短答", "完整句参考答案"],
           "questionPlayCount": 2,
-          "questionGapMs": 5000,
+          "questionGapMs": 2000,
           "includesLeadIn": false
         }
       ]
@@ -137,9 +137,9 @@ JSON 结构（字段名必须完全一致）：
 2. 【Part B 角色扮演】：
    - 角色固定 Mary（提问方/女声）与 Tom（受访方/男声），话题必须具体鲜活（如“拍摄鱼尾照片”“舞狮”“维修咖啡馆”“老年时装模特”“古扇展览”等，避免空泛口号）。
    - 情景对话严格 85~115 词（中位数 98 词，6~8 轮自然交流，绝不冗长），dialogueLines 逐句拆分且与 dialogueTranscript 内容一致。
-   - 真实考场顺序：30s 读情景 → 3-2-1 倒计时 → 对话播 1 遍 → 三问（每题 20s 准备 → 10s 录音提问 → 电脑回答播 2 遍、两遍间隔 5s）→ 五答（每题系统引导语 + 2.7s → 电脑提问播 2 遍、两遍间隔 5s → 10s 准备 → 10s 录音作答）。
-   - threeQuestions 正好 3 题（上方 JSON 模板仅展示 1 个示例元素，实际输出时 threeQuestions 必须完整包含 3 个对象，fiveAnswers 必须完整包含 5 个对象，严禁只写 1~2 题），computerReplyAudio 依次为 media/partB/reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高；**computerReplyTranscript 仅写单遍回答文本，严禁重复写两遍**；显式填写 `"replyPlayCount": 2, "replyGapMs": 5000`。
-   - fiveAnswers 正好 5 题，questionAudio 依次为 media/partB/question1.mp3 ~ question5.mp3；全部为具体事实细节题（What/How/When/Why/Where/Who），**严格按信息出现顺序分配：第 1~2 题考初始情景对话，第 3~5 题分别考三问第 1/2/3 题的电脑回答**；每题提供 2 条参考答案（简短答 + 完整句）；**questionEn 仅写单遍纯英文问句本体，严禁包含 "Please get ready to answer the ... question." 引导语，也严禁重复写两遍**；显式填写 `"questionPlayCount": 2, "questionGapMs": 5000, "includesLeadIn": false`。
+   - 真实考场顺序：30s 读情景 → 3-2-1 倒计时 → 对话播 1 遍 → 三问（每题 20s 准备 → 10s 录音提问 → 电脑回答播 2 遍、两遍间隔 2s）→ 五答（每题 0.9s 静默缓冲后直接提问播 2 遍、两遍间隔 2s → 10s 准备 → 10s 录音作答）。
+   - threeQuestions 正好 3 题（上方 JSON 模板仅展示 1 个示例元素，实际输出时 threeQuestions 必须完整包含 3 个对象，fiveAnswers 必须完整包含 5 个对象，严禁只写 1~2 题），computerReplyAudio 依次为 media/partB/reply1.mp3 ~ reply3.mp3；每题中文提示 10~18 字；疑问句句型以 What/How/Why（约 70%）搭配 Do/Did/Is/Are（约 30%）；**第 2、3 问必须自然承接上一问电脑回答中的具体线索（链式追问）**；每题电脑回答严格 **45~70 词（4~5 句）**，信息密度高；**computerReplyTranscript 仅写单遍回答文本，严禁重复写两遍**；显式填写 `"replyPlayCount": 2, "replyGapMs": 2000`。
+   - fiveAnswers 正好 5 题，questionAudio 依次为 media/partB/question1.mp3 ~ question5.mp3；全部为具体事实细节题（What/How/When/Why/Where/Who），**严格按信息出现顺序分配：第 1~2 题考初始情景对话，第 3~5 题分别考三问第 1/2/3 题的电脑回答**；每题提供 2 条参考答案（简短答 + 完整句）；**questionEn 仅写单遍纯英文问句本体，严禁包含 "Please get ready to answer the ... question." 引导语，也严禁重复写两遍**；显式填写 `"questionPlayCount": 2, "questionGapMs": 2000, "includesLeadIn": false`。
 3. 【Part C 故事复述】：
    - 主角使用 Tom / Mary（符合广东高考传统）；第三人称过去时；词数严格 **185~210 词（中位数 198 词，约 90~100 秒）**；具备清晰“背景起因 → 意外转折 → 行动选择 → 温暖/反转结局”四段叙事弧线；禁止出现 ( ) [ ]。
    - storyHintZh 为 1 句精炼中文（25~45 字）；keywords 正好 5 个按事件时间顺序排列的中英对照；keyPoints 为 8~10 条（标准 9 条）按时间顺序排列的英文要点；sampleAnswer 130~165 词。
@@ -914,10 +914,10 @@ CANONICAL_FLOW = {
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -949,10 +949,10 @@ def normalize_standard_part_b_manifest(manifest, *, include_part_b=True):
     merged_flow["partBAskPrepSec"] = 20
     merged_flow["partBAskRecordSec"] = 10
     merged_flow["partBReplyPlayCount"] = 2
-    merged_flow["partBReplyGapMs"] = 5000
-    merged_flow["partBAnsLeadPauseMs"] = 2700
+    merged_flow["partBReplyGapMs"] = 2000
+    merged_flow["partBAnsLeadPauseMs"] = 900
     merged_flow["partBAnsPlayCount"] = 2
-    merged_flow["partBAnsGapMs"] = 5000
+    merged_flow["partBAnsGapMs"] = 2000
     merged_flow["partBAnsPrepSec"] = 10
     merged_flow["partBAnsRecordSec"] = 10
     manifest["flow"] = merged_flow
@@ -968,7 +968,7 @@ def normalize_standard_part_b_manifest(manifest, *, include_part_b=True):
             q["prepareSec"] = 20
             q["recordSec"] = 10
             q["replyPlayCount"] = 2
-            q["replyGapMs"] = 5000
+            q["replyGapMs"] = 2000
         for i, q in enumerate(pb.get("fiveAnswers") or [], 1):
             if not isinstance(q, dict):
                 continue
@@ -977,7 +977,7 @@ def normalize_standard_part_b_manifest(manifest, *, include_part_b=True):
             q["prepareSec"] = 10
             q["recordSec"] = 10
             q["questionPlayCount"] = 2
-            q["questionGapMs"] = 5000
+            q["questionGapMs"] = 2000
             q["includesLeadIn"] = False
 
 

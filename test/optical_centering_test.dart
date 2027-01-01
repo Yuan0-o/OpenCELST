@@ -98,7 +98,7 @@ void main() {
 
       final enterBtn = find.ancestor(
         of: labelFinder,
-        matching: find.byType(ElevatedButton),
+        matching: find.bySubtype<ElevatedButton>(),
       );
       expect(enterBtn, findsOneWidget);
 

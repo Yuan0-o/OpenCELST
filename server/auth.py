@@ -1516,6 +1516,7 @@ async def login(request: Request):
     except core.AuthError as exc:
         return _err(str(exc), exc.status_code, exc.extra)
 
+    store.record_user_ip_event(user_id=str(row["user_id"]), ip=ip, event_type="login")
     ban_event = store.record_user_ip_and_check_jump(
         user_id=str(row["user_id"]),
         ip=ip,
@@ -1619,6 +1620,7 @@ async def login_with_email_code(request: Request):
             RISK_ENGINE.record_login_failure(iph, acct_key)
         return _err(str(exc), exc.status_code, exc.extra)
 
+    store.record_user_ip_event(user_id=str(row["user_id"]), ip=ip, event_type="login")
     ban_event = store.record_user_ip_and_check_jump(
         user_id=str(row["user_id"]),
         ip=ip,
@@ -2050,8 +2052,11 @@ async def account_list_history(
     limit: int = Query(100, ge=1, le=200),
     user: dict[str, Any] = Depends(require_current_user),
 ):
-    items = get_store().list_exam_records(str(user["user_id"]), limit=limit)
-    return _json({"ok": True, "records": items}, cache="private, no-store")
+    uid = str(user["user_id"])
+    store = get_store()
+    items = store.list_exam_records(uid, limit=limit)
+    deleted_ids = store.list_exam_record_tombstones(uid)
+    return _json({"ok": True, "records": items, "deleted_ids": deleted_ids}, cache="private, no-store")
 
 
 @router.post("/api/account/history")
@@ -2071,10 +2076,107 @@ async def account_save_history(request: Request, user: dict[str, Any] = Depends(
 
 @router.delete("/api/account/history/{record_id}")
 async def account_delete_history(record_id: str, user: dict[str, Any] = Depends(require_current_user)):
-    deleted = get_store().delete_exam_record(str(user["user_id"]), record_id)
-    if not deleted:
-        return _err("记录不存在", 404)
+    get_store().delete_exam_record(str(user["user_id"]), record_id)
     return _json({"ok": True})
+
+
+@router.get("/api/assistant/conversations")
+async def assistant_list_conversations(
+    limit: int = Query(100, ge=1, le=200),
+    user: dict[str, Any] = Depends(require_current_user),
+):
+    items = get_store().list_assistant_conversations(str(user["user_id"]), limit=limit)
+    return _json({"ok": True, "conversations": items}, cache="private, no-store")
+
+
+@router.post("/api/assistant/conversations")
+async def assistant_upsert_conversation(
+    request: Request,
+    user: dict[str, Any] = Depends(require_current_user),
+):
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    try:
+        saved = get_store().upsert_assistant_conversation(str(user["user_id"]), payload)
+    except core.AuthError as exc:
+        return _err(str(exc), exc.status_code, exc.extra)
+    return _json({"ok": True, "conversation": saved}, cache="private, no-store")
+
+
+@router.delete("/api/assistant/conversations/{conv_id}")
+async def assistant_delete_conversation(
+    conv_id: str,
+    user: dict[str, Any] = Depends(require_current_user),
+):
+    get_store().delete_assistant_conversation(str(user["user_id"]), conv_id)
+    return _json({"ok": True})
+
+
+@router.post("/api/assistant/attachments")
+async def assistant_upload_attachment(
+    request: Request,
+    user: dict[str, Any] = Depends(require_current_user),
+):
+    import base64
+    from pathlib import Path
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _err("请求格式错误", 400)
+    if not isinstance(payload, dict):
+        return _err("请求格式错误", 400)
+    filename = str(payload.get("filename") or "attachment").strip()[:200]
+    mime_type = str(payload.get("mime_type") or "application/octet-stream").strip()[:120]
+    raw_b64 = str(payload.get("data_base64") or "").strip()
+    if not raw_b64:
+        return _err("附件内容为空", 400)
+    try:
+        data = base64.b64decode(raw_b64)
+    except Exception:
+        return _err("附件编码无效", 400)
+    if len(data) > 10 * 1024 * 1024:
+        return _err("单个附件不能超过 10MB", 413)
+    att_id = f"att-{secrets.token_hex(12)}"
+    uid = str(user["user_id"])
+    storage_dir = Path(os.environ.get("DATA_DIR", "/var/lib/opencelst")) / "assistant_attachments" / uid
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    target = storage_dir / att_id
+    target.write_bytes(data)
+    meta = get_store().register_assistant_attachment(
+        user_id=uid,
+        att_id=att_id,
+        filename=filename,
+        mime_type=mime_type,
+        size_bytes=len(data),
+        storage_key=str(target),
+    )
+    meta["url"] = f"/api/assistant/attachments/{att_id}"
+    return _json({"ok": True, "attachment": meta}, status=201, cache="private, no-store")
+
+
+@router.get("/api/assistant/attachments/{att_id}")
+async def assistant_download_attachment(
+    att_id: str,
+    user: dict[str, Any] = Depends(require_current_user),
+):
+    from pathlib import Path
+    from fastapi.responses import FileResponse
+    meta = get_store().get_assistant_attachment(str(user["user_id"]), att_id)
+    if not meta:
+        return _err("附件不存在", 404)
+    path = Path(meta["storage_key"])
+    if not path.is_file():
+        return _err("附件文件已丢失", 404)
+    return FileResponse(
+        str(path),
+        media_type=meta["mime_type"] or "application/octet-stream",
+        filename=meta["filename"] or att_id,
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 # ---------------------------------------------------------------------------

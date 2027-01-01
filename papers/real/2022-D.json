@@ -75,7 +75,7 @@
         "replyStartSec": 92.3,
         "replyEndSec": 116.31,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这些机器人具体能做什么呢？",
@@ -94,7 +94,7 @@
         "replyStartSec": 176.8,
         "replyEndSec": 203.73,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "它们能和人们交流吗？",
@@ -112,7 +112,7 @@
         "replyStartSec": 267.43,
         "replyEndSec": 292.29,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -131,7 +131,7 @@
         "questionStartSec": 340.42,
         "questionEndSec": 344.36,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -149,7 +149,7 @@
         "questionStartSec": 371.18,
         "questionEndSec": 374.64,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -172,7 +172,7 @@
         "questionStartSec": 401.8,
         "questionEndSec": 405.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -191,7 +191,7 @@
         "questionStartSec": 435.26,
         "questionEndSec": 441.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -213,7 +213,7 @@
         "questionStartSec": 469.2,
         "questionEndSec": 473.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -279,10 +279,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

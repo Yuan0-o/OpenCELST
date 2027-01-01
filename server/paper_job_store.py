@@ -276,6 +276,7 @@ class PaperJobStore:
             "message": "排队等待中，即将开始出卷...",
             "steps": steps,
             "error": None,
+            "acknowledged": False,
             "headers": {},
             "zip_path": None,
             "created_at": now,
@@ -519,6 +520,17 @@ class PaperJobStore:
             self._prune_cancelled_paper_ids_locked(now)
             return self._cancelled_paper_ids.pop(target, None) is not None
 
+    def ack_job(self, job_id: str) -> Optional[dict[str, Any]]:
+        now = time.time()
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if rec is None:
+                return None
+            rec["acknowledged"] = True
+            rec["updated_at"] = now
+            self._persist_locked()
+            return self._snapshot_locked(rec, now)
+
     def mark_cancelled(
         self,
         job_id: str,
@@ -637,6 +649,7 @@ class PaperJobStore:
                 for s in rec["steps"]
             ],
             "error": rec["error"],
+            "acknowledged": bool(rec.get("acknowledged", False)),
             "headers": dict(rec["headers"]),
             "download_ready": status == "succeeded" and bool(rec["zip_path"]),
             "download_url": (

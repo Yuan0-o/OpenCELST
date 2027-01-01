@@ -69,6 +69,9 @@ class _FakeAiPaperService extends AiPaperService {
   Future<List<Map<String, dynamic>>> listUserJobs() async => jobsResponse;
 
   @override
+  Future<void> ackJobById(String jobId) async {}
+
+  @override
   Future<CelstPaper?> downloadFinishedJobPaper(
     String jobId, {
     String? downloadUrl,

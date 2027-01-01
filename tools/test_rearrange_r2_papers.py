@@ -159,12 +159,12 @@ class RearrangeR2PapersTests(unittest.TestCase):
                     self.assertEqual(m["partB"]["dialoguePlayCount"], 1)
                     for q in m["partB"]["threeQuestions"]:
                         self.assertEqual(q["replyPlayCount"], 2)
-                        self.assertEqual(q["replyGapMs"], 5000)
+                        self.assertEqual(q["replyGapMs"], 2000)
                         self.assertEqual(q["prepareSec"], 20)
                         self.assertEqual(q["recordSec"], 10)
                     for q in m["partB"]["fiveAnswers"]:
                         self.assertEqual(q["questionPlayCount"], 2)
-                        self.assertEqual(q["questionGapMs"], 5000)
+                        self.assertEqual(q["questionGapMs"], 2000)
                         self.assertIs(q["includesLeadIn"], False)
                         self.assertEqual(q["prepareSec"], 10)
                         self.assertEqual(q["recordSec"], 10)

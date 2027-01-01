@@ -77,7 +77,7 @@
         "replyStartSec": 84.9,
         "replyEndSec": 111.53,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你来这里之前学过中文吗？",
@@ -99,7 +99,7 @@
         "replyStartSec": 174.6,
         "replyEndSec": 203.91,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你能跟我多说点你在北京的生活吗？",
@@ -121,7 +121,7 @@
         "replyStartSec": 269.6,
         "replyEndSec": 297.63,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -139,7 +139,7 @@
         "questionStartSec": 348.22,
         "questionEndSec": 351.96,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -158,7 +158,7 @@
         "questionStartSec": 379.62,
         "questionEndSec": 383.92,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -176,7 +176,7 @@
         "questionStartSec": 411.6,
         "questionEndSec": 415.86,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -194,7 +194,7 @@
         "questionStartSec": 443.64,
         "questionEndSec": 448.16,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -219,7 +219,7 @@
         "questionStartSec": 475.3,
         "questionEndSec": 479.12,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -285,10 +285,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

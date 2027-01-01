@@ -74,7 +74,7 @@
         "replyStartSec": 89.2,
         "replyEndSec": 115.41,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "村民们喜欢这些变化吗？",
@@ -94,7 +94,7 @@
         "replyStartSec": 180.3,
         "replyEndSec": 205.79,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "孩子们跟你们学画画了吗？",
@@ -114,7 +114,7 @@
         "replyStartSec": 270.1,
         "replyEndSec": 295.87,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -133,7 +133,7 @@
         "questionStartSec": 341.12,
         "questionEndSec": 344.04,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -152,7 +152,7 @@
         "questionStartSec": 371.38,
         "questionEndSec": 374.78,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -173,7 +173,7 @@
         "questionStartSec": 402.04,
         "questionEndSec": 406.0,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -193,7 +193,7 @@
         "questionStartSec": 433.0,
         "questionEndSec": 437.34,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -215,7 +215,7 @@
         "questionStartSec": 463.72,
         "questionEndSec": 467.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -281,10 +281,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

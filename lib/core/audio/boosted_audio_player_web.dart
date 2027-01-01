@@ -68,7 +68,14 @@ Future<void> configureGlobalAudioContext() async {}
 class BoostedAudioPlayer {
   final AudioPlayer _fallbackPlayer = AudioPlayer();
   final StreamController<void> _completeCtrl = StreamController<void>.broadcast();
+  final StreamController<Duration> _positionCtrl = StreamController<Duration>.broadcast();
   StreamSubscription<void>? _fallbackCompleteSub;
+  StreamSubscription<Duration>? _fallbackPositionSub;
+  Timer? _positionTicker;
+
+  bool get isPaused => _isPaused;
+  Duration? get currentDuration => _lastDuration;
+  Stream<Duration> get onPositionChanged => _positionCtrl.stream;
 
   final Map<String, web.AudioBuffer> _urlBufferCache = {};
   final Map<String, Future<web.AudioBuffer?>> _inFlightDecode = {};
@@ -143,6 +150,22 @@ class BoostedAudioPlayer {
           _completeCtrl.add(null);
         }
       });
+    });
+    _fallbackPositionSub = _fallbackPlayer.onPositionChanged.listen((pos) {
+      if (_disposed || _usingWebAudio || _positionCtrl.isClosed) return;
+      final relMs = (pos.inMilliseconds - (_segStartOffsetSec * 1000).round())
+          .clamp(0, 6000000);
+      _positionCtrl.add(Duration(milliseconds: relMs));
+    });
+    _positionTicker = Timer.periodic(const Duration(milliseconds: 120), (_) {
+      if (_disposed || _isPaused || !_usingWebAudio || !_webAudioSourceActive || _positionCtrl.isClosed) {
+        return;
+      }
+      final ctx = _sharedCtx;
+      if (ctx == null) return;
+      final elapsed = (_playedMediaSec + (ctx.currentTime - _startedCtxTime) * _playbackRate)
+          .clamp(0.0, _segDurationSec);
+      _positionCtrl.add(Duration(milliseconds: (elapsed * 1000).round()));
     });
   }
 
@@ -439,12 +462,15 @@ class BoostedAudioPlayer {
     // A new deferred start may be registered while the previous one is
     // starting; start that too instead of leaving audio deferred under
     // an unpaused exam.
+    var ranDeferred = false;
     while (!_disposed && gen == _pauseResumeGen && !_isPaused) {
       final deferred = _deferredStart;
       if (deferred == null) break;
       _deferredStart = null;
+      ranDeferred = true;
       await deferred();
     }
+    if (ranDeferred) return;
     if (_disposed || gen != _pauseResumeGen || _isPaused) return;
     if (_usingWebAudio && _activeBuffer != null) {
       if (_webAudioSourceActive) return;
@@ -756,6 +782,24 @@ class BoostedAudioPlayer {
           if (_isPaused) {
             _usingWebAudio = true;
             _suppressEndEvent = true;
+            _deferredStart = () async {
+              if (_disposed || gen != _playGen || _activeBuffer == null) return;
+              final c = _ensureContext();
+              if (c == null) return;
+              if (c.state != 'running') {
+                try {
+                  await c.resume().toDart.timeout(const Duration(milliseconds: 400));
+                } catch (_) {}
+              }
+              if (_disposed || gen != _playGen || _isPaused) return;
+              _startWebAudioBuffer(
+                ctx: c,
+                buffer: _activeBuffer!,
+                startOffsetSec: clampedStart,
+                durationSec: segDur,
+                gen: gen,
+              );
+            };
             return _lastDuration;
           }
           _startWebAudioBuffer(
@@ -985,6 +1029,24 @@ class BoostedAudioPlayer {
           if (_isPaused) {
             _usingWebAudio = true;
             _suppressEndEvent = true;
+            _deferredStart = () async {
+              if (_disposed || gen != _playGen || _activeBuffer == null) return;
+              final c = _ensureContext();
+              if (c == null) return;
+              if (c.state != 'running') {
+                try {
+                  await c.resume().toDart.timeout(const Duration(milliseconds: 400));
+                } catch (_) {}
+              }
+              if (_disposed || gen != _playGen || _isPaused) return;
+              _startWebAudioBuffer(
+                ctx: c,
+                buffer: _activeBuffer!,
+                startOffsetSec: 0.0,
+                durationSec: _segDurationSec,
+                gen: gen,
+              );
+            };
             return _lastDuration;
           }
           _startWebAudioBuffer(
@@ -1086,13 +1148,53 @@ class BoostedAudioPlayer {
     await _stopUnderlyingPlayer(keepPaused: false);
   }
 
+  Future<void> seek(Duration position) async {
+    if (_disposed) return;
+    final targetSec = (position.inMilliseconds < 0 ? 0 : position.inMilliseconds) / 1000.0;
+    if (_usingWebAudio && _activeBuffer != null) {
+      final clamped = targetSec.clamp(0.0, _segDurationSec);
+      _playedMediaSec = clamped;
+      if (!_positionCtrl.isClosed) {
+        _positionCtrl.add(Duration(milliseconds: (clamped * 1000).round()));
+      }
+      if (!_isPaused) {
+        final ctx = _ensureContext();
+        if (ctx != null && ctx.state == 'running') {
+          final remaining = (_segDurationSec - clamped).clamp(0.02, _segDurationSec);
+          _disconnectNodes();
+          _startWebAudioBuffer(
+            ctx: ctx,
+            buffer: _activeBuffer!,
+            startOffsetSec: _segStartOffsetSec + clamped,
+            durationSec: remaining,
+            gen: _playGen,
+            volumeOverride: _activeVolumeOverride,
+          );
+        }
+      }
+      return;
+    }
+    try {
+      await _fallbackPlayer.seek(Duration(milliseconds: (_segStartOffsetSec * 1000).round() + position.inMilliseconds));
+    } catch (_) {}
+    if (!_positionCtrl.isClosed) {
+      _positionCtrl.add(position);
+    }
+  }
+
   Future<void> dispose() async {
     _disposed = true;
     _deferredStart = null;
+    _positionTicker?.cancel();
+    _positionTicker = null;
     await stop();
     await _fallbackCompleteSub?.cancel();
+    await _fallbackPositionSub?.cancel();
     if (!_completeCtrl.isClosed) {
       await _completeCtrl.close();
+    }
+    if (!_positionCtrl.isClosed) {
+      await _positionCtrl.close();
     }
     try {
       await _fallbackPlayer.dispose();

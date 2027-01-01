@@ -822,14 +822,45 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  Future<T> _retryTransientGet<T>(
+    Future<T> Function() fn, {
+    int attempts = 3,
+    Duration? perAttemptTimeout,
+  }) async {
+    Object? lastErr;
+    for (var i = 0; i < attempts; i++) {
+      try {
+        final fut = fn();
+        return perAttemptTimeout != null
+            ? await fut.timeout(perAttemptTimeout)
+            : await fut;
+      } catch (e) {
+        lastErr = e;
+        if (e is AuthApiException && e.statusCode >= 400 && e.statusCode < 500) {
+          rethrow;
+        }
+        if (_disposed) rethrow;
+        if (i + 1 < attempts) {
+          await Future<void>.delayed(Duration(milliseconds: 350 * (i + 1)));
+          if (_disposed) rethrow;
+        }
+      }
+    }
+    throw lastErr!;
+  }
+
   Future<GraphicCaptchaChallenge> fetchGraphicCaptcha({
     required bool isDark,
   }) async {
-    final data = await _request(
-      'GET',
-      '/api/auth/captcha',
-      query: {'theme': isDark ? 'dark' : 'light'},
-      authFailureLogsOut: false,
+    final data = await _retryTransientGet(
+      () => _request(
+        'GET',
+        '/api/auth/captcha',
+        query: {'theme': isDark ? 'dark' : 'light'},
+        authFailureLogsOut: false,
+      ),
+      attempts: 3,
+      perAttemptTimeout: const Duration(seconds: 8),
     );
     return GraphicCaptchaChallenge.fromJson(data);
   }
@@ -837,11 +868,15 @@ class AuthController extends ChangeNotifier {
   Future<HumanVerifyChallenge> fetchHumanVerifyChallenge({
     required String purpose,
   }) async {
-    final data = await _request(
-      'GET',
-      '/api/auth/human-verify/challenge',
-      query: {'purpose': purpose},
-      authFailureLogsOut: false,
+    final data = await _retryTransientGet(
+      () => _request(
+        'GET',
+        '/api/auth/human-verify/challenge',
+        query: {'purpose': purpose},
+        authFailureLogsOut: false,
+      ),
+      attempts: 3,
+      perAttemptTimeout: const Duration(seconds: 8),
     );
     final ch = HumanVerifyChallenge.maybeFromJson(data);
     if (ch == null) {
@@ -873,11 +908,15 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<AuthRiskStatus> fetchRiskStatus({String scene = 'login'}) async {
-    final data = await _request(
-      'GET',
-      '/api/auth/risk-status',
-      query: {'scene': scene},
-      authFailureLogsOut: false,
+    final data = await _retryTransientGet(
+      () => _request(
+        'GET',
+        '/api/auth/risk-status',
+        query: {'scene': scene},
+        authFailureLogsOut: false,
+      ),
+      attempts: 2,
+      perAttemptTimeout: const Duration(seconds: 6),
     );
     return AuthRiskStatus.fromJson(data);
   }
@@ -1637,19 +1676,33 @@ class AuthController extends ChangeNotifier {
 
   // ---- 用户隔离历史成绩 ----
 
-  Future<List<Map<String, dynamic>>> fetchExamHistory({int limit = 200}) async {
-    if (!isAuthenticated) return const [];
+  Future<({List<Map<String, dynamic>> records, List<String> deletedIds})>
+      fetchExamHistoryBundle({int limit = 200}) async {
+    if (!isAuthenticated) {
+      return (records: const <Map<String, dynamic>>[], deletedIds: const <String>[]);
+    }
     final data = await _request(
       'GET',
       '/api/account/history',
       query: {'limit': '$limit'},
     );
     final raw = data['records'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
+    final records = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : const <Map<String, dynamic>>[];
+    final rawDel = data['deleted_ids'];
+    final deletedIds = rawDel is List
+        ? rawDel.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+        : const <String>[];
+    return (records: records, deletedIds: deletedIds);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchExamHistory({int limit = 200}) async {
+    final bundle = await fetchExamHistoryBundle(limit: limit);
+    return bundle.records;
   }
 
   Future<bool> saveExamHistoryPayload(Map<String, dynamic> payload) async {

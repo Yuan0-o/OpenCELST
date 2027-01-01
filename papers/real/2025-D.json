@@ -75,7 +75,7 @@
         "replyStartSec": 91.1,
         "replyEndSec": 120.51,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "跟年轻人一起训练她感觉如何？",
@@ -96,7 +96,7 @@
         "replyStartSec": 186.2,
         "replyEndSec": 218.75,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "她的学员也是老年人吗？",
@@ -118,7 +118,7 @@
         "replyStartSec": 287.4,
         "replyEndSec": 313.67,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -137,7 +137,7 @@
         "questionStartSec": 361.26,
         "questionEndSec": 365.3,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -160,7 +160,7 @@
         "questionStartSec": 394.16,
         "questionEndSec": 399.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -185,7 +185,7 @@
         "questionStartSec": 427.84,
         "questionEndSec": 432.84,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -207,7 +207,7 @@
         "questionStartSec": 461.3,
         "questionEndSec": 466.72,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -227,7 +227,7 @@
         "questionStartSec": 494.72,
         "questionEndSec": 499.6,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -293,10 +293,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

@@ -79,7 +79,7 @@
         "replyStartSec": 84.8,
         "replyEndSec": 106.83,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "为什么你想当学生会主席？",
@@ -101,7 +101,7 @@
         "replyStartSec": 165.7,
         "replyEndSec": 186.31,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你打算如何改进学生会的工作？",
@@ -124,7 +124,7 @@
         "replyStartSec": 243.4,
         "replyEndSec": 259.71,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -144,7 +144,7 @@
         "questionStartSec": 297.84,
         "questionEndSec": 302.72,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -162,7 +162,7 @@
         "questionStartSec": 330.72,
         "questionEndSec": 335.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -181,7 +181,7 @@
         "questionStartSec": 363.78,
         "questionEndSec": 369.08,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -198,7 +198,7 @@
         "questionStartSec": 397.34,
         "questionEndSec": 402.34,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -219,7 +219,7 @@
         "questionStartSec": 431.88,
         "questionEndSec": 438.32,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -285,10 +285,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

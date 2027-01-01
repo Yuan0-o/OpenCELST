@@ -146,6 +146,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   bool _micPermissionTriggered = false;
   int _lastSeenSessionGen = -1;
   HomeTab _returnTab = HomeTab.home;
+  ExamSection? _returnSectionDetail;
   late final CelstEvaluator _evaluator = CelstEvaluator(
     _keyPool,
     openAiClientProvider: () {
@@ -257,6 +258,11 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     );
     _queueDeferredStartupWork(GlyphGuard.scheduleIdlePreload);
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
+    _announcementService.setAuthTokenProvider(() => _authController.activeToken);
+    _assistantStore.attachCloudSync(
+      apiBaseUrlProvider: () => _authController.apiBaseUrl,
+      authTokenProvider: () => _authController.activeToken,
+    );
     _aiPaperService.setUnauthorizedHandler(
       _authController.handleUnauthorizedResponse,
     );
@@ -893,6 +899,8 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _backgroundJobManager.onJobSettled = null;
     if (_ownsBackgroundJobManager) {
       _backgroundJobManager.dispose();
+    } else {
+      _backgroundJobManager.stopWatching();
     }
     _assistantController.dispose();
     _assistantStore.dispose();
@@ -1066,12 +1074,16 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 initialTab: shouldOpenIssue ? HomeTab.account : _returnTab,
                 openIssueOnStart: shouldOpenIssue,
                 initialIssueTicket: shouldOpenIssue ? _deepLink.ticket : null,
+                initialSectionDetail: _returnSectionDetail,
+                onTrackReturnSection: (sec) => _returnSectionDetail = sec,
                 onTrackReturnTab: (tab) => _returnTab = tab,
                 onEnterExamDirect: (cfg) async {
                   // Keep SectionTrainingDetailPage visible with its spinner until
                   // exam-start confirmation succeeds; only pop and switch on ok.
                   final ok = await _consumeExamStartOrPrompt(cfg.paper);
                   if (ok && mounted) {
+                    _returnSectionDetail =
+                        cfg.section.isSectionTraining ? cfg.section : null;
                     _activeConfig = cfg;
                     _navigatorKey.currentState?.popUntil((r) => r.isFirst);
                     setState(() => _route = _AppRoute.exam);
@@ -1083,6 +1095,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                     unawaited(
                       _consumeExamStartOrPrompt(cfg.paper).then((ok) {
                         if (ok && mounted) {
+                          _returnSectionDetail = cfg.section;
                           _activeConfig = cfg;
                           _navigatorKey.currentState?.popUntil((r) => r.isFirst);
                           setState(() => _route = _AppRoute.exam);
@@ -1092,6 +1105,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                     return;
                   }
                   _returnTab = HomeTab.home;
+                  _returnSectionDetail = null;
                   _navigatorKey.currentState?.popUntil((r) => r.isFirst);
                   setState(() {
                     _activeConfig = cfg;

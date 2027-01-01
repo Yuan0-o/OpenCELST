@@ -3434,10 +3434,10 @@ Welcome to CELST.
         'flow': {
           'partAPrepSec': 60,
           'partBReplyPlayCount': 2,
-          'partBReplyGapMs': 5000,
-          'partBAnsLeadPauseMs': 2700,
+          'partBReplyGapMs': 2000,
+          'partBAnsLeadPauseMs': 900,
           'partBAnsPlayCount': 2,
-          'partBAnsGapMs': 5000,
+          'partBAnsGapMs': 2000,
           'partCInterPlayGapSec': 5,
         },
         'prompts': {
@@ -3509,8 +3509,8 @@ Welcome to CELST.
       expect(imported.partA.modelAudio, isEmpty);
       expect(imported.partA.subtitles.length, 1);
       expect(imported.prompts['partA_prep'], 'media/prompts/partA_prep.mp3');
-      expect(imported.flow.partBReplyGapMs, 5000);
-      expect(imported.effectiveReplyGapMs(imported.partB.threeQuestions.first), 5000);
+      expect(imported.flow.partBReplyGapMs, 2000);
+      expect(imported.effectiveReplyGapMs(imported.partB.threeQuestions.first), 2000);
       expect(
         imported.effectiveReplyGapMs(
           const RolePlayAskItem(
@@ -3520,7 +3520,7 @@ Welcome to CELST.
             replyGapMs: 2700,
           ),
         ),
-        5000,
+        2000,
       );
 
       final reExportedBytes = PaperRepository.exportToZipBytes(imported);
@@ -3541,7 +3541,7 @@ Welcome to CELST.
             replyGapMs: 0,
           ),
         ),
-        5000,
+        2000,
       );
       expect(
         imported.effectiveReplyGapMs(
@@ -3556,11 +3556,11 @@ Welcome to CELST.
       );
       expect(imported.partB.dialoguePlayCount, 1);
       expect(imported.flow.partBAnsPlayCount, 2);
-      expect(imported.flow.partBAnsGapMs, 5000);
+      expect(imported.flow.partBAnsGapMs, 2000);
       expect(imported.effectiveReplyPlayCount(imported.partB.threeQuestions.first), 2);
       expect(imported.effectiveQuestionIncludesLeadIn(imported.partB.fiveAnswers.first), isFalse);
       expect(imported.effectiveQuestionPlayCount(imported.partB.fiveAnswers.first), 2);
-      expect(imported.effectiveQuestionGapMs(imported.partB.fiveAnswers.first), 5000);
+      expect(imported.effectiveQuestionGapMs(imported.partB.fiveAnswers.first), 2000);
       expect(
         imported.effectiveQuestionGapMs(
           const RolePlayAnswerItem(
@@ -3569,7 +3569,7 @@ Welcome to CELST.
             questionGapMs: 2700,
           ),
         ),
-        5000,
+        2000,
       );
       expect(
         imported.effectiveQuestionGapMs(
@@ -3579,7 +3579,7 @@ Welcome to CELST.
             questionGapMs: 0,
           ),
         ),
-        5000,
+        2000,
       );
       expect(
         imported.effectiveQuestionGapMs(
@@ -3598,8 +3598,8 @@ Welcome to CELST.
         ..['flow'] = {
           'partAPrepSec': 60,
           'partBReplyPlayCount': 2,
-          'partBReplyGapMs': 5000,
-          'partBAnsLeadPauseMs': 2700,
+          'partBReplyGapMs': 2000,
+          'partBAnsLeadPauseMs': 900,
           'partBAnsPlayCount': 1,
           'partCInterPlayGapSec': 5,
         }
@@ -3619,19 +3619,19 @@ Welcome to CELST.
         audioAssets: imported.audioAssets,
       );
       expect(legacyPaper.effectiveQuestionPlayCount(legacyPaper.partB.fiveAnswers.first), 2);
-      expect(legacyPaper.effectiveQuestionGapMs(legacyPaper.partB.fiveAnswers.first), 5000);
+      expect(legacyPaper.effectiveQuestionGapMs(legacyPaper.partB.fiveAnswers.first), 2000);
 
-      // Split real paper plays both reply and question 2x with 5s gap and uses built-in lead-in
+      // Split real paper plays both reply and question 2x with 2s gap and uses built-in lead-in
       final realJson = jsonDecode(File('papers/real/2023-A.json').readAsStringSync()) as Map<String, dynamic>;
       final realPaper = CelstPaper.fromJson(realJson);
       final realReply = realPaper.partB.threeQuestions.first;
       final realQ = realPaper.partB.fiveAnswers.first;
       expect(realPaper.effectiveReplyPlayCount(realReply), 2);
-      expect(realPaper.effectiveReplyGapMs(realReply), 5000);
+      expect(realPaper.effectiveReplyGapMs(realReply), 2000);
       expect(realReply.replyEndSec! - realReply.replyStartSec!, inInclusiveRange(10.0, 42.0));
       expect(realPaper.effectiveQuestionIncludesLeadIn(realQ), isFalse);
       expect(realPaper.effectiveQuestionPlayCount(realQ), 2);
-      expect(realPaper.effectiveQuestionGapMs(realQ), 5000);
+      expect(realPaper.effectiveQuestionGapMs(realQ), 2000);
       expect(realQ.questionEndSec! - realQ.questionStartSec!, inInclusiveRange(1.2, 7.5));
 
       // Regression: previously clipped Five Answers tails preserve trailing speech + pad
@@ -5382,12 +5382,12 @@ Welcome to CELST.
       SharedPreferences.setMockInitialValues({});
       expect(
         await AppUpdateChannelStore.load(defaultChannel: 'stable'),
-        kReleaseChannelPreview,
+        kReleaseChannelStable,
       );
       await AppUpdateChannelStore.save('alpha');
       expect(
         await AppUpdateChannelStore.load(defaultChannel: 'stable'),
-        kReleaseChannelPreview,
+        kReleaseChannelStable,
       );
       await AppUpdateChannelStore.save('stable');
       expect(
@@ -5881,7 +5881,7 @@ Welcome to CELST.
 
       final jobs = await svc.listUserJobs();
       await Future<void>.delayed(Duration.zero);
-      expect(jobs, isEmpty);
+      expect(jobs, isNull);
       expect(auth.isAuthenticated, isFalse);
       expect(
         auth.consumePendingSessionInvalidNotice().code,

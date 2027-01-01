@@ -79,23 +79,23 @@ class PendingUpdatePackage {
   }
 }
 
-/// Single-channel preview update store (`preview` only).
-/// Legacy saved `stable` values are intentionally normalized to `preview`.
+/// Persists the active release channel strictly isolated per build channel
+/// (`stable` stays `stable`; `preview` stays `preview`).
 class AppUpdateChannelStore {
   static const String prefsKey = 'app_update_channel_v1';
 
   const AppUpdateChannelStore._();
 
   static Future<String> load({
-    String defaultChannel = kReleaseChannelPreview,
+    String defaultChannel = kAppReleaseChannel,
   }) async {
-    return kReleaseChannelPreview;
+    return normalizeReleaseChannel(defaultChannel);
   }
 
   static Future<void> save(String channel) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(prefsKey, kReleaseChannelPreview);
+      await prefs.setString(prefsKey, normalizeReleaseChannel(channel));
     } catch (_) {}
   }
 }

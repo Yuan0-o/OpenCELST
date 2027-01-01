@@ -29,15 +29,14 @@ Future<bool> showExamExitConfirmDialog(
           ),
           actions: [
             CelstAlertAction(
+              label: const Text('退出考试'),
+              isDestructive: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+            CelstAlertAction(
               label: Text(isGrading ? '继续等待' : '继续考试'),
               isDefault: true,
               onPressed: () => Navigator.of(ctx).pop(false),
-            ),
-            CelstAlertAction(
-              label: const Text('退出考试'),
-              isDestructive: true,
-              isDefault: true,
-              onPressed: () => Navigator.of(ctx).pop(true),
             ),
           ],
         );

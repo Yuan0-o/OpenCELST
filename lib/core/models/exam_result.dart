@@ -188,6 +188,7 @@ class ExamRecord {
     PartAResult? partA,
     List<OpenQuestionResult>? partBQuestions,
     OpenQuestionResult? partC,
+    ExamRecordingBundle? recordingBundle,
   }) {
     return ExamRecord(
       id: id,
@@ -204,7 +205,7 @@ class ExamRecord {
       partA: partA ?? this.partA,
       partBQuestions: partBQuestions ?? this.partBQuestions,
       partC: partC ?? this.partC,
-      recordingBundle: recordingBundle,
+      recordingBundle: recordingBundle ?? this.recordingBundle,
     );
   }
 

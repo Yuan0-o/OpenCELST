@@ -776,7 +776,12 @@ void main() {
     expect(find.text('播放完毕'), findsOneWidget);
 
     // 3. Recording phase: auto-pause pauses recorder and freezes countdown
-    await tester.tap(find.widgetWithText(ElevatedButton, '开始录音'));
+    await tester.tap(
+      find.ancestor(
+        of: find.text('开始录音'),
+        matching: find.bySubtype<ElevatedButton>(),
+      ),
+    );
     await tester.pump();
     expect(fakeRecorder.startCalls, 1);
     expect(find.text('正在录音'), findsOneWidget);

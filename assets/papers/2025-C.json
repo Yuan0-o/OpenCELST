@@ -75,7 +75,7 @@
         "replyStartSec": 92.9,
         "replyEndSec": 116.41,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你是如何准备这次旅行的？",
@@ -99,7 +99,7 @@
         "replyStartSec": 175.7,
         "replyEndSec": 198.69,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你怎样与不同国家的人沟通？",
@@ -121,7 +121,7 @@
         "replyStartSec": 258.2,
         "replyEndSec": 285.99,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -144,7 +144,7 @@
         "questionStartSec": 334.46,
         "questionEndSec": 338.24,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -166,7 +166,7 @@
         "questionStartSec": 366.08,
         "questionEndSec": 370.5,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -187,7 +187,7 @@
         "questionStartSec": 399.96,
         "questionEndSec": 405.82,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -207,7 +207,7 @@
         "questionStartSec": 433.62,
         "questionEndSec": 437.74,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -233,7 +233,7 @@
         "questionStartSec": 466.32,
         "questionEndSec": 471.78,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -299,10 +299,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

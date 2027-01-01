@@ -52,10 +52,10 @@ my-paper.zip
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -177,10 +177,10 @@ my-paper.zip
 | `partBAskPrepSec` | `20` | Part B 三问每题准备时间（秒） |
 | `partBAskRecordSec` | `10` | Part B 三问每题录音时间（秒） |
 | `partBReplyPlayCount` | `2` | Part B 三问电脑回答播放遍数（1 或 2） |
-| `partBReplyGapMs` | `5000` | Part B 三问电脑回答两遍间隔（毫秒） |
-| `partBAnsLeadPauseMs` | `2700` | Part B 五答引导语后至问题开始停顿（毫秒） |
+| `partBReplyGapMs` | `2000` | Part B 三问电脑回答两遍间隔（毫秒） |
+| `partBAnsLeadPauseMs` | `900` | Part B 五答提问前静默缓冲（毫秒） |
 | `partBAnsPlayCount` | `2` | Part B 五答电脑问题播放遍数（1 或 2） |
-| `partBAnsGapMs` | `5000` | Part B 五答电脑问题两遍间隔（毫秒） |
+| `partBAnsGapMs` | `2000` | Part B 五答电脑问题两遍间隔（毫秒） |
 | `partBAnsPrepSec` | `10` | Part B 五答每题准备时间（秒） |
 | `partBAnsRecordSec` | `10` | Part B 五答每题录音时间（秒） |
 | `partCSynopsisReadSec` | `15` | Part C 看梗概与关键词时间（秒） |
@@ -241,7 +241,7 @@ my-paper.zip
 2. **倒计时**：3-2-1 红色大数字（`partBCountdownSec: 3`）
 3. **双人对话**：播放 **1 遍**（`dialoguePlayCount: 1`）
 4. **三问说明** → **三问 × 3**：每题准备 **20 秒** → "滴"声后录音提问 **10 秒** → 电脑回答 **第 1 遍** → 间隔 **5 秒**（`replyGapMs: 5000`）→ 电脑回答 **第 2 遍**（`replyPlayCount: 2`）
-5. **五答说明** → **五答 × 5**：每题先播内置系统引导语（`Please get ready to answer the X question.`）→ 停顿 **2.7 秒**（`partBAnsLeadPauseMs: 2700`）→ 电脑提问 **第 1 遍** → 间隔 **5 秒**（`questionGapMs: 5000`）→ 电脑提问 **第 2 遍**（`questionPlayCount: 2`）→ 准备 **10 秒** → "滴"声后录音作答 **10 秒**
+5. **五答说明** → **五答 × 5**：每题先进入准备回答页面静默缓冲 **0.9 秒**（`partBAnsLeadPauseMs: 900`，不播引导语、不显示倒计时）→ 电脑提问 **第 1 遍** → 间隔 **2 秒**（`questionGapMs: 2000`）→ 电脑提问 **第 2 遍**（`questionPlayCount: 2`）→ 准备 **10 秒** → "滴"声后录音作答 **10 秒**
 
 ### 7.2 单遍音频源契约（禁止预拼重复/引导语）
 

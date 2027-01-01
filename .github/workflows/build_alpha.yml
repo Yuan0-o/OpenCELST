@@ -1,0 +1,28 @@
+name: Build Alpha (Preview Release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Alpha version (manual input, e.g. 1.0.1-alpha; does NOT bump repo version)'
+        required: true
+        default: '1.0.1-alpha'
+        type: string
+      skip_apple:
+        description: 'Skip iOS/MacOS build (only during runner outage)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  run-alpha:
+    uses: ./.github/workflows/build_release.yml
+    with:
+      channel: preview
+      version: ${{ inputs.version }}
+      skip_apple: ${{ inputs.skip_apple }}
+    secrets: inherit

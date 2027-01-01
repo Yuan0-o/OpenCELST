@@ -72,6 +72,20 @@ class AnnouncementService {
   final Future<SharedPreferences> Function() _prefsProvider;
   final DateTime Function() _nowProvider;
   final Map<String, String> _sessionDismissedDayByKey = <String, String>{};
+  String? Function()? _authTokenProvider;
+  String _lastApiBaseUrl = '';
+
+  void setAuthTokenProvider(String? Function() provider) {
+    _authTokenProvider = provider;
+  }
+
+  Map<String, String> _authHeaders({bool jsonBody = false}) {
+    final tok = _authTokenProvider?.call()?.trim() ?? '';
+    return <String, String>{
+      if (jsonBody) 'Content-Type': 'application/json',
+      if (tok.isNotEmpty) 'Authorization': 'Bearer $tok',
+    };
+  }
 
   AnnouncementService({
     http.Client? httpClient,
@@ -117,13 +131,16 @@ class AnnouncementService {
   Future<ServerAnnouncement?> fetchActiveAnnouncement(String apiBaseUrl) async {
     final base = apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) return null;
+    _lastApiBaseUrl = base;
     final uri = Uri.tryParse('$base/api/announcement');
     if (uri == null) return null;
 
     final ownsClient = _httpClient == null;
     final client = _httpClient ?? http.Client();
     try {
-      final resp = await client.get(uri).timeout(const Duration(seconds: 8));
+      final resp = await client
+          .get(uri, headers: _authHeaders())
+          .timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return null;
       final decoded = jsonDecode(resp.body);
       if (decoded is! Map<String, dynamic>) return null;
@@ -180,6 +197,27 @@ class AnnouncementService {
       }
       await prefs.setString(hiddenTodayPrefsKey, jsonEncode(existing));
     } catch (_) {}
+    final base = _lastApiBaseUrl;
+    final tok = _authTokenProvider?.call()?.trim() ?? '';
+    if (base.isNotEmpty && tok.isNotEmpty) {
+      final uri = Uri.tryParse('$base/api/announcement/ack');
+      if (uri != null) {
+        final ownsClient = _httpClient == null;
+        final client = _httpClient ?? http.Client();
+        try {
+          await client
+              .post(
+                uri,
+                headers: _authHeaders(jsonBody: true),
+                body: jsonEncode(<String, String>{'id': cleanKey}),
+              )
+              .timeout(const Duration(seconds: 8));
+        } catch (_) {
+        } finally {
+          if (ownsClient) client.close();
+        }
+      }
+    }
   }
 
   Future<bool> shouldSuppress(String ackKey) async {

@@ -22,6 +22,7 @@ import 'package:opencelst/core/papers/paper_repository.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/main.dart' show OpenCelstApp;
+import 'package:opencelst/ui/ios/desktop_sidebar_nav.dart';
 import 'package:opencelst/ui/ios/glass_button.dart';
 import 'package:opencelst/ui/ios/glass_surface.dart';
 import 'package:opencelst/ui/screens/about_screen.dart';
@@ -196,7 +197,12 @@ void main() {
         findsOneWidget,
       );
       // Stretched "再听一次" button matches the width of "开始录音".
-      final startBtnRect = tester.getRect(find.widgetWithText(ElevatedButton, '开始录音'));
+      final startBtnRect = tester.getRect(
+        find.ancestor(
+          of: find.text('开始录音'),
+          matching: find.bySubtype<ElevatedButton>(),
+        ),
+      );
       final replayBtnRect = tester.getRect(find.widgetWithText(OutlinedButton, '再听一次'));
       expect((replayBtnRect.width - startBtnRect.width).abs(), lessThanOrEqualTo(1.0));
       expect((replayBtnRect.height - startBtnRect.height).abs(), lessThanOrEqualTo(1.0));
@@ -265,7 +271,7 @@ void main() {
       (
         ExamInitialStage.partBIntro,
         'PART B Role Play',
-        'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions. Now please listen to the speaker.',
+        'In this part, you are required to act as a role and complete three communicative tasks: listen to a speaker, ask the speaker three questions and then answer five questions.',
       ),
       (
         ExamInitialStage.partCIntro,
@@ -1255,7 +1261,8 @@ void main() {
           .top,
       greaterThanOrEqualTo(48),
     );
-    expect(tester.getRect(find.text('我的录音')).bottom, lessThanOrEqualTo(844 - 34));
+    expect(tester.getRect(find.text('重考')).bottom, lessThanOrEqualTo(844 - 34));
+    expect(tester.getRect(find.text('首页')).bottom, lessThanOrEqualTo(844 - 34));
   });
 
   testWidgets('Landscape notched device keeps top/bottom chrome clear of cutouts',
@@ -1283,15 +1290,12 @@ void main() {
     final startBtnRect = tester.getRect(find.text('进入考试'));
     expect(startBtnRect.bottom, lessThanOrEqualTo(390 - 21));
     expect(startBtnRect.right, lessThanOrEqualTo(844 - 48));
-    final landscapeNavPill = find.descendant(
-      of: find.byType(FloatingGlassNavBar),
-      matching: find.byType(BackdropFilter),
-    );
-    expect(landscapeNavPill, findsOneWidget);
-    final landscapeNavRect = tester.getRect(landscapeNavPill);
-    expect(landscapeNavRect.left, greaterThanOrEqualTo(48));
-    expect(landscapeNavRect.right, lessThanOrEqualTo(844 - 48));
-    expect(landscapeNavRect.bottom, closeTo(390 - (21 + 16) * 1.15, 0.5));
+    final sidebar = find.byType(DesktopSidebarNav);
+    expect(sidebar, findsOneWidget);
+    final sidebarRect = tester.getRect(sidebar);
+    expect(sidebarRect.left, greaterThanOrEqualTo(0));
+    expect(sidebarRect.width, closeTo(DesktopSidebarNav.collapsedWidth, 0.5));
+    expect(homeHeroRect.left, greaterThanOrEqualTo(sidebarRect.right));
 
     // ExamFlowScreen (partA)
     final paper = buildTestPaper();
@@ -1570,14 +1574,14 @@ void main() {
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('请准备再听一遍'), findsOneWidget);
-    expect(find.text('00:05'), findsOneWidget);
+    expect(find.text('00:02'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('计算机回答（第 2 遍）'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Part B 5-answers plays lead-in, 2.7s pause, 2x question with 5s gap, 10s prep, 10s record',
+  testWidgets('Part B 5-answers skips lead-in audio, pauses 0.9s, plays 2x question with 2s gap, 10s prep, 10s record',
       (tester) async {
     await setViewport(tester, const Size(360, 640));
     final paper = buildTestPaper();
@@ -1604,10 +1608,8 @@ void main() {
     await tester.pump();
     expect(find.text('现在请准备回答第1个问题。'), findsOneWidget);
     expect(find.text('Please get ready to answer the first question.'), findsOneWidget);
-    expect(find.text('听语音（引导语）'), findsOneWidget);
-    // bAnsLead -> bAnsLeadGap -> bAnsListen1 -> bAnsListenGap (00:05) -> bAnsListen2 -> bAnsPrep (00:10) -> bAnsRecord
-    await tester.tap(find.byIcon(Icons.skip_next_rounded));
-    await tester.pump();
+    expect(find.text('听语音（引导语）'), findsNothing);
+    // Five answers enters 0.9s silent bAnsLeadGap directly -> bAnsListen1 -> bAnsListenGap (00:02) -> bAnsListen2 -> bAnsPrep (00:10) -> bAnsRecord
     expect(find.text('五答 1/5 · 即将提问'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
@@ -1616,7 +1618,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('请准备再听一遍'), findsOneWidget);
-    expect(find.text('00:05'), findsOneWidget);
+    expect(find.text('00:02'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.skip_next_rounded));
     await tester.pump();
     expect(find.text('听语音（计算机提问 · 第 2 遍）'), findsOneWidget);
@@ -1730,12 +1732,27 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
 
-      final nav = find.byType(FloatingGlassNavBar);
+      final isDesktop = size.width >= 720 && size.width > size.height;
+      final nav = isDesktop
+          ? find.byType(DesktopSidebarNav)
+          : find.byType(FloatingGlassNavBar);
       expect(nav, findsOneWidget);
       expect(
         find.descendant(of: nav, matching: find.byType(BackdropFilter)),
         findsOneWidget,
       );
+      if (isDesktop) {
+        expect(
+          tester.getSize(nav).width,
+          closeTo(DesktopSidebarNav.collapsedWidth, 0.5),
+        );
+        await tester.tap(find.byKey(DesktopSidebarNav.toggleButtonKey));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(nav).width,
+          closeTo(DesktopSidebarNav.expandedWidth, 0.5),
+        );
+      }
       for (final label in const ['首页', '历史成绩', 'Aure', '账号']) {
         expect(
           find.descendant(of: nav, matching: find.text(label)),
@@ -2013,12 +2030,16 @@ void main() {
         ),
       );
       await tester.pump();
+      final isDesktopHome =
+          spec.size.width >= 720 && spec.size.width > spec.size.height;
       for (final tabLabel in const ['首页', '历史成绩', 'Aure', '账号']) {
         await tester.tap(
-          find.descendant(
-            of: find.byType(FloatingGlassNavBar),
-            matching: find.text(tabLabel),
-          ),
+          isDesktopHome
+              ? find.byKey(Key('desktop-sidebar-item-$tabLabel'))
+              : find.descendant(
+                  of: find.byType(FloatingGlassNavBar),
+                  matching: find.text(tabLabel),
+                ),
         );
         await tester.pump(const Duration(milliseconds: 250));
         expect(tester.takeException(), isNull);
@@ -2140,7 +2161,10 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull, reason: c.label);
 
-      final nav = find.byType(FloatingGlassNavBar);
+      final isDesktop = c.size.width >= 720 && c.size.width > c.size.height;
+      final nav = isDesktop
+          ? find.byType(DesktopSidebarNav)
+          : find.byType(FloatingGlassNavBar);
       expect(nav, findsOneWidget, reason: c.label);
 
       final backdrop = find.descendant(
@@ -2155,17 +2179,39 @@ void main() {
       expect(pillRect.left, greaterThanOrEqualTo(0), reason: c.label);
       expect(pillRect.right, lessThanOrEqualTo(c.size.width), reason: c.label);
       expect(pillRect.bottom, lessThanOrEqualTo(c.size.height), reason: c.label);
-      expect(
-        pillRect.center.dx,
-        closeTo(c.size.width / 2, 1.0),
-        reason: '${c.label} pill should be horizontally centered',
-      );
+      if (isDesktop) {
+        expect(
+          pillRect.width,
+          closeTo(DesktopSidebarNav.collapsedWidth, 0.5),
+          reason: '${c.label} sidebar starts collapsed',
+        );
+        await tester.tap(find.byKey(DesktopSidebarNav.toggleButtonKey));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(nav).width,
+          closeTo(DesktopSidebarNav.expandedWidth, 0.5),
+          reason: '${c.label} sidebar expands cleanly',
+        );
+      } else {
+        expect(
+          pillRect.center.dx,
+          closeTo(c.size.width / 2, 1.0),
+          reason: '${c.label} pill should be horizontally centered',
+        );
+      }
 
-      final mouseRegions = find.descendant(
-        of: nav,
-        matching: find.byType(MouseRegion),
-      );
-      expect(mouseRegions, findsNWidgets(4), reason: c.label);
+      final mouseRegions = isDesktop
+          ? find.descendant(
+              of: nav,
+              matching: find.byWidgetPredicate(
+                (w) => w is MouseRegion && w.cursor == SystemMouseCursors.click,
+              ),
+            )
+          : find.descendant(
+              of: nav,
+              matching: find.byType(MouseRegion),
+            );
+      expect(mouseRegions, isDesktop ? findsAtLeastNWidgets(4) : findsNWidgets(4), reason: c.label);
       for (final mr in tester.widgetList<MouseRegion>(mouseRegions)) {
         expect(mr.cursor, SystemMouseCursors.click, reason: c.label);
       }
@@ -2257,8 +2303,10 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull, reason: c.label);
 
-      final nav = find.byType(FloatingGlassNavBar);
       final isDesktop = c.size.width >= 720 && c.size.width > c.size.height;
+      final nav = isDesktop
+          ? find.byType(DesktopSidebarNav)
+          : find.byType(FloatingGlassNavBar);
       final isWideDesktop = c.size.width >= 1280 && c.size.height >= 720;
 
       Rect? homeHeroRect;
@@ -2266,7 +2314,11 @@ void main() {
 
       for (final tabLabel in const ['首页', '历史成绩', '账号']) {
         if (tabLabel != '首页') {
-          await tester.tap(find.descendant(of: nav, matching: find.text(tabLabel)));
+          await tester.tap(
+            isDesktop
+                ? find.byKey(Key('desktop-sidebar-item-$tabLabel'))
+                : find.descendant(of: nav, matching: find.text(tabLabel)),
+          );
           await tester.pump(const Duration(milliseconds: 250));
         }
         expect(tester.takeException(), isNull, reason: '${c.label} -> $tabLabel');
@@ -2744,13 +2796,20 @@ void main() {
       );
       await tester.pump();
 
-      final nav = find.byType(FloatingGlassNavBar);
+      final isDesktop = size.width >= 720 && size.width > size.height;
+      final nav = isDesktop
+          ? find.byType(DesktopSidebarNav)
+          : find.byType(FloatingGlassNavBar);
       final verticalScrollers = find.byWidgetPredicate(
         (w) => w is SingleChildScrollView && w.scrollDirection == Axis.vertical,
       );
       for (final tabLabel in const ['首页', '账号']) {
         if (tabLabel != '首页') {
-          await tester.tap(find.descendant(of: nav, matching: find.text(tabLabel)));
+          await tester.tap(
+            isDesktop
+                ? find.byKey(Key('desktop-sidebar-item-$tabLabel'))
+                : find.descendant(of: nav, matching: find.text(tabLabel)),
+          );
           await tester.pump(const Duration(milliseconds: 250));
         }
 
@@ -2839,7 +2898,10 @@ void main() {
     );
     await tester.pump();
 
-    Finder startButtonFinder() => find.widgetWithText(ElevatedButton, '开始录音');
+    Finder startButtonFinder() => find.ancestor(
+          of: find.text('开始录音'),
+          matching: find.bySubtype<ElevatedButton>(),
+        );
     Finder startPressableFinder() => find.ancestor(
           of: startButtonFinder(),
           matching: find.byType(PressableScale),
@@ -2908,7 +2970,10 @@ void main() {
     );
     await tester.pump();
 
-    Finder startButtonFinder() => find.widgetWithText(ElevatedButton, '开始录音');
+    Finder startButtonFinder() => find.ancestor(
+          of: find.text('开始录音'),
+          matching: find.bySubtype<ElevatedButton>(),
+        );
 
     await tester.pump(const Duration(milliseconds: 1500));
     await tester.pump();
@@ -2991,13 +3056,12 @@ void main() {
     expect(find.textContaining('永久 Premium'), findsNothing);
     expect(find.textContaining('永久 Pro'), findsNothing);
 
-    // Premium sits above 账号与安全, and 注销账号 sits below 退出登录
+    // Premium sits above 账号与安全, and 注销账号 moved out of AccountTabView to Settings -> 其它 -> 危险操作
     final proTop = tester.getRect(find.text('OpenCELST Premium')).top;
     final securityTop = tester.getRect(find.text('账号与安全')).top;
-    final logoutTop = tester.getRect(find.text('退出登录')).top;
-    final deleteTop = tester.getRect(find.text('注销账号')).top;
     expect(proTop, lessThan(securityTop));
-    expect(logoutTop, lessThan(deleteTop));
+    expect(find.text('退出登录'), findsOneWidget);
+    expect(find.text('注销账号'), findsNothing);
 
     // Avatar editing moved into 账号与安全 -> 修改头像 with 取消 on left and 上传头像 on right
     await tester.tap(find.text('账号与安全'));
@@ -3107,7 +3171,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('注销账号'), 200);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('危险操作'), 200);
+    await tester.tap(find.text('危险操作'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('注销账号'));
     await tester.pumpAndSettle();
 
@@ -3198,7 +3266,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('注销账号'), 200);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('危险操作'), 200);
+    await tester.tap(find.text('危险操作'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('注销账号'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('我已阅读并知晓上述风险，确认永久注销此账号'));
@@ -3533,13 +3605,22 @@ void main() {
       expect(find.textContaining('查看全部'), findsNothing);
       expect(find.textContaining('内置 48 套真题 Part A 视频朗读片段'), findsNothing);
       expect(find.text('上下滑动选择'), findsNothing);
-      final startBtnW = tester
-          .getRect(find.widgetWithText(ElevatedButton, '开始Part A特训'))
-          .width;
-      final aiBtnW = tester
-          .getRect(find.widgetWithText(OutlinedButton, 'AI 生成 Part A 专项'))
-          .width;
-      expect((startBtnW - aiBtnW).abs(), lessThan(1.0));
+      final startBtnRect = tester.getRect(
+        find.ancestor(
+          of: find.text('开始Part A特训'),
+          matching: find.bySubtype<ElevatedButton>(),
+        ),
+      );
+      final aiBtnRect = tester.getRect(
+        find.widgetWithText(OutlinedButton, 'AI 生成 Part A 专项'),
+      );
+      final isDesktopTraining =
+          spec.size.width >= 720 && spec.size.width > spec.size.height;
+      if (isDesktopTraining) {
+        expect((startBtnRect.height - aiBtnRect.height).abs(), lessThan(2.0));
+      } else {
+        expect((startBtnRect.width - aiBtnRect.width).abs(), lessThan(1.0));
+      }
       final listRect =
           tester.getRect(find.byKey(SectionTrainingDetailPage.sliceListKey));
       expect(
@@ -3559,7 +3640,13 @@ void main() {
       await tester.tap(find.text('Part B · 角色扮演特训'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'training-detail-b-${spec.label}');
-      expect(find.widgetWithText(ElevatedButton, '开始Part B特训'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text('开始Part B特训'),
+          matching: find.bySubtype<ElevatedButton>(),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('拆分真题情景对话'), findsNothing);
       expect(find.text('上下滑动选择'), findsNothing);
 
@@ -3570,7 +3657,13 @@ void main() {
       await tester.tap(find.text('Part C · 故事复述特训'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'training-detail-c-${spec.label}');
-      expect(find.widgetWithText(ElevatedButton, '开始Part C特训'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text('开始Part C特训'),
+          matching: find.bySubtype<ElevatedButton>(),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('聚焦 120 秒独白转述'), findsNothing);
       expect(find.text('上下滑动选择'), findsNothing);
     }

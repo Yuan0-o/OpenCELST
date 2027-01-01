@@ -76,7 +76,7 @@
         "replyStartSec": 80.1,
         "replyEndSec": 109.07,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你是怎样开始的呢？",
@@ -96,7 +96,7 @@
         "replyStartSec": 174.4,
         "replyEndSec": 207.89,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你后悔过这个决定吗？",
@@ -116,7 +116,7 @@
         "replyStartSec": 277.9,
         "replyEndSec": 308.55,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -134,7 +134,7 @@
         "questionStartSec": 363.24,
         "questionEndSec": 368.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -153,7 +153,7 @@
         "questionStartSec": 397.56,
         "questionEndSec": 403.18,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -171,7 +171,7 @@
         "questionStartSec": 432.96,
         "questionEndSec": 439.3,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -191,7 +191,7 @@
         "questionStartSec": 468.94,
         "questionEndSec": 475.24,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -212,7 +212,7 @@
         "questionStartSec": 504.04,
         "questionEndSec": 509.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -278,10 +278,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

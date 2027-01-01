@@ -96,8 +96,10 @@ IP_BLACKLIST_SNIPPET_NAME = "opencelst-ip-blacklist.conf"
 
 API_UPLOADS_NGINX_SNIPPET = """\
 # Managed by OpenCELST CI/CD (server/configure_web_cache_headers.py)
-# Allow Aure attachments (up to 20 MiB) and speech evaluation PCM payloads without Nginx 413.
+# Allow Aure attachments (up to 20 MiB) and speech evaluation PCM payloads without Nginx 413/504.
 client_max_body_size 25m;
+proxy_read_timeout 180s;
+proxy_send_timeout 180s;
 """
 
 IP_BLACKLIST_NGINX_SNIPPET = """\
@@ -422,8 +424,15 @@ def _strip_comments_preserve_len(text: str) -> str:
 
 
 API_UPLOADS_MIN_BYTES = 25 * 1024 * 1024
+API_PROXY_TIMEOUT_MIN_SEC = 180
 _CLIENT_MAX_BODY_SIZE_RE = re.compile(
     r"(?m)(^[ \t]*client_max_body_size\s+)([^;{}\n]+?)(\s*;)"
+)
+_PROXY_READ_TIMEOUT_RE = re.compile(
+    r"(?m)(^[ \t]*proxy_read_timeout\s+)([^;{}\n]+?)(\s*;)"
+)
+_PROXY_SEND_TIMEOUT_RE = re.compile(
+    r"(?m)(^[ \t]*proxy_send_timeout\s+)([^;{}\n]+?)(\s*;)"
 )
 _API_UPLOADS_INCLUDE_RE = re.compile(
     rf"(?m)^[ \t]*include\s+[^\s;]*{re.escape(API_UPLOADS_SNIPPET_NAME)}\s*;\n?"
@@ -478,6 +487,17 @@ def _mask_nested_blocks_preserve_len(body: str) -> str:
             out[i] = " "
         i += 1
     return "".join(out)
+
+
+def _parse_nginx_time_seconds(raw: str) -> int | None:
+    """Parse Nginx duration literals like `60s`, `3m`, `180`, `1h` into seconds."""
+    m = re.fullmatch(r"(\d+)\s*([smhdSMHD]?)", raw.strip())
+    if not m:
+        return None
+    value = int(m.group(1))
+    unit = m.group(2).lower()
+    mult = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+    return value * mult
 
 
 def _parse_nginx_size_bytes(raw: str) -> int | None:
@@ -842,6 +862,29 @@ def inject_nginx_snippet_into_text(
                                 repaired_block[:abs_start]
                                 + "25m"
                                 + repaired_block[abs_end:]
+                            )
+                    # Also ensure existing top-level proxy_read_timeout / proxy_send_timeout >= 180s
+                    for timeout_re, directive in (
+                        (_PROXY_READ_TIMEOUT_RE, "proxy_read_timeout"),
+                        (_PROXY_SEND_TIMEOUT_RE, "proxy_send_timeout"),
+                    ):
+                        t_body_start = repaired_block.find("{") + 1
+                        t_top_body = _mask_nested_blocks_preserve_len(repaired_block[t_body_start:-1])
+                        t_matches = list(timeout_re.finditer(t_top_body))
+                        if t_matches:
+                            for tm in reversed(t_matches):
+                                secs = _parse_nginx_time_seconds(tm.group(2))
+                                if secs is not None and 0 < secs < API_PROXY_TIMEOUT_MIN_SEC:
+                                    abs_s = t_body_start + tm.start(2)
+                                    abs_e = t_body_start + tm.end(2)
+                                    repaired_block = repaired_block[:abs_s] + "180s" + repaired_block[abs_e:]
+                        else:
+                            close_pos = len(repaired_block) - 1
+                            prefix_nl = "" if close_pos > 0 and repaired_block[close_pos - 1] == "\n" else "\n"
+                            repaired_block = (
+                                repaired_block[:close_pos]
+                                + f"{prefix_nl}    {directive} 180s;\n"
+                                + repaired_block[close_pos:]
                             )
         missing = [s for s in snippets_to_add if not _has_include(repaired_block, s)]
         if not missing and repaired_block == orig_block:

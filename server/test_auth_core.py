@@ -64,13 +64,11 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(str(dup_ctx.exception), "该用户名已被使用，请换一个昵称")
         self.assertEqual(dup_ctx.exception.extra.get("field"), "username")
 
-        # Different casing is allowed as a distinct account
-        r3 = self.store.register_user(username="zzy", password="99999999")
-        self.assertNotEqual(r3["user_id"], r1["user_id"])
-        self.assertEqual(self.store.verify_login("ZZY", "88888888")["user_id"], r1["user_id"])
-        self.assertEqual(self.store.verify_login("zzy", "99999999")["user_id"], r3["user_id"])
-        with self.assertRaises(ac.UnauthorizedError):
-            self.store.verify_login("zzy", "88888888")
+        # Case-insensitive duplicate username is rejected to prevent login collisions
+        with self.assertRaises(ac.ConflictError) as dup_lower_ctx:
+            self.store.register_user(username="zzy", password="99999999")
+        self.assertEqual(str(dup_lower_ctx.exception), "该用户名已被使用，请换一个昵称")
+        self.assertEqual(dup_lower_ctx.exception.extra.get("field"), "username")
 
         # Reject pure 8-digit usernames to avoid colliding with user_id
         with self.assertRaises(ac.AuthError):
@@ -931,17 +929,17 @@ class AuthCoreTests(unittest.TestCase):
     def test_test_accounts_zzy_and_lzd_are_permanent_pro_and_legacy_db_migrates(self) -> None:
         import sqlite3
 
-        # 1. 新注册 ZZY / LZD（严格区分大小写）自动永久 Pro，小写 zzy / lzd 为普通免费账号
+        # 1. 新注册 ZZY / LZD 自动永久 Pro；大小写冲突昵称会被拒绝，普通账号正常注册
         u_zzy = self.store.register_user(username="ZZY", password="password1")
         u_lzd = self.store.register_user(username="LZD", password="password1")
-        u_zzy_lower = self.store.register_user(username="zzy", password="password1")
-        u_lzd_lower = self.store.register_user(username="lzd", password="password1")
+        with self.assertRaises(ac.ConflictError):
+            self.store.register_user(username="zzy", password="password1")
+        with self.assertRaises(ac.ConflictError):
+            self.store.register_user(username="lzd", password="password1")
         u_std = self.store.register_user(username="NormalUser", password="password1")
 
         pub_zzy = self.store.public_user_dict(u_zzy)
         pub_lzd = self.store.public_user_dict(u_lzd)
-        pub_zzy_lower = self.store.public_user_dict(u_zzy_lower)
-        pub_lzd_lower = self.store.public_user_dict(u_lzd_lower)
         pub_std = self.store.public_user_dict(u_std)
 
         self.assertTrue(pub_zzy["is_pro"])
@@ -954,11 +952,6 @@ class AuthCoreTests(unittest.TestCase):
         self.assertTrue(pub_lzd["is_pro"])
         self.assertTrue(pub_lzd["pro_permanent"])
         self.assertEqual(pub_lzd["pro_status"], "permanent")
-
-        self.assertFalse(pub_zzy_lower["is_pro"])
-        self.assertFalse(pub_zzy_lower["pro_permanent"])
-        self.assertFalse(pub_lzd_lower["is_pro"])
-        self.assertFalse(pub_lzd_lower["pro_permanent"])
 
         self.assertFalse(pub_std["is_pro"])
         self.assertFalse(pub_std["pro_permanent"])
@@ -1082,11 +1075,11 @@ class AuthCoreTests(unittest.TestCase):
                     self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM ai_paper_generations").fetchone()[0], 1)
                     self.assertEqual(migrated._conn.execute("SELECT COUNT(*) FROM exam_attempts").fetchone()[0], 1)
 
-                # Case-sensitive uniqueness is active after migration
-                m_zzy_lower = migrated.register_user(username="zzy", password="password1")
-                m_alice_lower = migrated.register_user(username="alice", password="password1")
-                self.assertNotEqual(m_zzy_lower["user_id"], "10000001")
-                self.assertNotEqual(m_alice_lower["user_id"], "10000003")
+                # Case-insensitive uniqueness is active after migration
+                with self.assertRaises(ac.ConflictError):
+                    migrated.register_user(username="zzy", password="password1")
+                with self.assertRaises(ac.ConflictError):
+                    migrated.register_user(username="alice", password="password1")
                 with self.assertRaises(ac.ConflictError):
                     migrated.register_user(username="ZZY", password="password1")
             finally:
@@ -1465,10 +1458,9 @@ class AuthCoreTests(unittest.TestCase):
         with self.assertRaises(ac.AuthError):
             self.store.change_username(user_id=u1["user_id"], new_username="ZZY")
 
-        # Different casing of another user's name succeeds
-        renamed_lower = self.store.change_username(user_id=u1["user_id"], new_username="alice")
-        self.assertEqual(renamed_lower["username"], "alice")
-        self.assertEqual(renamed_lower["pro_permanent"], 1)
+        # Case-insensitive duplicate of another user's name is rejected
+        with self.assertRaises(ac.ConflictError):
+            self.store.change_username(user_id=u1["user_id"], new_username="alice")
 
         # Pure 8-digit name rejected
         with self.assertRaises(ac.AuthError):

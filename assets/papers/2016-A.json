@@ -79,7 +79,7 @@
         "replyStartSec": 87.8,
         "replyEndSec": 115.39,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "最困难的部分是什么？",
@@ -106,7 +106,7 @@
         "replyStartSec": 179.2,
         "replyEndSec": 196.55,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "弟弟妹妹比哥哥姐姐更幸运吗？",
@@ -129,7 +129,7 @@
         "replyStartSec": 249.9,
         "replyEndSec": 273.75,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -150,7 +150,7 @@
         "questionStartSec": 318.14,
         "questionEndSec": 322.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -170,7 +170,7 @@
         "questionStartSec": 349.56,
         "questionEndSec": 353.76,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -190,7 +190,7 @@
         "questionStartSec": 380.84,
         "questionEndSec": 384.88,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -211,7 +211,7 @@
         "questionStartSec": 414.08,
         "questionEndSec": 420.08,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -234,7 +234,7 @@
         "questionStartSec": 449.6,
         "questionEndSec": 455.84,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -300,10 +300,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

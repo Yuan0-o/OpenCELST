@@ -45,7 +45,7 @@
   "partB": {
     "title": "Part B Role Play（角色扮演）",
     "fullScore": 16,
-    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与朋友Mary谈论园艺的话题； (2)根据谈话内容回答另一同学的提问。",
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与朋友Mary谈论园艺的话题； (2)根据谈话内容回答另一同学的提问。",
     "vocabHints": [
       "fertilizer肥料"
     ],
@@ -75,7 +75,7 @@
         "replyStartSec": 97.26,
         "replyEndSec": 118.17,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你做园艺时通常做些什么事呢？",
@@ -94,7 +94,7 @@
         "replyStartSec": 177.72,
         "replyEndSec": 195.59,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你从做园艺中学到了什么？",
@@ -113,7 +113,7 @@
         "replyStartSec": 252.19,
         "replyEndSec": 278.23,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -132,7 +132,7 @@
         "questionStartSec": 325.92,
         "questionEndSec": 331.4,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -149,7 +149,7 @@
         "questionStartSec": 361.04,
         "questionEndSec": 365.68,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -169,7 +169,7 @@
         "questionStartSec": 396.7,
         "questionEndSec": 402.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -188,7 +188,7 @@
         "questionStartSec": 431.44,
         "questionEndSec": 435.56,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -209,7 +209,7 @@
         "questionStartSec": 464.88,
         "questionEndSec": 468.94,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -273,10 +273,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

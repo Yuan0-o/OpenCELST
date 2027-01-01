@@ -386,11 +386,12 @@ server {
             "build-android-apk",
             "build-windows-exe",
             "build-linux-appimage",
-            "build-apple",
+            "build-ios",
+            "build-macos",
             "publish-release",
         ):
             self.assertIn(upstream, wf)
-        self.assertIn("needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-apple, publish-release]", wf)
+        self.assertIn("needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos, publish-release]", wf)
         self.assertIn("secrets.VPS_HOST", wf)
         self.assertIn("secrets.VPS_SSH_KEY", wf)
         self.assertIn("name: OpenCELST-Web-Bundle", wf)

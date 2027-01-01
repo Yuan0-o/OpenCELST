@@ -150,7 +150,9 @@ class AppUpdateManager extends ChangeNotifier {
     String? initialUpdateChannel,
   })  : _autoUpdateEnabled = initialAutoUpdateEnabled,
         _shizukuEnabled = initialShizukuEnabled,
-        _updateChannel = kReleaseChannelPreview;
+        _updateChannel = normalizeReleaseChannel(
+          initialUpdateChannel ?? releaseChannel,
+        );
 
   bool get isWeb => isWebOverride ?? kIsWeb;
 
@@ -497,7 +499,7 @@ class AppUpdateManager extends ChangeNotifier {
     ]);
     _autoUpdateEnabled = results[0] as bool;
     _shizukuEnabled = isAndroid ? results[1] as bool : false;
-    _updateChannel = kReleaseChannelPreview;
+    _updateChannel = normalizeReleaseChannel(results[2] as String);
     await _cleanupOnStartup();
     if (isAndroid) {
       await refreshShizukuStatus(notify: false);
@@ -600,9 +602,10 @@ class AppUpdateManager extends ChangeNotifier {
   }
 
   Future<void> setUpdateChannel(String channel) async {
-    _updateChannel = kReleaseChannelPreview;
+    final normalized = normalizeReleaseChannel(channel);
+    _updateChannel = normalized;
     _safeNotify();
-    await AppUpdateChannelStore.save(kReleaseChannelPreview);
+    await AppUpdateChannelStore.save(normalized);
   }
 
   String shizukuStatusSubtitle() {
@@ -680,7 +683,9 @@ class AppUpdateManager extends ChangeNotifier {
       return _availableRelease;
     }
 
-    const targetChannel = kReleaseChannelPreview;
+    final targetChannel = normalizeReleaseChannel(
+      channelOverride ?? _updateChannel,
+    );
     if (!isStartupAutoCheck) {
       _phase = AppUpdatePhase.checking;
       _errorMessage = null;

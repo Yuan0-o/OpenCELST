@@ -117,7 +117,6 @@ EXCLUDE_LIB_PATTERNS = (
     "libgbm.so.*",
     "libglapi.so.*",
     "libvulkan.so.*",
-    "libva*.so.*",
     "libvdpau.so.*",
     "libX11*.so.*",
     "libXext.so.*",
@@ -521,6 +520,26 @@ def _write_apprun(appdir: Path, libmpv_soname: str | None) -> Path:
         "set -e\n"
         'HERE="$(dirname "$(readlink -f "$0")")"\n'
         "\n"
+        "# Portable USB mode: keep all user data beside the AppImage.\n"
+        'PORTABLE_ROOT=""\n'
+        'if [ -n "${APPIMAGE:-}" ]; then\n'
+        '  APPIMAGE_DIR="$(dirname "${APPIMAGE}")"\n'
+        '  if [ "${OPENCELST_PORTABLE:-0}" = "1" ] || [ -d "${APPIMAGE}.home" ] || [ -d "${APPIMAGE_DIR}/OpenCELST_Data" ] || [ -f "${APPIMAGE_DIR}/.portable" ]; then\n'
+        '    PORTABLE_ROOT="${APPIMAGE_DIR}/OpenCELST_Data"\n'
+        '  fi\n'
+        'elif [ "${OPENCELST_PORTABLE:-0}" = "1" ]; then\n'
+        '  PORTABLE_ROOT="${PWD}/OpenCELST_Data"\n'
+        'fi\n'
+        'if [ -n "${PORTABLE_ROOT}" ]; then\n'
+        '  mkdir -p "${PORTABLE_ROOT}/.local/share" "${PORTABLE_ROOT}/.config" "${PORTABLE_ROOT}/.cache" 2>/dev/null || true\n'
+        '  export OPENCELST_PORTABLE=1\n'
+        '  export OPENCELST_DATA_DIR="${PORTABLE_ROOT}"\n'
+        '  export HOME="${PORTABLE_ROOT}"\n'
+        '  export XDG_DATA_HOME="${PORTABLE_ROOT}/.local/share"\n'
+        '  export XDG_CONFIG_HOME="${PORTABLE_ROOT}/.config"\n'
+        '  export XDG_CACHE_HOME="${PORTABLE_ROOT}/.cache"\n'
+        'fi\n'
+        "\n"
         f"{mpv_export}"
         'if [ -d "${HERE}/usr/lib/gstreamer-1.0" ]; then\n'
         '  export GST_PLUGIN_SYSTEM_PATH_1_0="${HERE}/usr/lib/gstreamer-1.0"\n'
@@ -885,11 +904,17 @@ def verify_appimage(appimage: Path) -> None:
             if not req.exists():
                 raise RuntimeError(f"Missing required path inside AppImage: {req.relative_to(extracted)}")
 
-        # Ensure zero missing shared libraries for main binary and bundled Flutter/plugin libs.
+        # Ensure zero missing shared libraries for main binary, bundled Flutter/plugin libs,
+        # and usr/lib/libmpv.so* (including libva-wayland.so.* / libva.so.*).
         check_bins: list[Path] = [extracted / "usr" / "bin" / "opencelst"]
         bundle_lib = extracted / "usr" / "bin" / "lib"
         if bundle_lib.is_dir():
             check_bins.extend(sorted(p for p in bundle_lib.iterdir() if _is_elf(p)))
+        usr_lib = extracted / "usr" / "lib"
+        if usr_lib.is_dir():
+            check_bins.extend(
+                sorted(p for p in usr_lib.glob("libmpv*.so*") if _is_elf(p))
+            )
 
         missing_report: dict[str, list[str]] = {}
         for binary in check_bins:

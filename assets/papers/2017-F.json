@@ -19,7 +19,7 @@
       "recStartSec": 66.69,
       "recEndSec": 130.6
     },
-    "text": "In this part, you are required to watch a video clip and read after the speaker in the video. A night that lasts for months. Without the sun's light, nothing can grow. How can anything survive here? For the first explorers who came here from Europe 400 years ago, the Svalbard winter felt like an eternity . They must have wondered whether the sun would ever return. For many, it never did. But there is light here. When the moon rises, it can stay up for a week. And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
+    "text": "A night that lasts for months. Without the sun's light, nothing can grow. How can anything survive here? For the first explorers who came here from Europe 400 years ago, the Svalbard winter felt like an eternity . They must have wondered whether the sun would ever return. For many, it never did. But there is light here. When the moon rises, it can stay up for a week. And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
     "highlightSentence": "And every so often, the solar wind coming from the other side of the planet collides with the Earth's magnetic field, creating magical colors in the Arctic sky, the Northern Lights.",
     "speakerHint": "原真题视频 · 120 词",
     "prepareSec": 60,
@@ -76,7 +76,7 @@
         "replyStartSec": 84.4,
         "replyEndSec": 110.75,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "为什么运动能使我们更聪明？",
@@ -96,7 +96,7 @@
         "replyStartSec": 173.0,
         "replyEndSec": 202.93,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "运动如何帮助提升我们的课堂表现？",
@@ -118,7 +118,7 @@
         "replyStartSec": 268.6,
         "replyEndSec": 290.27,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -137,7 +137,7 @@
         "questionStartSec": 330.1,
         "questionEndSec": 333.46,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -158,7 +158,7 @@
         "questionStartSec": 359.8,
         "questionEndSec": 364.34,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -181,7 +181,7 @@
         "questionStartSec": 392.06,
         "questionEndSec": 397.92,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -207,7 +207,7 @@
         "questionStartSec": 426.78,
         "questionEndSec": 433.44,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -228,7 +228,7 @@
         "questionStartSec": 459.12,
         "questionEndSec": 464.08,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -292,10 +292,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

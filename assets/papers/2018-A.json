@@ -75,7 +75,7 @@
         "replyStartSec": 96.6,
         "replyEndSec": 121.67,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "睡眠好还有其他什么好处吗？",
@@ -96,7 +96,7 @@
         "replyStartSec": 182.7,
         "replyEndSec": 207.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "那意味着我们应该多睡觉吗？",
@@ -116,7 +116,7 @@
         "replyStartSec": 267.7,
         "replyEndSec": 284.43,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -135,7 +135,7 @@
         "questionStartSec": 323.84,
         "questionEndSec": 329.8,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -153,7 +153,7 @@
         "questionStartSec": 357.66,
         "questionEndSec": 362.34,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -171,7 +171,7 @@
         "questionStartSec": 392.96,
         "questionEndSec": 400.44,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -196,7 +196,7 @@
         "questionStartSec": 430.64,
         "questionEndSec": 437.58,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -216,7 +216,7 @@
         "questionStartSec": 465.4,
         "questionEndSec": 469.94,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -282,10 +282,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

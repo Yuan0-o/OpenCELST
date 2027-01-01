@@ -254,6 +254,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
   bool _completedReported = false;
   bool _completedWhilePaused = false;
   bool _lastEffectivePlaying = true;
+  int _playbackSyncGen = 0;
   bool _hasProgressed = false;
   bool _failedReported = false;
   bool _initFailed = false;
@@ -320,6 +321,7 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
 
   void _syncPlaybackRunning(bool shouldPlay) {
     _lastEffectivePlaying = shouldPlay;
+    final syncGen = ++_playbackSyncGen;
     if (!shouldPlay) {
       _watchdogTimer?.cancel();
       _startupGateTimer?.cancel();
@@ -411,11 +413,18 @@ class _PartAVideoPlayerState extends State<PartAVideoPlayer> {
       if (_preparingStream) return;
       player.setVolume(_targetVolume()).then((_) async {
         if (mounted &&
+            syncGen == _playbackSyncGen &&
             _player == player &&
             _effectivePlaying &&
             !_preparingStream) {
           await player.setRate(widget.playbackRate);
-          await player.play();
+          if (mounted &&
+              syncGen == _playbackSyncGen &&
+              _player == player &&
+              _effectivePlaying &&
+              !_preparingStream) {
+            await player.play();
+          }
         }
       });
     }

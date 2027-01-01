@@ -45,7 +45,7 @@
   "partB": {
     "title": "Part B Role Play（角色扮演）",
     "fullScore": 16,
-    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与同学Mary谈论组织阅读活动的话题； (2)根据谈话内容回答另一同学的提问。",
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论组织阅读活动的话题； (2)根据谈话内容回答另一同学的提问。",
     "vocabHints": [
       "drama戏剧",
       "legend传说"
@@ -77,7 +77,7 @@
         "replyStartSec": 94.69,
         "replyEndSec": 115.89,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "有些什么主题呢？",
@@ -94,7 +94,7 @@
         "replyStartSec": 174.51,
         "replyEndSec": 197.87,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "学生们可以在哪里找到书单上的书？",
@@ -114,7 +114,7 @@
         "replyStartSec": 259.31,
         "replyEndSec": 282.91,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -133,7 +133,7 @@
         "questionStartSec": 326.7,
         "questionEndSec": 330.74,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -151,7 +151,7 @@
         "questionStartSec": 360.72,
         "questionEndSec": 366.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -170,7 +170,7 @@
         "questionStartSec": 395.84,
         "questionEndSec": 400.84,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -192,7 +192,7 @@
         "questionStartSec": 430.5,
         "questionEndSec": 435.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -213,7 +213,7 @@
         "questionStartSec": 465.62,
         "questionEndSec": 470.76,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -278,10 +278,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

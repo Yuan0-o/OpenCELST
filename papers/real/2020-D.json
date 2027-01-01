@@ -45,7 +45,7 @@
   "partB": {
     "title": "Part B Role Play（角色扮演）",
     "fullScore": 16,
-    "scenarioZh": "情景介绍\n角色：你是你是Tom。。\n任务：(1)与同学Mary谈论大学开放日的话题； (2)根据谈话内容回答另一同学的提问。",
+    "scenarioZh": "情景介绍\n角色：你是Tom。\n任务：(1)与同学Mary谈论大学开放日的话题； (2)根据谈话内容回答另一同学的提问。",
     "vocabHints": [],
     "dialogueAudio": "audio/partB_dialogue.mp3",
     "audioUrls": [
@@ -75,7 +75,7 @@
         "replyStartSec": 102.02,
         "replyEndSec": 129.11,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "除了看书，学生们在图书馆还能做什么？",
@@ -96,7 +96,7 @@
         "replyStartSec": 195.12,
         "replyEndSec": 217.55,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你在开放日参观的感觉如何？",
@@ -116,7 +116,7 @@
         "replyStartSec": 278.74,
         "replyEndSec": 300.87,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -138,7 +138,7 @@
         "questionStartSec": 343.04,
         "questionEndSec": 346.88,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -157,7 +157,7 @@
         "questionStartSec": 375.4,
         "questionEndSec": 379.06,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -180,7 +180,7 @@
         "questionStartSec": 408.58,
         "questionEndSec": 412.88,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -202,7 +202,7 @@
         "questionStartSec": 443.58,
         "questionEndSec": 449.04,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -220,7 +220,7 @@
         "questionStartSec": 480.36,
         "questionEndSec": 485.93,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -284,10 +284,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

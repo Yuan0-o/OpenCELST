@@ -91,7 +91,7 @@
         "replyStartSec": 97.6,
         "replyEndSec": 117.95,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "现在有很多人以这种形式看病吗？",
@@ -124,7 +124,7 @@
         "replyStartSec": 173.5,
         "replyEndSec": 184.71,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "网络医生看病的弊端是什么？",
@@ -157,7 +157,7 @@
         "replyStartSec": 231.5,
         "replyEndSec": 253.65,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -189,7 +189,7 @@
         "questionStartSec": 297.16,
         "questionEndSec": 302.58,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -218,7 +218,7 @@
         "questionStartSec": 329.94,
         "questionEndSec": 335.38,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -251,7 +251,7 @@
         "questionStartSec": 362.18,
         "questionEndSec": 367.22,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -284,7 +284,7 @@
         "questionStartSec": 393.9,
         "questionEndSec": 398.84,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -313,7 +313,7 @@
         "questionStartSec": 425.24,
         "questionEndSec": 429.72,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -379,10 +379,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

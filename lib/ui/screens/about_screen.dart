@@ -145,7 +145,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<void> _checkForUpdates() async {
     if (_checking || _isWeb) return;
-    const targetChannel = kReleaseChannelPreview;
+    final targetChannel = normalizeReleaseChannel(kAppReleaseChannel);
     setState(() {
       _checking = true;
       _errorMessage = null;

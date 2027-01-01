@@ -75,7 +75,7 @@
         "replyStartSec": 89.23,
         "replyEndSec": 114.71,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "变化是怎么发生的呢？",
@@ -94,7 +94,7 @@
         "replyStartSec": 179.3,
         "replyEndSec": 208.65,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "他们如何增加收入呢？",
@@ -113,7 +113,7 @@
         "replyStartSec": 273.6,
         "replyEndSec": 302.67,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -132,7 +132,7 @@
         "questionStartSec": 351.0,
         "questionEndSec": 354.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -149,7 +149,7 @@
         "questionStartSec": 380.6,
         "questionEndSec": 384.92,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -172,7 +172,7 @@
         "questionStartSec": 412.88,
         "questionEndSec": 418.76,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -191,7 +191,7 @@
         "questionStartSec": 446.52,
         "questionEndSec": 451.8,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -211,7 +211,7 @@
         "questionStartSec": 478.78,
         "questionEndSec": 483.34,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -277,10 +277,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

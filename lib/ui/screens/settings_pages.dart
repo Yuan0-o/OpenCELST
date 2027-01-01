@@ -19,9 +19,11 @@ import '../../core/update/app_update_manager.dart';
 import '../../core/update/app_update_types.dart';
 import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
+import '../theme/desktop_layout_mode.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/collapsible_history_list.dart';
 import 'in_app_browser_screen.dart';
 import 'pro_membership_page.dart';
 
@@ -34,6 +36,7 @@ class SettingsPage extends StatefulWidget {
   final ThemeController? themeController;
   final bool isWeb;
   final bool? isAndroidOverride;
+  final VoidCallback? onDeleteAccount;
 
   const SettingsPage({
     super.key,
@@ -43,6 +46,7 @@ class SettingsPage extends StatefulWidget {
     this.themeController,
     this.isWeb = kIsWeb,
     this.isAndroidOverride,
+    this.onDeleteAccount,
   });
 
   @override
@@ -172,7 +176,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         const SizedBox(height: 18),
                       ],
-                      CelstGroupedList(
+                        CelstGroupedList(
                         header: '高级',
                         children: [
                           CelstGroupedRow(
@@ -194,6 +198,62 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                         ],
                       ),
+                      if (!isWeb &&
+                          (widget.isAndroidOverride ??
+                              DesktopLayoutPreference.isAndroidPlatform)) ...[
+                        const SizedBox(height: 18),
+                        AnimatedBuilder(
+                          animation: DesktopLayoutPreference.shared,
+                          builder: (context, _) {
+                            final mode = DesktopLayoutPreference.shared.mode;
+                            return CelstGroupedList(
+                              header: '显示模式',
+                              children: [
+                                CelstGroupedRow(
+                                  icon: Icons.tablet_android_rounded,
+                                  iconBg: p.indigo,
+                                  title: '电脑显示模式',
+                                  showChevron: false,
+                                  trailing: Switch.adaptive(
+                                    value: mode == DesktopLayoutMode.desktop,
+                                    onChanged: (val) => DesktopLayoutPreference
+                                        .shared
+                                        .setMode(val
+                                            ? DesktopLayoutMode.desktop
+                                            : DesktopLayoutMode.mobile),
+                                  ),
+                                  onTap: () => DesktopLayoutPreference.shared
+                                      .setMode(mode == DesktopLayoutMode.desktop
+                                          ? DesktopLayoutMode.mobile
+                                          : DesktopLayoutMode.desktop),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                      if (widget.authController.user != null &&
+                          widget.onDeleteAccount != null) ...[
+                        const SizedBox(height: 18),
+                        CelstGroupedList(
+                          header: '其它',
+                          children: [
+                            CelstGroupedRow(
+                              icon: Icons.warning_amber_rounded,
+                              iconBg: p.red,
+                              title: '危险操作',
+                              showChevron: true,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => _DangerZonePage(
+                                    onDeleteAccount: widget.onDeleteAccount!,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -292,74 +352,77 @@ class ArchivedHistoryPage extends StatelessWidget {
                     ),
                   );
                 }
-                return ListView.separated(
+                return SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, idx) {
-                    final e = items[idx];
-                    return Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 640),
-                        child: GestureDetector(
-                          onLongPress: () => _showActions(context, e),
-                          onTap: () => _showActions(context, e),
-                          child: GlassSurface(
-                            backdrop: false,
-                            shape: CelstShape.squircle(IosRadius.md),
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
+                      child: CollapsibleHistoryList(
+                        entries: items,
+                        itemBuilder: (e) => Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: GestureDetector(
+                            onLongPress: () => _showActions(context, e),
+                            onTap: () => _showActions(context, e),
+                            child: GlassSurface(
+                              backdrop: false,
+                              shape: CelstShape.squircle(IosRadius.md),
+                              padding: const EdgeInsets.all(14),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          e.paperTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style:
+                                              IosText.headline(color: p.label)
+                                                  .copyWith(fontSize: 15),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '${e.displaySourceLabel} · ${e.section.shortLabel} · ${_fmtDate(e.createdAt)}',
+                                          style: IosText.caption1(
+                                            color: p.secondaryLabel,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
                                       Text(
-                                        e.paperTitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: IosText.headline(color: p.label)
-                                            .copyWith(fontSize: 15),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        '${e.displaySourceLabel} · ${e.section.shortLabel} · ${_fmtDate(e.createdAt)}',
-                                        style: IosText.caption1(
-                                          color: p.secondaryLabel,
+                                        e.section == ExamSection.full
+                                            ? '${e.score20.round()}/20'
+                                            : '${e.effectiveScore.toStringAsFixed(1)}/${e.effectiveFullScore.toInt()}',
+                                        style: IosText.headline(color: p.accent)
+                                            .copyWith(
+                                          fontFeatures: IosText.tabular,
                                         ),
+                                      ),
+                                      Text(
+                                        'A:${e.partA.toStringAsFixed(1)} B:${e.partB.toStringAsFixed(1)} C:${e.partC.toStringAsFixed(1)}',
+                                        style: IosText.caption2(
+                                          color: p.secondaryLabel,
+                                        ).copyWith(fontFeatures: IosText.tabular),
                                       ),
                                     ],
                                   ),
-                                ),
-                                const SizedBox(width: 12),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      e.section == ExamSection.full
-                                          ? '${e.score20.round()}/20'
-                                          : '${e.effectiveScore.toStringAsFixed(1)}/${e.effectiveFullScore.toInt()}',
-                                      style: IosText.headline(color: p.accent)
-                                          .copyWith(
-                                        fontFeatures: IosText.tabular,
-                                      ),
-                                    ),
-                                    Text(
-                                      'A:${e.partA.toStringAsFixed(1)} B:${e.partB.toStringAsFixed(1)} C:${e.partC.toStringAsFixed(1)}',
-                                      style: IosText.caption2(
-                                        color: p.secondaryLabel,
-                                      ).copyWith(fontFeatures: IosText.tabular),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    );
-                  },
+                    ),
+                  ),
                 );
               },
             ),
@@ -2756,6 +2819,48 @@ class _InAppBrowserSettingsPageState extends State<InAppBrowserSettingsPage> {
                         ),
                       ],
                     ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DangerZonePage extends StatelessWidget {
+  final VoidCallback onDeleteAccount;
+
+  const _DangerZonePage({required this.onDeleteAccount});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = CelstColors.of(context);
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Column(
+        children: [
+          const AccountSubpageHeader(title: '危险操作'),
+          Expanded(
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: CelstGroupedList(
+                    header: '危险操作',
+                    children: [
+                      CelstGroupedRow(
+                        icon: Icons.person_off_rounded,
+                        iconBg: p.red,
+                        title: '注销账号',
+                        showChevron: true,
+                        onTap: onDeleteAccount,
+                      ),
+                    ],
                   ),
                 ),
               ),

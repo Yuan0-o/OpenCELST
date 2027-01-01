@@ -76,7 +76,7 @@
         "replyStartSec": 86.7,
         "replyEndSec": 112.69,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "那我要带些什么工具呢？",
@@ -95,7 +95,7 @@
         "replyStartSec": 174.3,
         "replyEndSec": 198.79,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你在那里找到过钻石吗？",
@@ -115,7 +115,7 @@
         "replyStartSec": 259.1,
         "replyEndSec": 286.03,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -134,7 +134,7 @@
         "questionStartSec": 332.32,
         "questionEndSec": 335.74,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -152,7 +152,7 @@
         "questionStartSec": 362.94,
         "questionEndSec": 367.34,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -174,7 +174,7 @@
         "questionStartSec": 394.76,
         "questionEndSec": 399.26,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -196,7 +196,7 @@
         "questionStartSec": 426.4,
         "questionEndSec": 430.78,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -216,7 +216,7 @@
         "questionStartSec": 458.38,
         "questionEndSec": 463.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -282,10 +282,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

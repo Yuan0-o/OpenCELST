@@ -313,6 +313,222 @@ FEATURED_THEME_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+def _festival_preset(
+    pid: str,
+    name: str,
+    badge: str,
+    accent_l: str,
+    accent_d: str,
+    blob1: str,
+    blob2: str,
+    shape: str,
+    colors: list[str],
+    *,
+    speed: float = 1.0,
+    min_size: float = 6.0,
+    max_size: float = 14.0,
+    sway_amp: float = 18.0,
+    sway_freq: float = 1.2,
+    rotation_speed: float = 0.8,
+    density: float = 1.0,
+    effects: Optional[list[str]] = None,
+    fireworks: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    fx = list(effects) if effects is not None else ["particles"]
+    entry: dict[str, Any] = {
+        "id": pid,
+        "name": name,
+        "badge": badge,
+        "version": 1,
+        "active": True,
+        "motif": pid,
+        "effects": fx,
+        "particles": {
+            "shape": shape,
+            "colors": colors,
+            "opacityLight": 0.66,
+            "opacityDark": 0.80,
+            "speed": speed,
+            "minSize": min_size,
+            "maxSize": max_size,
+            "swayAmp": sway_amp,
+            "swayFreq": sway_freq,
+            "rotationSpeed": rotation_speed,
+            "density": density,
+        },
+        "particleSpec": {
+            "shape": shape,
+            "colors": colors,
+            "minSize": min_size,
+            "maxSize": max_size,
+            "speed": speed,
+            "swayAmp": sway_amp,
+            "swayFreq": sway_freq,
+            "rotationSpeed": rotation_speed,
+            "density": density,
+        },
+        "light": {
+            "accent": accent_l,
+            "accentDark": accent_l,
+            "accentSoft": f"#1F{accent_l.lstrip('#')}",
+            "accentBorder": f"#42{accent_l.lstrip('#')}",
+            "canvasBg": "#FBF8F6",
+            "blob1": blob1,
+            "blob2": blob2,
+            "blob3": colors[0],
+            "blob4": colors[-1],
+        },
+        "dark": {
+            "accent": accent_d,
+            "accentDark": accent_d,
+            "accentSoft": f"#2E{accent_d.lstrip('#')}",
+            "accentBorder": f"#59{accent_d.lstrip('#')}",
+            "canvasBg": "#09080B",
+            "blob1": blob1,
+            "blob2": blob2,
+            "blob3": colors[0],
+            "blob4": colors[-1],
+        },
+    }
+    if fireworks is not None:
+        entry["fireworks"] = fireworks
+    return entry
+
+
+FEATURED_THEME_PRESETS.update(
+    {
+        "lantern_festival": _festival_preset(
+            "lantern_festival", "元宵灯会", "元宵", "#D92D20", "#FF6B57",
+            "#EF4444", "#F59E0B", "lantern",
+            ["#EF4444", "#F97316", "#FBBF24", "#FDE047"],
+            speed=0.75, min_size=10, max_size=18, sway_amp=14, density=0.85,
+            effects=["lanterns", "fireworks", "particles"],
+        ),
+        "valentines_day": _festival_preset(
+            "valentines_day", "情人节限定", "情人节", "#E11D48", "#FB7185",
+            "#F43F5E", "#EC4899", "heart",
+            ["#F43F5E", "#FB7185", "#EC4899", "#FDA4AF"],
+            speed=0.85, min_size=8, max_size=16, sway_amp=22, rotation_speed=0.5,
+        ),
+        "qingming_rain": _festival_preset(
+            "qingming_rain", "清明细雨", "清明", "#0F766E", "#2DD4BF",
+            "#14B8A6", "#64748B", "raindrop",
+            ["#38BDF8", "#93C5FD", "#94A3B8", "#BAE6FD"],
+            speed=2.1, min_size=5, max_size=11, sway_amp=4, rotation_speed=0.0, density=1.3,
+        ),
+        "easter_spring": _festival_preset(
+            "easter_spring", "复活节彩蛋", "复活节", "#7C3AED", "#A78BFA",
+            "#A78BFA", "#34D399", "egg",
+            ["#F472B6", "#60A5FA", "#FBBF24", "#34D399"],
+            speed=0.8, min_size=8, max_size=15, sway_amp=16,
+        ),
+        "april_fools": _festival_preset(
+            "april_fools", "愚人节派对", "愚人节", "#9333EA", "#C084FC",
+            "#A855F7", "#F59E0B", "confetti",
+            ["#F43F5E", "#FBBF24", "#34D399", "#38BDF8", "#A78BFA"],
+            speed=1.15, min_size=6, max_size=12, sway_amp=26, rotation_speed=1.8, density=1.2,
+        ),
+        "labor_day": _festival_preset(
+            "labor_day", "五一芳华", "劳动节", "#0284C7", "#38BDF8",
+            "#0EA5E9", "#10B981", "sparkle",
+            ["#38BDF8", "#34D399", "#FDE047", "#A7F3D0"],
+            speed=0.85, min_size=7, max_size=14, sway_amp=14,
+        ),
+        "mothers_day": _festival_preset(
+            "mothers_day", "母亲节康乃馨", "母亲节", "#DB2777", "#F472B6",
+            "#EC4899", "#FDBA74", "petal",
+            ["#F472B6", "#FDA4AF", "#FBCFE8", "#FB7185"],
+            speed=0.8, min_size=8, max_size=16, sway_amp=24,
+        ),
+        "childrens_day": _festival_preset(
+            "childrens_day", "儿童节童趣", "六一", "#F59E0B", "#FBBF24",
+            "#38BDF8", "#FB7185", "star",
+            ["#FBBF24", "#38BDF8", "#FB7185", "#4ADE80", "#C084FC"],
+            speed=0.95, min_size=8, max_size=15, sway_amp=20, rotation_speed=1.1,
+        ),
+        "dragon_boat": _festival_preset(
+            "dragon_boat", "端午安康", "端午", "#047857", "#34D399",
+            "#059669", "#14B8A6", "bamboo",
+            ["#10B981", "#34D399", "#6EE7B7", "#FBBF24"],
+            speed=0.9, min_size=9, max_size=17, sway_amp=22,
+        ),
+        "fathers_day": _festival_preset(
+            "fathers_day", "父亲节晴空", "父亲节", "#1D4ED8", "#60A5FA",
+            "#2563EB", "#475569", "clover",
+            ["#60A5FA", "#38BDF8", "#94A3B8", "#34D399"],
+            speed=0.85, min_size=8, max_size=14, sway_amp=16,
+        ),
+        "qixi_festival": _festival_preset(
+            "qixi_festival", "七夕鹊桥", "七夕", "#BE185D", "#F472B6",
+            "#8B5CF6", "#EC4899", "heart",
+            ["#F472B6", "#C084FC", "#FDE047", "#FDA4AF"],
+            speed=0.75, min_size=8, max_size=15, sway_amp=24,
+            effects=["stars", "particles"],
+        ),
+        "double_ninth": _festival_preset(
+            "double_ninth", "重阳秋意", "重阳", "#B45309", "#F59E0B",
+            "#D97706", "#DC2626", "maple",
+            ["#EA580C", "#F59E0B", "#DC2626", "#FBBF24"],
+            speed=0.95, min_size=9, max_size=17, sway_amp=28, rotation_speed=1.2,
+        ),
+        "national_day": _festival_preset(
+            "national_day", "国庆盛典", "国庆", "#B91C1C", "#FF453A",
+            "#DC2626", "#F59E0B", "star",
+            ["#FFD60A", "#FF453A", "#FBBF24", "#FF9F0A"],
+            speed=0.9, min_size=8, max_size=16, sway_amp=14,
+            effects=["fireworks", "lanterns", "particles"],
+            fireworks={
+                "enabled": True, "opacityLight": 0.54, "opacityDark": 0.72,
+                "burstPeriodSec": 4.2, "maxConcurrent": 6,
+                "colors": ["#FF3B30", "#FFD60A", "#FF9F0A", "#FF6961"],
+            },
+        ),
+        "halloween_night": _festival_preset(
+            "halloween_night", "万圣夜幕", "万圣节", "#C2410C", "#FB923C",
+            "#7C3AED", "#EA580C", "pumpkin",
+            ["#F97316", "#A855F7", "#FACC15", "#6B21A8"],
+            speed=0.85, min_size=10, max_size=18, sway_amp=18, rotation_speed=0.7,
+        ),
+        "halloween_bats": _festival_preset(
+            "halloween_bats", "暗夜蝙蝠", "万圣夜", "#6D28D9", "#A78BFA",
+            "#4C1D95", "#EA580C", "bat",
+            ["#1E1B4B", "#7C3AED", "#F97316", "#C084FC"],
+            speed=1.0, min_size=10, max_size=18, sway_amp=26, rotation_speed=0.4,
+        ),
+        "thanksgiving_maple": _festival_preset(
+            "thanksgiving_maple", "感恩秋枫", "感恩节", "#9A3412", "#F59E0B",
+            "#C2410C", "#D97706", "maple",
+            ["#DC2626", "#EA580C", "#D97706", "#FBBF24"],
+            speed=0.9, min_size=9, max_size=18, sway_amp=30, rotation_speed=1.1,
+        ),
+        "christmas_eve": _festival_preset(
+            "christmas_eve", "圣诞飘雪", "圣诞节", "#15803D", "#4ADE80",
+            "#DC2626", "#16A34A", "snowflake",
+            ["#FFFFFF", "#E0F2FE", "#FECACA", "#FDE047"],
+            speed=0.9, min_size=7, max_size=15, sway_amp=20, rotation_speed=0.9, density=1.25,
+        ),
+        "autumn_leaves": _festival_preset(
+            "autumn_leaves", "秋日落叶", "秋日", "#B45309", "#F59E0B",
+            "#EA580C", "#CA8A04", "leaf",
+            ["#D97706", "#EA580C", "#F59E0B", "#B45309"],
+            speed=0.95, min_size=8, max_size=16, sway_amp=26, rotation_speed=1.0,
+        ),
+        "classic_rain": _festival_preset(
+            "classic_rain", "雨夜静谧", "雨夜", "#0369A1", "#38BDF8",
+            "#0284C7", "#334155", "raindrop",
+            ["#7DD3FC", "#BAE6FD", "#38BDF8", "#94A3B8"],
+            speed=2.4, min_size=4, max_size=10, sway_amp=3, rotation_speed=0.0, density=1.5,
+        ),
+        "classic_stars": _festival_preset(
+            "classic_stars", "星河漫游", "星河", "#4338CA", "#818CF8",
+            "#4F46E5", "#0EA5E9", "sparkle",
+            ["#FFFFFF", "#FDE68A", "#93C5FD", "#C4B5FD"],
+            speed=0.55, min_size=5, max_size=12, sway_amp=10, rotation_speed=0.6,
+        ),
+    }
+)
+
+
 def list_featured_theme_presets() -> list[dict[str, Any]]:
     return [
         {

@@ -78,7 +78,7 @@
         "replyStartSec": 100.14,
         "replyEndSec": 129.73,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你是怎么应对这个挑战的？",
@@ -98,7 +98,7 @@
         "replyStartSec": 194.81,
         "replyEndSec": 229.07,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "为什么那次中国之行很难忘？",
@@ -123,7 +123,7 @@
         "replyStartSec": 297.81,
         "replyEndSec": 326.13,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -145,7 +145,7 @@
         "questionStartSec": 372.62,
         "questionEndSec": 376.88,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -163,7 +163,7 @@
         "questionStartSec": 401.86,
         "questionEndSec": 407.9,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -184,7 +184,7 @@
         "questionStartSec": 432.16,
         "questionEndSec": 437.46,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -204,7 +204,7 @@
         "questionStartSec": 461.8,
         "questionEndSec": 466.52,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -225,7 +225,7 @@
         "questionStartSec": 491.12,
         "questionEndSec": 496.15,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -290,10 +290,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

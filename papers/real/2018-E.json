@@ -72,7 +72,7 @@
         "replyStartSec": 94.3,
         "replyEndSec": 112.67,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "为什么这么多家庭加入了这个项目？",
@@ -93,7 +93,7 @@
         "replyStartSec": 168.0,
         "replyEndSec": 194.79,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "他们怎么做才能改变这种情况？",
@@ -111,7 +111,7 @@
         "replyStartSec": 257.9,
         "replyEndSec": 277.85,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -129,7 +129,7 @@
         "questionStartSec": 319.2,
         "questionEndSec": 323.62,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -146,7 +146,7 @@
         "questionStartSec": 350.62,
         "questionEndSec": 354.02,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -167,7 +167,7 @@
         "questionStartSec": 381.56,
         "questionEndSec": 385.78,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -191,7 +191,7 @@
         "questionStartSec": 420.16,
         "questionEndSec": 431.1,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -215,7 +215,7 @@
         "questionStartSec": 458.52,
         "questionEndSec": 462.74,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -281,10 +281,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

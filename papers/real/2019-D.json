@@ -76,7 +76,7 @@
         "replyStartSec": 86.5,
         "replyEndSec": 108.11,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "度假公寓容易找到吗？",
@@ -96,7 +96,7 @@
         "replyStartSec": 165.7,
         "replyEndSec": 187.03,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "关于慢旅行你最喜欢什么呢？",
@@ -117,7 +117,7 @@
         "replyStartSec": 244.2,
         "replyEndSec": 265.15,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -136,7 +136,7 @@
         "questionStartSec": 306.98,
         "questionEndSec": 311.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -154,7 +154,7 @@
         "questionStartSec": 338.94,
         "questionEndSec": 343.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -177,7 +177,7 @@
         "questionStartSec": 371.96,
         "questionEndSec": 377.42,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -201,7 +201,7 @@
         "questionStartSec": 405.58,
         "questionEndSec": 410.38,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -225,7 +225,7 @@
         "questionStartSec": 440.0,
         "questionEndSec": 446.46,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -291,10 +291,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

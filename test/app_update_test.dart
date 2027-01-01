@@ -1290,14 +1290,22 @@ void main() {
       },
     );
 
-    test('AppUpdateManager locks channel to preview and falls back from mirror to GitHub', () async {
+    test('AppUpdateManager preserves isolated release channel and falls back from mirror to GitHub', () async {
       final requestedChannels = <String>[];
       final auth = AuthController(
         apiBaseUrlProvider: () => 'https://api.opencelst.cv',
         client: MockClient((req) async {
           if (req.url.path == '/api/community/release') {
-            requestedChannels.add(req.url.queryParameters['channel'] ?? '');
-            final json = _sampleRelease();
+            final ch = req.url.queryParameters['channel'] ?? '';
+            requestedChannels.add(ch);
+            final json = ch == 'stable'
+                ? _sampleRelease(
+                    channel: 'stable',
+                    version: '1.2.0',
+                    buildId: 'R20261229120000',
+                    tagName: 'latest',
+                  )
+                : _sampleRelease();
             json['fallback_assets'] = {
               'android': 'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',
             };
@@ -1315,15 +1323,15 @@ void main() {
       );
       addTearDown(auth.dispose);
 
-      // Legacy saved 'stable' preference must still resolve to 'preview'.
+      // Manager respects its configured releaseChannel ('stable').
       SharedPreferences.setMockInitialValues({
         AppUpdateChannelStore.prefsKey: 'stable',
       });
       final attemptedUrls = <String>[];
       final mgr = AppUpdateManager(
-        currentVersion: '1.0.0-alpha',
+        currentVersion: '1.0.0',
         currentBuildNumber: 200,
-        currentBuildId: 'P20261229080000',
+        currentBuildId: 'R20261229080000',
         releaseChannel: 'stable',
         isWebOverride: false,
         isAndroidOverride: true,
@@ -1347,10 +1355,10 @@ void main() {
       addTearDown(mgr.dispose);
 
       await mgr.initialize();
-      expect(mgr.updateChannel, kReleaseChannelPreview);
+      expect(mgr.updateChannel, kReleaseChannelStable);
 
       await mgr.setUpdateChannel('stable');
-      expect(mgr.updateChannel, kReleaseChannelPreview);
+      expect(mgr.updateChannel, kReleaseChannelStable);
 
       final info = await mgr.checkForUpdates(
         authController: auth,
@@ -1358,7 +1366,7 @@ void main() {
         channelOverride: 'stable',
       );
       expect(info, isNotNull);
-      expect(requestedChannels, const ['preview']);
+      expect(requestedChannels, const ['stable']);
       expect(
         mgr.activeTarget?.fallbackUrl,
         'https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk',

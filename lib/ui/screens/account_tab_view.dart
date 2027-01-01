@@ -103,6 +103,31 @@ String _formatAccountDate(int ts) {
   return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
 }
 
+Future<void> openDeleteAccountFlow(
+  BuildContext context,
+  AuthController authController,
+) async {
+  final user = authController.user;
+  if (user == null) return;
+  final acknowledged = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _DeleteAccountWarningDialog(
+      user: user,
+      formatDate: _formatAccountDate,
+    ),
+  );
+  if (acknowledged != true || !context.mounted) return;
+  await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _DeleteAccountVerifyDialog(
+      authController: authController,
+      user: user,
+    ),
+  );
+}
+
 class AccountTabView extends StatelessWidget {
   static const Key themeToggleKey = ValueKey('account-theme-toggle');
 
@@ -168,28 +193,6 @@ class AccountTabView extends StatelessWidget {
     if (ok == true) {
       await authController.logout();
     }
-  }
-
-  Future<void> _openDeleteAccountFlow(BuildContext context) async {
-    final user = authController.user;
-    if (user == null) return;
-    final acknowledged = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _DeleteAccountWarningDialog(
-        user: user,
-        formatDate: _formatAccountDate,
-      ),
-    );
-    if (acknowledged != true || !context.mounted) return;
-    await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _DeleteAccountVerifyDialog(
-        authController: authController,
-        user: user,
-      ),
-    );
   }
 
   @override
@@ -354,6 +357,10 @@ class AccountTabView extends StatelessWidget {
                                   updateManager: updateManager,
                                   themeController: themeController,
                                   isWeb: _isWeb,
+                                  onDeleteAccount: () => openDeleteAccountFlow(
+                                    context,
+                                    authController,
+                                  ),
                                 ),
                               ),
                             );
@@ -418,14 +425,6 @@ class AccountTabView extends StatelessWidget {
                           showChevron: true,
                           onTap: () => _confirmLogout(context),
                         ),
-                        if (user != null)
-                          CelstGroupedRow(
-                            icon: Icons.person_off_rounded,
-                            iconBg: p.red,
-                            title: '注销账号',
-                            showChevron: true,
-                            onTap: () => _openDeleteAccountFlow(context),
-                          ),
                       ],
                     ),
                   ],

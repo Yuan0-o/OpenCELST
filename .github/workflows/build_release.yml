@@ -5,6 +5,17 @@ on:
     branches: [main]
     tags:
       - 'v*.*.*'
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      skip_apple:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       channel:
@@ -121,6 +132,7 @@ jobs:
   build-web-and-deploy:
     name: 2. Build Web & Deploy GitHub Pages
     needs: lint-and-test
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -933,10 +945,21 @@ jobs:
             Remove-Item -Force -ErrorAction SilentlyContinue $sentinelFile
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $prevDir, $testDir
           }
+      - name: Build single-file Windows Portable EXE (USB-ready)
+        shell: pwsh
+        run: |
+          if (Get-Command makensis -ErrorAction SilentlyContinue) {
+            python tools/build_windows_portable.py `
+              --release-dir build/windows/x64/runner/Release `
+              --out build/windows/installer/OpenCELST-Portable-x64.exe `
+              --tag "${{ needs.lint-and-test.outputs.build_number }}"
+          } else {
+            Write-Host "makensis not found; skipping portable EXE"
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: OpenCELST-Windows-Installer
-          path: build/windows/installer/OpenCELST-Setup-x64.exe
+          path: build/windows/installer/OpenCELST-*.exe
 
   build-linux-appimage:
     name: 5. Build Linux AppImage
@@ -1127,14 +1150,14 @@ jobs:
           name: OpenCELST-Linux-AppImage
           path: build/linux/appimage/OpenCELST-x86_64.AppImage
 
-  build-apple:
-    name: 6. Build iOS IPA & MacOS DMG
+  build-ios:
+    name: 6a. Build iOS IPA
     needs: lint-and-test
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_apple) }}
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
     concurrency:
-      group: ci-apple-${{ github.ref }}
+      group: ci-ios-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
@@ -1150,17 +1173,16 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/CocoaPods
-          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
+          key: cocoapods-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
           restore-keys: |
-            cocoapods-${{ runner.os }}-${{ runner.arch }}-
-      - name: Generate iOS & MacOS platform files, Bundle ID, entitlements & brand icons
+            cocoapods-ios-${{ runner.os }}-${{ runner.arch }}-
+      - name: Generate iOS platform files, Bundle ID, entitlements & brand icons
         run: |
-          flutter config --enable-macos-desktop
-          flutter create --platforms=ios,macos --org cv.opencelst --project-name opencelst .
+          flutter create --platforms=ios --org cv.opencelst --project-name opencelst .
           rm -f test/widget_test.dart
           python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
           python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
-          python3 tools/apply_brand_icons.py --root . --platforms ios macos --verify
+          python3 tools/apply_brand_icons.py --root . --platforms ios --verify
       - run: flutter pub get
       - name: Ensure Podfile targets iOS 13.0
         run: |
@@ -1195,7 +1217,6 @@ jobs:
           if [ "$DSYM_COUNT" != "0" ]; then echo "ERROR: Found .dSYM inside Runner.app"; exit 1; fi
           (cd build/ios/ipa && zip -r -y OpenCELST-iOS-unsigned.ipa Payload >/dev/null)
           ls -lh build/ios/ipa/OpenCELST-iOS-unsigned.ipa
-
           PREV_ARGS=()
           PREV_TAG="${{ needs.lint-and-test.outputs.prev_release_tag }}"
           if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
@@ -1204,7 +1225,6 @@ jobs:
           if [ -f /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa ]; then
             PREV_ARGS=(--prev-ipa /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa)
           fi
-
           python3 tools/verify_upgrade_compat.py ios \
             --ipa build/ios/ipa/OpenCELST-iOS-unsigned.ipa \
             ${PREV_ARGS[@]+"${PREV_ARGS[@]}"} \
@@ -1216,6 +1236,42 @@ jobs:
         with:
           name: OpenCELST-iOS-IPA
           path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa
+
+  build-macos:
+    name: 6b. Build MacOS DMG
+    needs: lint-and-test
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_apple) }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ci-macos-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: python3 tools/fetch_resources.py --groups app
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Cache CocoaPods
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            cocoapods-macos-${{ runner.os }}-${{ runner.arch }}-
+      - name: Generate MacOS platform files, Bundle ID, entitlements & brand icons
+        run: |
+          flutter config --enable-macos-desktop
+          flutter create --platforms=macos --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms macos --verify
+      - run: flutter pub get
       - name: Ensure Podfile targets MacOS 11.0
         run: |
           flutter build macos --config-only --release \
@@ -1340,7 +1396,7 @@ jobs:
 
   publish-release:
     name: 7. Publish Native Release
-    needs: [lint-and-test, build-android-apk, build-windows-exe, build-linux-appimage, build-apple]
+    needs: [lint-and-test, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -1373,6 +1429,9 @@ jobs:
           mkdir -p dist/out
           cp dist/apk/*.apk dist/out/
           cp dist/windows/OpenCELST-Setup-x64.exe dist/out/
+          if [ -f dist/windows/OpenCELST-Portable-x64.exe ]; then
+            cp dist/windows/OpenCELST-Portable-x64.exe dist/out/
+          fi
           cp dist/linux/OpenCELST-x86_64.AppImage dist/out/
           cp dist/ios/OpenCELST-iOS-unsigned.ipa dist/out/
           cp dist/macos/OpenCELST-MacOS-Universal.dmg dist/out/
@@ -1474,7 +1533,7 @@ jobs:
 
   deploy-vps:
     name: 8. Auto-Deploy to VPS (App + API + Sites)
-    needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-apple, publish-release]
+    needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos, publish-release]
     if: >-
       always() &&
       needs.lint-and-test.result == 'success' &&
@@ -1483,8 +1542,8 @@ jobs:
       needs.build-windows-exe.result == 'success' &&
       needs.build-linux-appimage.result == 'success' &&
       (
-        (needs.build-apple.result == 'success' && needs.publish-release.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.skip_apple && needs.build-apple.result == 'skipped' && needs.publish-release.result == 'skipped')
+        (needs.build-ios.result == 'success' && needs.build-macos.result == 'success' && needs.publish-release.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.skip_apple && needs.build-ios.result == 'skipped' && needs.build-macos.result == 'skipped' && needs.publish-release.result == 'skipped')
       )
     runs-on: ubuntu-22.04
     timeout-minutes: 45

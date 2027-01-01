@@ -160,6 +160,27 @@ def estimate_mp3_duration_ms(mp3_bytes: bytes, *, bitrate_kbps: int = 48) -> int
     return max(200, int(round((len(mp3_bytes) * 8.0) / kbps)))
 
 
+def prosody_for_sentence(text: str, base_rate: str = RATE) -> tuple[str, str]:
+    """Return subtle (rate, pitch) adjustments for natural non-monotone narration."""
+    s = str(text or "").strip()
+    base_pct = 0
+    if isinstance(base_rate, str) and base_rate.endswith("%"):
+        try:
+            base_pct = int(base_rate[:-1])
+        except ValueError:
+            base_pct = 0
+    if s.endswith("?"):
+        return f"{base_pct - 2:+d}%", "+4Hz"
+    if s.endswith("!"):
+        return f"{base_pct + 2:+d}%", "+3Hz"
+    wc = _word_count(s)
+    if wc >= 18:
+        return f"{base_pct - 2:+d}%", "-1Hz"
+    if wc <= 6:
+        return f"{base_pct + 1:+d}%", "+2Hz"
+    return f"{base_pct:+d}%", "+0Hz"
+
+
 async def synth_mp3_with_boundaries(
     text: str,
     voice: str,
@@ -167,13 +188,54 @@ async def synth_mp3_with_boundaries(
     *,
     timeout: float = 30.0,
 ) -> tuple[bytes, list[dict[str, Any]]]:
-    """Synthesize MP3 bytes in-memory using `edge_tts` and capture timing boundaries."""
+    """Synthesize MP3 bytes in-memory using `edge_tts` with sentence-level prosody and pauses."""
     import edge_tts  # lazy import so pure stdlib environments can import module
 
     cleaned = str(text or "").strip()
     if not cleaned:
         return b"", []
 
+    sentences = _split_sentences(cleaned)
+    # Multi-sentence passages: synthesize per sentence with subtle pitch/rate variation
+    # and stitch natural silent MP3 pauses (288ms between sentences, 504ms after ?/!).
+    if len(sentences) > 1:
+        combined = bytearray()
+        all_bounds: list[dict[str, Any]] = []
+        cursor_ms = 0
+        for s_idx, sent in enumerate(sentences):
+            eff_rate, eff_pitch = prosody_for_sentence(sent, base_rate=rate)
+            seg_bytes, seg_bounds = await _synth_single_chunk(
+                edge_tts, sent, voice, eff_rate, eff_pitch, timeout=timeout
+            )
+            for b in seg_bounds:
+                all_bounds.append(
+                    {
+                        **b,
+                        "offset_ms": int(b.get("offset_ms") or 0) + cursor_ms,
+                    }
+                )
+            combined.extend(seg_bytes)
+            cursor_ms += estimate_mp3_duration_ms(seg_bytes)
+            if s_idx + 1 < len(sentences):
+                frames = 21 if sent.endswith(("?", "!")) else 13
+                pause_bytes = _SILENT_MP3_FRAME_24K_48K_MONO * frames
+                combined.extend(pause_bytes)
+                cursor_ms += frames * 24
+        return bytes(combined), all_bounds
+
+    eff_rate, eff_pitch = prosody_for_sentence(cleaned, base_rate=rate)
+    return await _synth_single_chunk(edge_tts, cleaned, voice, eff_rate, eff_pitch, timeout=timeout)
+
+
+async def _synth_single_chunk(
+    edge_tts: Any,
+    cleaned: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+    *,
+    timeout: float = 30.0,
+) -> tuple[bytes, list[dict[str, Any]]]:
     attempts = _EDGE_VOICE_FALLBACKS.get(voice, (voice, voice, voice))
     last_err: Optional[Exception] = None
     for idx, candidate_voice in enumerate(attempts):
@@ -181,7 +243,14 @@ async def synth_mp3_with_boundaries(
         boundaries: list[dict[str, Any]] = []
         try:
             async def _collect() -> None:
-                comm = edge_tts.Communicate(cleaned, candidate_voice, rate=rate, proxy=_proxy())
+                try:
+                    comm = edge_tts.Communicate(
+                        cleaned, candidate_voice, rate=rate, pitch=pitch, proxy=_proxy()
+                    )
+                except TypeError:
+                    comm = edge_tts.Communicate(
+                        cleaned, candidate_voice, rate=rate, proxy=_proxy()
+                    )
                 async for chunk in comm.stream():
                     ctype = chunk.get("type")
                     if ctype == "audio":

@@ -81,7 +81,7 @@
         "replyStartSec": 80.1,
         "replyEndSec": 105.73,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "中国丝绸是怎么传播到其他国家的？",
@@ -103,7 +103,7 @@
         "replyStartSec": 166.8,
         "replyEndSec": 201.93,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "丝绸行业的现状怎么样？",
@@ -125,7 +125,7 @@
         "replyStartSec": 272.4,
         "replyEndSec": 289.71,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -147,7 +147,7 @@
         "questionStartSec": 324.8,
         "questionEndSec": 328.1,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -168,7 +168,7 @@
         "questionStartSec": 354.66,
         "questionEndSec": 359.28,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -191,7 +191,7 @@
         "questionStartSec": 386.52,
         "questionEndSec": 391.8,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -211,7 +211,7 @@
         "questionStartSec": 421.38,
         "questionEndSec": 428.78,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -232,7 +232,7 @@
         "questionStartSec": 455.58,
         "questionEndSec": 460.36,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -298,10 +298,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

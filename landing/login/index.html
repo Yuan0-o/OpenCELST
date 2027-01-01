@@ -434,7 +434,7 @@ html[data-theme=dark] .client-banner{background:rgba(28,28,32,.74);border-color:
           <h2>欢迎回来</h2>
           <p class="auth-sub">登录后可进入在线测评、同步成绩并提交问题反馈。</p>
           <div class="auth-seg" role="tablist" aria-label="登录方式" style="display:flex;gap:6px;padding:4px;border-radius:999px;background:var(--fill,rgba(120,120,128,.16));margin-bottom:14px;">
-            <button type="button" class="auth-seg-btn is-active" id="modePwBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:var(--bg2,#fff);color:var(--fg,#000);transition:all .18s;">密码登录</button>
+            <button type="button" class="auth-seg-btn is-active" id="modePwBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:var(--bg2,#fff);color:var(--text);transition:all .18s;">密码登录</button>
             <button type="button" class="auth-seg-btn" id="modeEmailBtn" style="flex:1;border:0;border-radius:999px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer;background:transparent;color:var(--dim,#666);transition:all .18s;">邮箱验证码</button>
           </div>
           <div id="pwLoginFields">
@@ -1492,9 +1492,9 @@ function setLoginMode(mode){
   $('pwLoginFields').hidden = isEmail;
   $('emailLoginFields').hidden = !isEmail;
   $('modePwBtn').style.background = isEmail ? 'transparent' : 'var(--bg2,#fff)';
-  $('modePwBtn').style.color = isEmail ? 'var(--dim,#666)' : 'var(--fg,#000)';
+  $('modePwBtn').style.color = isEmail ? 'var(--dim,#666)' : 'var(--text)';
   $('modeEmailBtn').style.background = isEmail ? 'var(--bg2,#fff)' : 'transparent';
-  $('modeEmailBtn').style.color = isEmail ? 'var(--fg,#000)' : 'var(--dim,#666)';
+  $('modeEmailBtn').style.color = isEmail ? 'var(--text)' : 'var(--dim,#666)';
   $('err').textContent = '';
 }
 $('modePwBtn').addEventListener('click', function(){ setLoginMode('password'); });

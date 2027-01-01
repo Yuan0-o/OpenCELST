@@ -416,29 +416,25 @@ class CelstEvaluator {
       final rawSegments = segments.length == 1
           ? [pcmBytes]
           : splitPcmBySilence(pcmBytes, minChunkSec: 30, maxChunkSec: 45);
-      var loudestSeg = rawSegments.first;
-      var maxPeak = computePcmPeak(loudestSeg);
-      for (var i = 1; i < rawSegments.length; i++) {
-        final p = computePcmPeak(rawSegments[i]);
-        if (p > maxPeak) {
-          maxPeak = p;
-          loudestSeg = rawSegments[i];
-        }
-      }
-      final boosted = normalizePcmWithOffset(
-        loudestSeg,
-        targetPeak: 26000,
-        maxBoost: 6.0,
-        trimSilence: true,
-      );
-      try {
-        final retryJson = await _postBackendJson(
-          '/api/xf/iat',
-          {'pcm_b64': base64Encode(boosted.bytes)},
-          timeout: const Duration(seconds: 90),
+      final boostedPieces = <String>[];
+      for (final rawSeg in rawSegments) {
+        if (computePcmPeak(rawSeg) < 200) continue;
+        final boosted = normalizePcmWithOffset(
+          rawSeg,
+          targetPeak: 26000,
+          maxBoost: 6.0,
+          trimSilence: true,
         );
-        transcript = retryJson['transcript']?.toString() ?? transcript;
-      } catch (_) {}
+        try {
+          final piece = (await _transcribeBackendSegment(boosted.bytes)).trim();
+          if (piece.isNotEmpty) {
+            boostedPieces.add(piece);
+          }
+        } catch (_) {}
+      }
+      if (boostedPieces.isNotEmpty) {
+        transcript = boostedPieces.join(' ').trim();
+      }
     }
     return transcript;
   }
@@ -592,9 +588,14 @@ class CelstEvaluator {
     required PartAData partA,
     required RecordedAudio audio,
   }) async {
+    final rawPeak = computePcmPeak(audio.pcmBytes);
+    final normalizedCheckPcm = rawPeak >= 120
+        ? normalizePcmWithOffset(audio.pcmBytes, trimSilence: false).bytes
+        : audio.pcmBytes;
     if (audio.pcmBytes.isEmpty ||
         isPcmEffectivelySilent(audio.pcmBytes) ||
-        !hasAudibleSpeech(audio.pcmBytes)) {
+        (!hasAudibleSpeech(audio.pcmBytes) &&
+            !hasAudibleSpeech(normalizedCheckPcm))) {
       return PartAResult(
         score20: 0.0,
         accuracy: 0.0,
@@ -864,9 +865,14 @@ class CelstEvaluator {
     required String referenceAnswer,
     required RecordedAudio audio,
   }) async {
+    final rawPeak = computePcmPeak(audio.pcmBytes);
+    final normalizedCheckPcm = rawPeak >= 120
+        ? normalizePcmWithOffset(audio.pcmBytes, trimSilence: false).bytes
+        : audio.pcmBytes;
     if (audio.pcmBytes.isEmpty ||
         isPcmEffectivelySilent(audio.pcmBytes) ||
-        !hasAudibleSpeech(audio.pcmBytes)) {
+        (!hasAudibleSpeech(audio.pcmBytes) &&
+            !hasAudibleSpeech(normalizedCheckPcm))) {
       return OpenQuestionResult(
         label: label,
         prompt: prompt,

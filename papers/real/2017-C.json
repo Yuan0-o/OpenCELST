@@ -86,7 +86,7 @@
         "replyStartSec": 95.7,
         "replyEndSec": 110.41,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "这仅仅发生在童年吗？",
@@ -119,7 +119,7 @@
         "replyStartSec": 160.25,
         "replyEndSec": 182.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "你有什么建议给家长呢？",
@@ -152,7 +152,7 @@
         "replyStartSec": 239.1,
         "replyEndSec": 265.61,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -182,7 +182,7 @@
         "questionStartSec": 311.4,
         "questionEndSec": 315.58,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -215,7 +215,7 @@
         "questionStartSec": 342.56,
         "questionEndSec": 347.7,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -246,7 +246,7 @@
         "questionStartSec": 374.4,
         "questionEndSec": 379.1,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -276,7 +276,7 @@
         "questionStartSec": 405.34,
         "questionEndSec": 409.84,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -309,7 +309,7 @@
         "questionStartSec": 437.74,
         "questionEndSec": 443.74,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -375,10 +375,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

@@ -72,7 +72,7 @@
         "replyStartSec": 88.41,
         "replyEndSec": 113.29,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "那意味着我可以穿任何衣服吗？",
@@ -92,7 +92,7 @@
         "replyStartSec": 174.4,
         "replyEndSec": 198.05,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       },
       {
         "promptZh": "我怎么知道在我的公司该穿什么？",
@@ -112,7 +112,7 @@
         "replyStartSec": 258.1,
         "replyEndSec": 274.71,
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -133,7 +133,7 @@
         "questionStartSec": 311.76,
         "questionEndSec": 315.74,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -151,7 +151,7 @@
         "questionStartSec": 344.1,
         "questionEndSec": 349.48,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -176,7 +176,7 @@
         "questionStartSec": 378.42,
         "questionEndSec": 384.16,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -198,7 +198,7 @@
         "questionStartSec": 411.46,
         "questionEndSec": 415.54,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       },
       {
@@ -216,7 +216,7 @@
         "questionStartSec": 444.54,
         "questionEndSec": 450.2,
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -282,10 +282,10 @@
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,

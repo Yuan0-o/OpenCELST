@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../auth/auth_http_client.dart';
 import 'assistant_service.dart';
 
 class AssistantConversation {
@@ -59,6 +61,32 @@ class AssistantStore extends ChangeNotifier {
   String _userId = 'local';
   List<AssistantConversation> _items = [];
   bool _loaded = false;
+  bool _syncing = false;
+  String Function()? _apiBaseUrlProvider;
+  String? Function()? _authTokenProvider;
+
+  void attachCloudSync({
+    required String Function() apiBaseUrlProvider,
+    required String? Function() authTokenProvider,
+  }) {
+    _apiBaseUrlProvider = apiBaseUrlProvider;
+    _authTokenProvider = authTokenProvider;
+  }
+
+  Map<String, String> _cloudHeaders({bool jsonBody = false}) {
+    final tok = _authTokenProvider?.call()?.trim() ?? '';
+    return <String, String>{
+      if (jsonBody) 'Content-Type': 'application/json',
+      if (tok.isNotEmpty) 'Authorization': 'Bearer $tok',
+    };
+  }
+
+  String _cloudBase() =>
+      (_apiBaseUrlProvider?.call() ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+
+  bool get _hasCloud =>
+      _cloudBase().isNotEmpty &&
+      (_authTokenProvider?.call()?.trim().isNotEmpty ?? false);
 
   List<AssistantConversation> get conversations => List.unmodifiable(
         _items.where((e) => e.hasUserMessage),
@@ -89,6 +117,158 @@ class AssistantStore extends ChangeNotifier {
     _items.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     _loaded = true;
     notifyListeners();
+    if (_hasCloud) {
+      unawaited(syncFromServer());
+    }
+  }
+
+  Future<void> syncFromServer() async {
+    if (_syncing || !_hasCloud) return;
+    _syncing = true;
+    final client = createAuthHttpClient();
+    try {
+      final resp = await client
+          .get(
+            Uri.parse('${_cloudBase()}/api/assistant/conversations?limit=100'),
+            headers: _cloudHeaders(),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return;
+      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (obj is! Map || obj['ok'] != true || obj['conversations'] is! List) {
+        return;
+      }
+      final merged = <String, AssistantConversation>{
+        for (final c in _items) c.id: c,
+      };
+      for (final raw in obj['conversations'] as List) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] ?? '').toString().trim();
+        if (id.isEmpty) continue;
+        if (raw['deleted_at'] != null) {
+          merged.remove(id);
+          continue;
+        }
+        final remoteTs = ((raw['updated_at'] as num?)?.toInt() ?? 0) * 1000;
+        final conv = AssistantConversation.fromJson({
+          'id': id,
+          'title': raw['title'] ?? '新对话',
+          'ts': remoteTs,
+          'messages': raw['messages'] ?? const [],
+        });
+        if (conv == null || !conv.hasUserMessage) continue;
+        final existing = merged[id];
+        if (existing == null ||
+            conv.updatedAt.isAfter(existing.updatedAt)) {
+          merged[id] = conv;
+        }
+      }
+      _items = merged.values.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      if (_items.length > maxConversations) {
+        _items = _items.sublist(0, maxConversations);
+      }
+      await _persist();
+      notifyListeners();
+    } catch (_) {
+    } finally {
+      client.close();
+      _syncing = false;
+    }
+  }
+
+  Future<String?> uploadAttachment({
+    required String filename,
+    required String mimeType,
+    required Uint8List bytes,
+  }) async {
+    if (!_hasCloud || bytes.isEmpty) return null;
+    final client = createAuthHttpClient();
+    try {
+      final resp = await client
+          .post(
+            Uri.parse('${_cloudBase()}/api/assistant/attachments'),
+            headers: _cloudHeaders(jsonBody: true),
+            body: jsonEncode(<String, dynamic>{
+              'filename': filename,
+              'mime_type': mimeType,
+              'data_base64': base64Encode(bytes),
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (resp.statusCode != 200 && resp.statusCode != 201) return null;
+      final obj = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (obj is! Map || obj['ok'] != true || obj['attachment'] is! Map) {
+        return null;
+      }
+      final url = (obj['attachment']['url'] ?? '').toString().trim();
+      if (url.isEmpty) return null;
+      return url.startsWith('http') ? url : '${_cloudBase()}$url';
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<Uint8List?> fetchAttachmentBytes(String urlOrPath) async {
+    final raw = urlOrPath.trim();
+    if (raw.isEmpty) return null;
+    final fullUrl = raw.startsWith('http') ? raw : '${_cloudBase()}$raw';
+    final uri = Uri.tryParse(fullUrl);
+    if (uri == null) return null;
+    final client = createAuthHttpClient();
+    try {
+      final resp = await client
+          .get(uri, headers: _cloudHeaders())
+          .timeout(const Duration(seconds: 30));
+      if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+        return resp.bodyBytes;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _pushConversation(AssistantConversation c) async {
+    if (!_hasCloud) return;
+    final client = createAuthHttpClient();
+    try {
+      await client
+          .post(
+            Uri.parse('${_cloudBase()}/api/assistant/conversations'),
+            headers: _cloudHeaders(jsonBody: true),
+            body: jsonEncode(<String, dynamic>{
+              'id': c.id,
+              'title': c.title,
+              'messages': [for (final m in c.messages) m.toJson()],
+              'updated_at': c.updatedAt.millisecondsSinceEpoch ~/ 1000,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _deleteConversationRemote(String id) async {
+    if (!_hasCloud) return;
+    final client = createAuthHttpClient();
+    try {
+      await client
+          .delete(
+            Uri.parse('${_cloudBase()}/api/assistant/conversations/${Uri.encodeComponent(id)}'),
+            headers: _cloudHeaders(),
+          )
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+    } finally {
+      client.close();
+    }
   }
 
   AssistantConversation create() {
@@ -125,12 +305,14 @@ class AssistantStore extends ChangeNotifier {
     }
     await _persist();
     notifyListeners();
+    unawaited(_pushConversation(c));
   }
 
   Future<void> delete(String id) async {
     _items.removeWhere((e) => e.id == id);
     await _persist();
     notifyListeners();
+    unawaited(_deleteConversationRemote(id));
   }
 
   Future<void> clearAll() async {

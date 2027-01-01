@@ -4,6 +4,9 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+
+import 'windows_webview2_host.dart';
 
 import '../../core/browser/in_app_browser_download.dart';
 import '../../core/browser/in_app_browser_theme.dart';
@@ -29,11 +32,10 @@ class InAppWebControllerHandle {
   });
 }
 
-/// Native single-process in-app WebView is active on Android, iOS, and MacOS.
-/// Windows and Linux use the lightweight in-app HTTP reader fallback to avoid
-/// bundling Chromium/CEF or spawning an external background browser process.
+/// Native single-process in-app WebView is active on Android, iOS, macOS,
+/// and Windows (Edge WebView2 with HTTP reader fallback if runtime is absent).
 bool get isNativeWebViewSupported =>
-    Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+    Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows;
 
 final Set<WebViewController> _liveControllers = {};
 
@@ -649,6 +651,14 @@ Widget buildInAppWebView({
   if (!isNativeWebViewSupported) {
     return const SizedBox.shrink();
   }
+  if (Platform.isWindows) {
+    return WindowsWebView2Host(
+      initialUrl: url,
+      onUrlChanged: onUrlChanged,
+      onTitleChanged: onTitleChanged,
+      onUnavailable: onError,
+    );
+  }
   return _NativeWebViewHost(
     url: url,
     onTitleChanged: onTitleChanged,
@@ -941,7 +951,17 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     }
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(_chromeUserAgent(desktopMode: _desktopMode))
+      ..setUserAgent(_chromeUserAgent(desktopMode: _desktopMode));
+    final platformCtrl = _controller.platform;
+    if (platformCtrl is AndroidWebViewController) {
+      platformCtrl.setMediaPlaybackRequiresUserGesture(false);
+      platformCtrl.setOnPlatformPermissionRequest(
+        (PlatformWebViewPermissionRequest request) {
+          request.grant();
+        },
+      );
+    }
+    _controller
       ..addJavaScriptChannel(
         'OpenCelstInAppBrowser',
         onMessageReceived: (JavaScriptMessage message) {
