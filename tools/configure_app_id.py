@@ -2162,6 +2162,22 @@ def _configure_windows(root: Path, app_id: str) -> None:
             cmake_path.write_text(ctxt, encoding="utf-8")
             print(f"[Windows] {cmake_path.relative_to(root)} linked shell32.lib")
 
+    # 2b. Silence MSVC 14.52+ experimental/coroutine deprecation error for webview_windows
+    top_cmake = runner_dir.parent / "CMakeLists.txt"
+    if top_cmake.exists():
+        tctxt = top_cmake.read_text(encoding="utf-8")
+        macro_name = "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
+        if macro_name not in tctxt:
+            def_line = f"\nadd_compile_definitions({macro_name})\n"
+            match = re.search(r"(project\([^\)]*\))", tctxt)
+            if match:
+                insert_at = match.end()
+                tctxt = tctxt[:insert_at] + def_line + tctxt[insert_at:]
+            else:
+                tctxt = def_line + tctxt
+            top_cmake.write_text(tctxt, encoding="utf-8")
+            print(f"[Windows] {top_cmake.relative_to(root)} defined {macro_name}")
+
     # 3. Patch flutter_window.h & flutter_window.cpp with tray/toast notifications & keep-awake channels
     win_h = runner_dir / "flutter_window.h"
     win_cpp = runner_dir / "flutter_window.cpp"
@@ -2565,8 +2581,9 @@ def _configure_linux(root: Path, app_id: str) -> None:
     my_app = linux_dir / "runner" / "my_application.cc"
     if my_app.exists():
         mtxt = my_app.read_text(encoding="utf-8")
-        # Ensure single-instance GTK application (avoid G_APPLICATION_NON_UNIQUE)
-        mtxt = mtxt.replace("G_APPLICATION_NON_UNIQUE", "G_APPLICATION_DEFAULT_FLAGS")
+        # Ensure single-instance GTK application (avoid G_APPLICATION_NON_UNIQUE).
+        # Use ((GApplicationFlags)0) for compatibility with both GLib < 2.74 and >= 2.74.
+        mtxt = mtxt.replace("G_APPLICATION_NON_UNIQUE", "((GApplicationFlags)0)")
         if "cv.opencelst.app/wakelock" not in mtxt:
             updated = mtxt
             if "guint inhibit_cookie;" not in updated:
