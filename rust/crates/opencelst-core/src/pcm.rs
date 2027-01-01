@@ -309,7 +309,7 @@ pub fn build_iat_audio_frames(app_id: &str, pcm: &[u8], chunk_size: usize) -> Ve
             out.push_str("\"}, \"common\": {\"app_id\": ");
             out.push_str(&escaped_app_id);
             out.push_str(
-                "}, \"business\": {\"language\": \"en_us\", \"domain\": \"iat\", \"vad_eos\": 10000, \"ptt\": 1}}",
+                "}, \"business\": {\"language\": \"en_us\", \"domain\": \"iat\", \"vad_eos\": 5000, \"ptt\": 1}}",
             );
             frames.push(out);
         } else {
@@ -413,6 +413,7 @@ mod tests {
         let i0: serde_json::Value = serde_json::from_str(&iat_frames[0]).unwrap();
         assert_eq!(i0["common"]["app_id"], "app\"id");
         assert_eq!(i0["business"]["language"], "en_us");
+        assert_eq!(i0["business"]["vad_eos"], 5000);
         let i2: serde_json::Value = serde_json::from_str(&iat_frames[2]).unwrap();
         assert_eq!(i2["data"]["status"], 2);
     }

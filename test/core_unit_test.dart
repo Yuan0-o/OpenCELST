@@ -2160,6 +2160,180 @@ Woman：Got it, thanks.
       expect(attempts['/api/xf/ise'], 4);
     });
 
+    test('CelstEvaluator splits 120s Part C PCM into <=45s chunks, stitches order, and retries only failed segment', () async {
+      // Build 120s PCM (16kHz/16-bit mono) with quiet valleys at ~40s and ~80s.
+      const totalSec = 120;
+      const bytesPerSec = 32000;
+      final longPcm = Uint8List(totalSec * bytesPerSec);
+      final bd = ByteData.sublistView(longPcm);
+      for (var s = 0; s < totalSec * 16000; s++) {
+        final sec = s ~/ 16000;
+        final inValley = (sec >= 39 && sec <= 40) || (sec >= 79 && sec <= 80);
+        final amp = inValley ? 0 : 4000;
+        final sample = amp == 0 ? 0 : (sin(2 * pi * 440 * s / 16000) * amp).round();
+        bd.setInt16(s * 2, sample, Endian.little);
+      }
+      final audio = RecordedAudio(
+        pcmBytes: longPcm,
+        wavBytes: wrapPcm16kMonoAsWav(longPcm),
+        durationMs: totalSec * 1000,
+      );
+
+      final uploadedChunkSizes = <int>[];
+      var iatCallIndex = 0;
+      var seg2FailedOnce = false;
+      String? gradedTranscript;
+
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/xf/iat') {
+          iatCallIndex += 1;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final chunkBytes = base64Decode(body['pcm_b64'] as String);
+          uploadedChunkSizes.add(chunkBytes.length);
+          // Fail ONLY segment #2 once with HTTP 503; segments #1 and #3 must NOT be re-sent.
+          if (iatCallIndex == 2 && !seg2FailedOnce) {
+            seg2FailedOnce = true;
+            return http.Response('transient upstream error', 503);
+          }
+          final segLabel = switch (uploadedChunkSizes.length) {
+            1 => 'Tom was a taxi driver.',
+            2 || 3 => 'He wrote songs in his spare time.',
+            _ => 'Mary sang his song and won.',
+          };
+          return http.Response(
+            jsonEncode({'transcript': segLabel}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/grade-open') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          gradedTranscript = body['student_transcript'] as String?;
+          return http.Response(
+            jsonEncode({
+              'score': 21.5,
+              'hit': ['taxi driver', 'won'],
+              'missed': [],
+              'feedback': '复述完整流畅',
+              'provider': 'spark:spark-x2.6-4b',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final evaluator = CelstEvaluator(
+        XfKeyPool(overrideEnvB64: ''),
+        backendBaseUrlProvider: () => 'https://api.opencelst.cv',
+        backendTokenProvider: () => 'tok',
+        httpClient: client,
+        retryDelayProvider: (_, __) => Duration.zero,
+      );
+
+      final res = await evaluator.evaluateOpenQuestion(
+        label: 'Part C 故事复述',
+        taskType: '故事复述',
+        prompt: 'Tom 喜欢写歌并最终成名。',
+        keyPoints: const ['taxi driver', 'won'],
+        fullScore: 24.0,
+        referenceAnswer: 'Tom wrote songs and Mary won.',
+        audio: audio,
+      );
+
+      expect(res.hasError, isFalse);
+      expect(res.score, 21.5);
+      expect(seg2FailedOnce, isTrue);
+      // 3 chunks + 1 retry of chunk #2 only = 4 total /api/xf/iat calls.
+      expect(uploadedChunkSizes.length, 4);
+      expect(uploadedChunkSizes[1], uploadedChunkSizes[2]);
+      expect(uploadedChunkSizes.every((len) => len > 0 && len <= 45 * bytesPerSec), isTrue);
+      expect(
+        res.transcript,
+        'Tom was a taxi driver. He wrote songs in his spare time. Mary sang his song and won.',
+      );
+      expect(gradedTranscript, res.transcript);
+    });
+
+    test('CelstEvaluator boosted retry for empty 120s Part C transcript sends only loudest segment', () async {
+      const totalSec = 120;
+      const bytesPerSec = 32000;
+      final longPcm = Uint8List(totalSec * bytesPerSec);
+      final bd = ByteData.sublistView(longPcm);
+      for (var s = 0; s < totalSec * 16000; s++) {
+        final sec = s ~/ 16000;
+        // Segment 2 (around 50s..70s) is much louder than segments 1 and 3.
+        final amp = (sec >= 50 && sec <= 70) ? 2000 : 500;
+        final sample = (sin(2 * pi * 440 * s / 16000) * amp).round();
+        bd.setInt16(s * 2, sample, Endian.little);
+      }
+      final audio = RecordedAudio(
+        pcmBytes: longPcm,
+        wavBytes: wrapPcm16kMonoAsWav(longPcm),
+        durationMs: totalSec * 1000,
+      );
+
+      final uploadedSizes = <int>[];
+      var callNum = 0;
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/xf/iat') {
+          callNum += 1;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final chunkBytes = base64Decode(body['pcm_b64'] as String);
+          uploadedSizes.add(chunkBytes.length);
+          if (callNum <= 3) {
+            return http.Response(
+              jsonEncode({'transcript': ''}),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response(
+            jsonEncode({'transcript': 'Recovered loudest segment.'}),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/grade-open') {
+          return http.Response(
+            jsonEncode({
+              'score': 10.0,
+              'hit': [],
+              'missed': ['k1'],
+              'feedback': 'ok',
+              'provider': 'spark:spark-x2.6-4b',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final evaluator = CelstEvaluator(
+        XfKeyPool(overrideEnvB64: ''),
+        backendBaseUrlProvider: () => 'https://api.opencelst.cv',
+        backendTokenProvider: () => 'tok',
+        httpClient: client,
+      );
+
+      final res = await evaluator.evaluateOpenQuestion(
+        label: 'Part C 故事复述',
+        taskType: '故事复述',
+        prompt: 'prompt',
+        keyPoints: const ['k1'],
+        fullScore: 24.0,
+        referenceAnswer: 'ref',
+        audio: audio,
+      );
+
+      expect(res.hasError, isFalse);
+      expect(res.transcript, 'Recovered loudest segment.');
+      expect(uploadedSizes.length, 4);
+      expect(uploadedSizes.every((len) => len > 0 && len <= 45 * bytesPerSec), isTrue);
+    });
+
     test('XfKeyPool normalizes swapped keys, demotes malformed 32-char pairs, isolates slots, and fails over on 401', () async {
       const hexKey = '0123456789abcdef0123456789abcdef';
       const b64Secret = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4';

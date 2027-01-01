@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -349,17 +350,83 @@ class CelstEvaluator {
     return res;
   }
 
+  bool _isRetryableBackendSegmentError(Object error) {
+    if (error is TimeoutException || error is http.ClientException) return true;
+    final msg = error.toString();
+    if (msg.contains('SocketException') ||
+        msg.contains('HandshakeException') ||
+        msg.contains('Connection closed') ||
+        msg.contains('Connection reset')) {
+      return true;
+    }
+    final m = RegExp(r'HTTP (\d{3}):').firstMatch(msg);
+    if (m != null) {
+      final code = int.tryParse(m.group(1)!) ?? 0;
+      // HTTP 429 is already retried up to 4 times inside _postBackendJson.
+      return code == 408 || (code >= 500 && code != 501);
+    }
+    return false;
+  }
+
+  Future<String> _transcribeBackendSegment(Uint8List segBytes) async {
+    final payload = {'pcm_b64': base64Encode(segBytes)};
+    const segTimeout = Duration(seconds: 90);
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      try {
+        final respJson = await _postBackendJson(
+          '/api/xf/iat',
+          payload,
+          timeout: segTimeout,
+        );
+        return respJson['transcript']?.toString() ?? '';
+      } catch (e) {
+        if (attempt < 2 && _isRetryableBackendSegmentError(e)) {
+          final delay = retryDelayProvider?.call(
+                attempt,
+                const Duration(milliseconds: 500),
+              ) ??
+              const Duration(milliseconds: 500);
+          if (delay > Duration.zero) {
+            await Future<void>.delayed(delay);
+          }
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw StateError('语音听写分段请求失败');
+  }
+
   Future<String> _transcribeViaBackend(Uint8List pcmBytes) async {
     final prepared = normalizePcmWithOffset(pcmBytes, trimSilence: false);
-    final firstJson = await _postBackendJson(
-      '/api/xf/iat',
-      {'pcm_b64': base64Encode(prepared.bytes)},
-      timeout: const Duration(seconds: 60),
+    final segments = splitPcmBySilence(
+      prepared.bytes,
+      minChunkSec: 30,
+      maxChunkSec: 45,
     );
-    var transcript = firstJson['transcript']?.toString() ?? '';
+    final pieces = <String>[];
+    for (final seg in segments) {
+      final piece = (await _transcribeBackendSegment(seg)).trim();
+      if (piece.isNotEmpty) {
+        pieces.add(piece);
+      }
+    }
+    var transcript = pieces.join(' ').trim();
     if (!hasMeaningfulTranscript(transcript) && computePcmPeak(pcmBytes) >= 400) {
+      final rawSegments = segments.length == 1
+          ? [pcmBytes]
+          : splitPcmBySilence(pcmBytes, minChunkSec: 30, maxChunkSec: 45);
+      var loudestSeg = rawSegments.first;
+      var maxPeak = computePcmPeak(loudestSeg);
+      for (var i = 1; i < rawSegments.length; i++) {
+        final p = computePcmPeak(rawSegments[i]);
+        if (p > maxPeak) {
+          maxPeak = p;
+          loudestSeg = rawSegments[i];
+        }
+      }
       final boosted = normalizePcmWithOffset(
-        pcmBytes,
+        loudestSeg,
         targetPeak: 26000,
         maxBoost: 6.0,
         trimSilence: true,
@@ -368,7 +435,7 @@ class CelstEvaluator {
         final retryJson = await _postBackendJson(
           '/api/xf/iat',
           {'pcm_b64': base64Encode(boosted.bytes)},
-          timeout: const Duration(seconds: 60),
+          timeout: const Duration(seconds: 90),
         );
         transcript = retryJson['transcript']?.toString() ?? transcript;
       } catch (_) {}

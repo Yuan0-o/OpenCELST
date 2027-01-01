@@ -771,6 +771,64 @@ class XfProxyUnitTests(unittest.TestCase):
         chunk_lens = [len(base64.b64decode(f["data"]["audio"])) for f in sent_frames]
         self.assertEqual(chunk_lens, [1280, 1280, 440, 0])
 
+    def test_transcribe_iat_pcm_multi_segment_bounded_concurrency_order_and_fail_fast(self) -> None:
+        env = {"XF_APP_ID": "appMulti", "XF_API_KEY": "kMulti", "XF_API_SECRET": "sMulti"}
+        long_pcm = b"\x01\x00" * (130 * 16000)  # 130s -> 3 segments (>= 42s..55s each)
+
+        async def _run_order_and_concurrency() -> str:
+            active = 0
+            max_active = 0
+            call_count = 0
+
+            async def fake_single(cred, all_creds, seg_bytes, timeout):
+                nonlocal active, max_active, call_count
+                call_count += 1
+                idx = call_count
+                active += 1
+                max_active = max(max_active, active)
+                try:
+                    # Segment 2 finishes faster than segment 1 to verify order preservation.
+                    await asyncio.sleep(0.08 if idx == 1 else (0.02 if idx == 2 else 0.03))
+                    return f"seg{idx}"
+                finally:
+                    active -= 1
+
+            with mock.patch.object(xp, "_iat_single_segment", side_effect=fake_single):
+                result = await xp.transcribe_iat_pcm(
+                    long_pcm,
+                    env=env,
+                    rotator=xp.XfKeyPoolRotator(),
+                )
+            self.assertEqual(call_count, 3)
+            self.assertEqual(max_active, 2)
+            return result
+
+        out = asyncio.run(_run_order_and_concurrency())
+        self.assertEqual(out, "seg1 seg2 seg3")
+
+        async def _run_fail_fast() -> None:
+            idx = 0
+
+            async def fake_single_err(cred, all_creds, seg_bytes, timeout):
+                nonlocal idx
+                idx += 1
+                cur = idx
+                if cur == 2:
+                    await asyncio.sleep(0.01)
+                    raise xp.XfUpstreamError("bad segment", code=10105, key_name=cred.name)
+                await asyncio.sleep(0.1)
+                return f"seg{cur}"
+
+            with mock.patch.object(xp, "_iat_single_segment", side_effect=fake_single_err):
+                with self.assertRaises(xp.XfUpstreamError):
+                    await xp.transcribe_iat_pcm(
+                        long_pcm,
+                        env=env,
+                        rotator=xp.XfKeyPoolRotator(),
+                    )
+
+        asyncio.run(_run_fail_fast())
+
 
 if __name__ == "__main__":
     unittest.main()

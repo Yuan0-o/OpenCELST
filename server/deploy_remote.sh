@@ -1700,10 +1700,15 @@ try:
     paper_2026a_path = repo_dir / "assets" / "papers" / "2026-A.json"
     parta_text = ""
     partc_text = ""
+    partc_hint_zh = ""
+    partc_key_points = []
     if paper_2026a_path.is_file():
         _p26 = json.loads(paper_2026a_path.read_text(encoding="utf-8"))
         parta_text = str((_p26.get("partA") or {}).get("text") or "").strip()
-        partc_text = str((_p26.get("partC") or {}).get("storyTranscript") or "").strip()
+        _p26_c = _p26.get("partC") or {}
+        partc_text = str(_p26_c.get("storyTranscript") or "").strip()
+        partc_hint_zh = str(_p26_c.get("storyHintZh") or "").strip()
+        partc_key_points = [str(kp) for kp in (_p26_c.get("keyPoints") or []) if str(kp).strip()]
 
     def _prepare_media_pcm(local_path: Path, remote_url: str, dest_pcm: Path, duration_sec: float) -> bool:
         src = local_path if local_path.is_file() else None
@@ -1731,6 +1736,9 @@ try:
 
     pcm_b64 = ""
     iat_pcm_b64 = ""
+    iat_is_full_partc = False
+    grade_task_type = "Part B 回答"
+    grade_full_score = 2.0
     grade_prompt = ""
     grade_key_points = []
     grade_ref_answer = ""
@@ -1862,30 +1870,50 @@ try:
                 flush=True,
             )
             break
-    assert passed_ise, f"xf-ise rejected sample on all candidates: {last_ise_err}"
+        assert passed_ise, f"xf-ise rejected sample on all candidates: {last_ise_err}"
+
+        # Always verify full ~109s 2026-A Part C multi-segment IAT when media is reachable
+        if partc_text:
+            partc_pcm_path = xf_dir / "partc-full-verify.pcm"
+            if _prepare_media_pcm(
+                Path("/var/www/opencelst-media/papers/2026-A/partC.m4a"),
+                "https://api.opencelst.cv/media/papers/2026-A/partC.m4a",
+                partc_pcm_path,
+                109.02,
+            ):
+                partc_pcm_bytes = partc_pcm_path.read_bytes()
+                assert len(partc_pcm_bytes) > 55 * 32000, f"Part C PCM too short for multi-segment IAT: {len(partc_pcm_bytes)}"
+                iat_pcm_b64 = _base64.b64encode(partc_pcm_bytes).decode("ascii")
+                iat_is_full_partc = True
+                grade_task_type = "故事复述"
+                grade_full_score = 24.0
+                grade_prompt = partc_hint_zh or "What did Tom enjoy doing in his spare time and how did he become famous?"
+                grade_key_points = partc_key_points or ["writing songs", "Mary sang his song and won a contest"]
+                grade_ref_answer = partc_text
 
     st_iat, iat_res = _req_json(
         "POST",
         f"{base_url}/api/xf/iat",
         token,
         payload={"pcm_b64": iat_pcm_b64 or pcm_b64},
-        timeout=65.0,
+        timeout=120.0,
     )
     assert st_iat == 200, f"xf-iat expected 200, got {st_iat}: {iat_res}"
     transcript = str(iat_res.get("transcript") or "").strip()
-    assert len(_re.findall(r"[A-Za-z]+", transcript)) >= 3, f"xf-iat transcript too short: {transcript!r}"
-    print(f"[xf-iat verify OK] transcript={transcript!r}", flush=True)
+    min_iat_words = 30 if iat_is_full_partc else 3
+    assert len(_re.findall(r"[A-Za-z]+", transcript)) >= min_iat_words, f"xf-iat transcript too short: {transcript!r}"
+    print(f"[xf-iat verify OK] full_partc={iat_is_full_partc} words={len(_re.findall(r'[A-Za-z]+', transcript))} transcript={transcript!r}", flush=True)
 
     st_grade, grade_res = _req_json(
         "POST",
         f"{base_url}/api/grade-open",
         token,
         payload={
-            "task_type": "Part B 回答",
+            "task_type": grade_task_type,
             "prompt": grade_prompt,
             "student_transcript": transcript,
             "key_points": grade_key_points,
-            "full_score": 2.0,
+            "full_score": grade_full_score,
             "reference_answer": grade_ref_answer,
         },
         timeout=45.0,
@@ -1895,7 +1923,7 @@ try:
     grade_provider = str(grade_res.get("provider") or "").strip()
     assert grade_score > 0.0, f"grade-open score={grade_score} (expected > 0): {grade_res}"
     assert grade_provider, f"grade-open missing provider: {grade_res}"
-    print(f"[grade-open verify OK] score={grade_score}/2.0 provider={grade_provider}", flush=True)
+    print(f"[grade-open verify OK] score={grade_score}/{grade_full_score} provider={grade_provider}", flush=True)
 
     # Live Aure attachment end-to-end verification (upload -> GET 200 -> chat SSE -> DELETE -> GET 404)
     aure_uploaded_ids = []

@@ -1016,13 +1016,30 @@ async def transcribe_iat_pcm(
     creds = resolve_xf_credentials(env)
     active_rotator = _DEFAULT_XF_ROTATOR if rotator is None else rotator
     segments = split_pcm_by_silence(pcm_bytes, min_chunk_sec=42, max_chunk_sec=55)
-    transcripts: list[str] = []
-    for seg in segments:
+    if len(segments) == 1:
         piece = await active_rotator.run_with_failover(
             creds,
-            lambda cred, s=seg: _iat_single_segment(cred, creds, s, timeout),
+            lambda cred, s=segments[0]: _iat_single_segment(cred, creds, s, timeout),
         )
-        cleaned = str(piece or "").strip()
-        if cleaned:
-            transcripts.append(cleaned)
+        return str(piece or "").strip()
+
+    sem = asyncio.Semaphore(2)
+
+    async def _run_seg(seg: bytes) -> str:
+        async with sem:
+            return await active_rotator.run_with_failover(
+                creds,
+                lambda cred, s=seg: _iat_single_segment(cred, creds, s, timeout),
+            )
+
+    tasks = [asyncio.create_task(_run_seg(seg)) for seg in segments]
+    try:
+        raw_pieces = await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    transcripts = [cleaned for piece in raw_pieces if (cleaned := str(piece or "").strip())]
     return " ".join(transcripts).strip()

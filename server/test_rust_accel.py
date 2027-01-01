@@ -166,6 +166,7 @@ class RustAccelParityTests(unittest.TestCase):
         iat_frames = R.build_iat_audio_frames('app"id', raw, 500)
         parsed_iat = [json.loads(f) for f in iat_frames]
         self.assertEqual(parsed_iat[0]["common"]["app_id"], 'app"id')
+        self.assertEqual(parsed_iat[0]["business"]["vad_eos"], 5000)
         self.assertEqual(parsed_iat[0]["data"]["status"], 0)
         self.assertEqual(parsed_iat[-1]["data"]["status"], 2)
 
