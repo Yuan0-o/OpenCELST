@@ -2116,8 +2116,8 @@ async def assistant_delete_conversation(
     return _json({"ok": True})
 
 
-@router.post("/api/assistant/attachments")
-async def assistant_upload_attachment(
+@router.post("/api/assistant/sync-attachments")
+async def assistant_upload_sync_attachment(
     request: Request,
     user: dict[str, Any] = Depends(require_current_user),
 ):
@@ -2154,12 +2154,12 @@ async def assistant_upload_attachment(
         size_bytes=len(data),
         storage_key=str(target),
     )
-    meta["url"] = f"/api/assistant/attachments/{att_id}"
+    meta["url"] = f"/api/assistant/sync-attachments/{att_id}"
     return _json({"ok": True, "attachment": meta}, status=201, cache="private, no-store")
 
 
-@router.get("/api/assistant/attachments/{att_id}")
-async def assistant_download_attachment(
+@router.get("/api/assistant/sync-attachments/{att_id}")
+async def assistant_download_sync_attachment(
     att_id: str,
     user: dict[str, Any] = Depends(require_current_user),
 ):

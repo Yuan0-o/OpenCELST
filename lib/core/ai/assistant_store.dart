@@ -187,7 +187,7 @@ class AssistantStore extends ChangeNotifier {
     try {
       final resp = await client
           .post(
-            Uri.parse('${_cloudBase()}/api/assistant/attachments'),
+            Uri.parse('${_cloudBase()}/api/assistant/sync-attachments'),
             headers: _cloudHeaders(jsonBody: true),
             body: jsonEncode(<String, dynamic>{
               'filename': filename,
