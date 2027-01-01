@@ -66,25 +66,29 @@ class DesktopSidebarNav extends StatelessWidget {
                         alignment: showExpanded
                             ? Alignment.centerLeft
                             : Alignment.center,
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            key: toggleButtonKey,
-                            onTap: onToggleExpanded,
-                            borderRadius: BorderRadius.circular(IosRadius.sm),
-                            child: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: CelstShape.squircleDecoration(
-                                radius: IosRadius.sm,
-                                color: p.fill.withValues(alpha: 0.45),
-                              ),
-                              child: Icon(
-                                expanded
-                                    ? Icons.menu_open_rounded
-                                    : Icons.menu_rounded,
-                                size: 20,
-                                color: p.label,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              key: toggleButtonKey,
+                              mouseCursor: SystemMouseCursors.click,
+                              onTap: onToggleExpanded,
+                              borderRadius: BorderRadius.circular(IosRadius.sm),
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: CelstShape.squircleDecoration(
+                                  radius: IosRadius.sm,
+                                  color: p.fill.withValues(alpha: 0.45),
+                                ),
+                                child: Icon(
+                                  expanded
+                                      ? Icons.menu_open_rounded
+                                      : Icons.menu_rounded,
+                                  size: 20,
+                                  color: p.label,
+                                ),
                               ),
                             ),
                           ),
@@ -140,45 +144,50 @@ class _SidebarItemRow extends StatelessWidget {
       child: Tooltip(
         message: expanded ? '' : item.label,
         waitDuration: const Duration(milliseconds: 500),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: Key('desktop-sidebar-item-${item.label}'),
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(IosRadius.md),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              height: 44,
-              padding: EdgeInsets.symmetric(horizontal: expanded ? 12 : 0),
-              decoration: CelstShape.squircleDecoration(
-                radius: IosRadius.md,
-                color: bg,
-              ),
-              child: Row(
-                mainAxisAlignment:
-                    expanded ? MainAxisAlignment.start : MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    selected ? item.activeIcon : item.icon,
-                    size: 21,
-                    color: fg,
-                  ),
-                  if (expanded) ...[
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.fade,
-                        softWrap: false,
-                        style: IosText.subheadline(color: fg).copyWith(
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: Key('desktop-sidebar-item-${item.label}'),
+              mouseCursor: SystemMouseCursors.click,
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(IosRadius.md),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                height: 44,
+                padding: EdgeInsets.symmetric(horizontal: expanded ? 12 : 0),
+                decoration: CelstShape.squircleDecoration(
+                  radius: IosRadius.md,
+                  color: bg,
+                ),
+                child: Row(
+                  mainAxisAlignment: expanded
+                      ? MainAxisAlignment.start
+                      : MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      selected ? item.activeIcon : item.icon,
+                      size: 21,
+                      color: fg,
+                    ),
+                    if (expanded) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.fade,
+                          softWrap: false,
+                          style: IosText.subheadline(color: fg).copyWith(
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
