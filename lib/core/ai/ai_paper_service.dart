@@ -689,6 +689,38 @@ class AiPaperService {
     }
   }
 
+  /// Appends `proxy=1` on Web for backend `/download` and `/papers/*.zip` URLs
+  /// so browsers receive ZIP bytes with CORS headers instead of R2 302 redirects.
+  @visibleForTesting
+  Uri appendProxyQueryIfWeb(
+    Uri uri, {
+    String? apiBaseUrl,
+    bool? forceWebProxy,
+  }) {
+    final useWebProxy = forceWebProxy ?? kIsWeb;
+    if (!useWebProxy) return uri;
+    final rawBase = (apiBaseUrl ?? _config.apiBaseUrl).trim();
+    if (rawBase.isNotEmpty) {
+      final baseUri = Uri.tryParse(rawBase);
+      if (baseUri != null &&
+          baseUri.host.isNotEmpty &&
+          uri.host.isNotEmpty &&
+          uri.host.toLowerCase() != baseUri.host.toLowerCase()) {
+        return uri;
+      }
+    }
+    final p = uri.path.toLowerCase();
+    final needsProxy = p.contains('/download') || p.startsWith('/papers/');
+    if (!needsProxy) return uri;
+    if (uri.queryParameters.containsKey('proxy')) return uri;
+    return uri.replace(
+      queryParameters: <String, String>{
+        ...uri.queryParameters,
+        'proxy': '1',
+      },
+    );
+  }
+
   /// Downloads a finished cloud job `.zip` and imports it into a [CelstPaper].
   /// Includes retry + Web zero-preflight `/papers/<paper_id>.zip` fallback.
   Future<CelstPaper?> downloadFinishedJobPaper(
@@ -704,32 +736,34 @@ class AiPaperService {
       if (_config.apiToken.isNotEmpty) 'X-Access-Token': _config.apiToken,
       if (_activeAuthToken != null) 'Authorization': 'Bearer $_activeAuthToken',
     };
-    final candidates = <({Uri uri, bool withAuth})>[
-      if (kIsWeb)
-        (
-          uri: Uri.parse(
-            '$base/api/generate-paper/jobs/${Uri.encodeComponent(jobId)}/download?proxy=1',
-          ),
-          withAuth: true,
-        ),
-      (
-        uri: Uri.parse('$base/api/generate-paper/jobs/${Uri.encodeComponent(jobId)}/download'),
-        withAuth: true,
-      ),
-      if (downloadUrl != null && downloadUrl.trim().isNotEmpty)
-        (
-          uri: Uri.parse(
+    final rawDownloadUri = (downloadUrl != null && downloadUrl.trim().isNotEmpty)
+        ? Uri.tryParse(
             downloadUrl.startsWith('http')
                 ? downloadUrl.trim()
                 : (downloadUrl.startsWith('/')
                     ? '$base${downloadUrl.trim()}'
                     : '$base/${downloadUrl.trim()}'),
-          ),
+          )
+        : null;
+    final candidates = <({Uri uri, bool withAuth})>[
+      (
+        uri: appendProxyQueryIfWeb(
+          Uri.parse('$base/api/generate-paper/jobs/${Uri.encodeComponent(jobId)}/download'),
+          apiBaseUrl: base,
+        ),
+        withAuth: true,
+      ),
+      if (rawDownloadUri != null)
+        (
+          uri: appendProxyQueryIfWeb(rawDownloadUri, apiBaseUrl: base),
           withAuth: false,
         ),
       if (paperId != null && paperId.trim().isNotEmpty)
         (
-          uri: Uri.parse('$base/papers/${Uri.encodeComponent(paperId.trim())}.zip'),
+          uri: appendProxyQueryIfWeb(
+            Uri.parse('$base/papers/${Uri.encodeComponent(paperId.trim())}.zip'),
+            apiBaseUrl: base,
+          ),
           withAuth: false,
         ),
     ];
@@ -757,6 +791,12 @@ class AiPaperService {
               final resolved = _resolveRelativeVideoUrl(rawPaper, base);
               await GlyphGuard.ensurePaper(resolved);
               return resolved;
+            }
+            if (attempt == 0 &&
+                (resp.statusCode == 429 ||
+                    resp.statusCode == 503 ||
+                    resp.statusCode >= 500)) {
+              await Future<void>.delayed(const Duration(milliseconds: 800));
             }
           } catch (_) {
             if (attempt == 0) {
@@ -2140,6 +2180,12 @@ class AiPaperService {
               }
             } else if (resolvedPaperId.isNotEmpty) {
               fallbackUri = Uri.tryParse('$base/papers/$resolvedPaperId.zip');
+            }
+            if (fallbackUri != null) {
+              fallbackUri = appendProxyQueryIfWeb(
+                fallbackUri,
+                apiBaseUrl: base,
+              );
             }
 
             http.Response? dlResp;

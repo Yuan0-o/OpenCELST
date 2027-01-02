@@ -1055,6 +1055,80 @@ fi
 echo "=== [C] Configure & reload no-cache headers ==="
 run_priv python3 "$CACHE_TOOL" --apply
 
+echo "=== [C1] Ensure Nginx AI paper job routes are not throttled by opencelst_gen ==="
+run_priv python3 - <<'PY_NGX_LIMIT'
+import subprocess
+from pathlib import Path
+
+limit_conf = Path("/etc/nginx/conf.d/opencelst-limit.conf")
+api_site = Path("/etc/nginx/sites-available/api.opencelst.cv")
+changed = False
+
+desired_limit = """map $http_cf_connecting_ip $opencelst_limit_key {
+    default $http_cf_connecting_ip;
+    ""      $binary_remote_addr;
+}
+limit_req_zone $opencelst_limit_key zone=opencelst_gen:10m rate=10r/m;
+limit_req_zone $opencelst_limit_key zone=opencelst_jobs:10m rate=30r/s;
+limit_req_status 429;
+"""
+if limit_conf.parent.is_dir() and (
+    not limit_conf.is_file()
+    or "zone=opencelst_jobs" not in limit_conf.read_text(encoding="utf-8", errors="ignore")
+    or "rate=6r/m" in limit_conf.read_text(encoding="utf-8", errors="ignore")
+):
+    limit_conf.write_text(desired_limit, encoding="utf-8")
+    changed = True
+    print(f"[nginx-limit] Updated {limit_conf}")
+
+if api_site.is_file():
+    src = api_site.read_text(encoding="utf-8", errors="ignore")
+    old_block = """    location /api/generate-paper {
+        limit_req zone=opencelst_gen burst=3 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }"""
+    new_block = """    location = /api/generate-paper {
+        limit_req zone=opencelst_gen burst=5 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }
+    location ^~ /api/generate-paper/jobs {
+        limit_req zone=opencelst_jobs burst=60 nodelay;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }"""
+    if old_block in src:
+        api_site.write_text(src.replace(old_block, new_block, 1), encoding="utf-8")
+        changed = True
+        print(f"[nginx-limit] Split /api/generate-paper and /api/generate-paper/jobs in {api_site}")
+
+if changed:
+    subprocess.run(["nginx", "-t"], check=True)
+    subprocess.run(["systemctl", "reload", "nginx"], check=True)
+    print("[nginx-limit] Reloaded nginx")
+else:
+    print("[nginx-limit] Already up to date")
+PY_NGX_LIMIT
+
 if [ -n "${LANDING_ROOT:-}" ]; then
   echo "=== [C2] Landing subpath diagnostics ==="
   ls -ld "${LANDING_ROOT}" "${LANDING_ROOT}/download" "${LANDING_ROOT}/download/index.html" 2>&1 || true

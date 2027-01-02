@@ -2093,17 +2093,72 @@ def list_papers():
     return JSONResponse(_read_generated_index())
 
 
+def _fetch_r2_zip_bytes(raw: dict[str, Any]) -> Optional[bytes]:
+    """Download ZIP bytes from R2 by key, falling back to public r2Url when available."""
+    r2_key = str(raw.get("r2Key") or "").strip()
+    if r2_key:
+        data = r2_storage.get_r2_client().download_bytes(r2_key)
+        if data and data[:2] == b"PK":
+            return data
+    r2_url = str(raw.get("r2Url") or "").strip()
+    if r2_url:
+        try:
+            resp = httpx.get(
+                _append_r2_cache_buster(r2_url, raw),
+                timeout=30.0,
+                follow_redirects=True,
+            )
+            if resp.status_code == 200 and resp.content[:2] == b"PK":
+                return resp.content
+        except Exception:
+            return None
+    return None
+
+
 @app.get("/papers/{filename}")
-def get_paper_file(filename: str):
-    if "/" in filename or ".." in filename or not filename.endswith(".zip"):
+def get_paper_file(
+    filename: str,
+    request: Request,
+    proxy: Optional[str] = Query(default=None),
+):
+    if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="非法文件名")
-    redirect = _r2_redirect_for_filename(filename)
-    if redirect is not None:
-        return redirect
+    want_proxy = str(proxy or "").strip().lower() in ("1", "true", "yes")
+    if not want_proxy:
+        redirect = _r2_redirect_for_filename(filename)
+        if redirect is not None:
+            return redirect
+    origin = (request.headers.get("origin") or "").strip()
+    cors_headers: dict[str, str] = {}
+    if want_proxy and origin and _ALLOWED_ORIGIN_REGEX.match(origin):
+        cors_headers = {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Vary": "Origin",
+        }
     target = GENERATED_DIR / filename
-    if not target.exists():
-        raise HTTPException(status_code=404, detail="试卷不存在")
-    return FileResponse(target, media_type="application/zip", filename=filename)
+    if target.exists():
+        return FileResponse(
+            target,
+            media_type="application/zip",
+            filename=filename,
+            headers={**_NO_CACHE_HEADERS, **cors_headers} if want_proxy else None,
+        )
+    if want_proxy:
+        raw = EXERCISE_CATALOG.get_item_raw(Path(filename).stem)
+        if isinstance(raw, dict):
+            data = _fetch_r2_zip_bytes(raw)
+            if data:
+                return Response(
+                    content=data,
+                    media_type="application/zip",
+                    headers={
+                        **_NO_CACHE_HEADERS,
+                        **cors_headers,
+                        "Content-Disposition": f'attachment; filename="{filename}"',
+                    },
+                )
+    raise HTTPException(status_code=404, detail="试卷不存在")
 
 
 def _decode_xf_pcm(pcm_b64: str) -> bytes:
@@ -4154,22 +4209,20 @@ def download_generate_paper_job(
     if want_proxy and paper_id:
         raw = EXERCISE_CATALOG.get_item_raw(paper_id)
         if isinstance(raw, dict):
-            r2_key = str(raw.get("r2Key") or "").strip()
             filename = str(raw.get("filename") or f"{paper_id}.zip")
-            if r2_key:
-                data = r2_storage.get_r2_client().download_bytes(r2_key)
-                if data:
-                    from fastapi.responses import Response
-                    return Response(
-                        content=data,
-                        media_type="application/zip",
-                        headers={
-                            **clean_headers,
-                            **_NO_CACHE_HEADERS,
-                            **cors_headers,
-                            "Content-Disposition": f'attachment; filename="{filename}"',
-                        },
-                    )
+            data = _fetch_r2_zip_bytes(raw)
+            if data:
+                from fastapi.responses import Response
+                return Response(
+                    content=data,
+                    media_type="application/zip",
+                    headers={
+                        **clean_headers,
+                        **_NO_CACHE_HEADERS,
+                        **cors_headers,
+                        "Content-Disposition": f'attachment; filename="{filename}"',
+                    },
+                )
     if zip_path is None or not zip_path.exists():
         raise HTTPException(status_code=404, detail="生成的题包文件不存在")
     return FileResponse(
