@@ -12,7 +12,9 @@ import '../../core/models/exam_result.dart';
 import '../../core/navigation/web_focus_guard.dart';
 import '../../core/system/screen_wakelock.dart';
 import '../../core/video/video_source_resolver.dart';
+import '../../core/xfyun/background_grading_manager.dart';
 import '../../core/xfyun/celst_evaluator.dart';
+import '../ios/ios_ui.dart';
 import '../theme/celst_theme.dart';
 import '../theme/ios_tokens.dart';
 import '../theme/squircle.dart';
@@ -240,6 +242,8 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
   int _gradeDone = 0;
   int _gradeTotal = 10;
   String _gradingHint = '正在上传评分...';
+  bool _gradingInBackground = false;
+  BackgroundGradingJob? _activeGradingJob;
   bool _exitDialogOpen = false;
   bool _exiting = false;
   BuildContext? _exitDialogContext;
@@ -1849,22 +1853,67 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
     });
 
     final elapsedMs = DateTime.now().difference(_startedAt).inMilliseconds;
-    final record = await widget.evaluator.evaluateFullExamBatch(
-      paper: paper,
-      bundle: bundle,
-      candidateNo: widget.config.candidateNo,
-      elapsedMs: elapsedMs,
-      section: _section,
-      onProgress: (done, total, msg) {
-        if (!mounted) return;
-        setState(() {
-          _gradeDone = done;
-          _gradeTotal = total;
-          _gradingHint = msg;
-        });
-      },
-    );
-    if (!mounted || _exiting) return;
+    Future<ExamRecord> runGrade() => widget.evaluator.evaluateFullExamBatch(
+          paper: paper,
+          bundle: bundle,
+          candidateNo: widget.config.candidateNo,
+          elapsedMs: elapsedMs,
+          section: _section,
+          onProgress: (done, total, msg) {
+            if (!mounted || _gradingInBackground) return;
+            setState(() {
+              _gradeDone = done;
+              _gradeTotal = total;
+              _gradingHint = msg;
+            });
+          },
+        );
+
+    ExamRecord? record;
+    if (BackgroundGradingManager.shared.isConfigured) {
+      final completer = Completer<ExamRecord>();
+      final job = await BackgroundGradingManager.shared.enqueueAndRun(
+        paper: paper,
+        runUploadAndGrade: () async {
+          try {
+            final r = await runGrade();
+            if (!completer.isCompleted) completer.complete(r);
+            return r;
+          } catch (e, st) {
+            if (!completer.isCompleted) completer.completeError(e, st);
+            rethrow;
+          }
+        },
+      );
+      if (job != null) {
+        if (mounted) {
+          setState(() {
+            _activeGradingJob = job;
+            _gradingHint = job.displayLabel;
+          });
+        }
+        void syncQueueLabel() {
+          if (!mounted || _gradingInBackground) return;
+          final list = BackgroundGradingManager.shared.visibleJobs;
+          final cur = list.where((e) => e.ticketId == job.ticketId).firstOrNull;
+          if (cur != null && cur.status == GradingQueueStatus.queued) {
+            setState(() => _gradingHint = cur.displayLabel);
+          }
+        }
+        BackgroundGradingManager.shared.addListener(syncQueueLabel);
+        try {
+          record = await completer.future;
+        } finally {
+          BackgroundGradingManager.shared.removeListener(syncQueueLabel);
+        }
+        if (_gradingInBackground) {
+          return;
+        }
+        await BackgroundGradingManager.shared.acknowledge(job.ticketId);
+      }
+    }
+    record ??= await runGrade();
+    if (!mounted || _exiting || _gradingInBackground) return;
     if (_exitDialogOpen) {
       final dlgCtx = _exitDialogContext;
       if (dlgCtx != null && dlgCtx.mounted) {
@@ -3706,6 +3755,17 @@ class _ExamFlowScreenState extends State<ExamFlowScreen> {
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: p.textMuted),
             ),
+            if (_activeGradingJob != null) ...[
+              const SizedBox(height: 16),
+              GlassButton(
+                variant: GlassButtonVariant.glass,
+                onPressed: () {
+                  _gradingInBackground = true;
+                  widget.onExit();
+                },
+                child: const Text('后台等待评分'),
+              ),
+            ],
           ],
         ),
       ),

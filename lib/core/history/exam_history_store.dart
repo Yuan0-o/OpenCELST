@@ -288,6 +288,7 @@ class ExamHistoryEntry {
       );
 
   ExamHistoryEntry copyWith({
+    String? id,
     bool? synced,
     bool? archived,
     String? paperSourceType,
@@ -295,7 +296,7 @@ class ExamHistoryEntry {
     List<double>? attemptScores,
   }) =>
       ExamHistoryEntry(
-        id: id,
+        id: id ?? this.id,
         section: section,
         paperId: paperId,
         paperTitle: paperTitle,
@@ -801,11 +802,23 @@ class ExamHistoryStore extends ChangeNotifier {
     }
   }
 
-  Future<void> recordExam(ExamRecord record) async {
+  Future<void> recordExam(
+    ExamRecord record, {
+    bool updateExistingForPaper = false,
+  }) async {
     final baseEntry = ExamHistoryEntry.fromExamRecord(record, synced: false);
-    final existingIdx = _entries.indexWhere((e) => e.id == baseEntry.id);
+    var existingIdx = _entries.indexWhere((e) => e.id == baseEntry.id);
+    if (existingIdx == -1 && updateExistingForPaper) {
+      existingIdx = _entries.indexWhere(
+        (e) =>
+            !e.archived &&
+            e.paperId == baseEntry.paperId &&
+            e.section == baseEntry.section,
+      );
+    }
     final entry = existingIdx != -1
         ? baseEntry.copyWith(
+            id: _entries[existingIdx].id,
             attemptScores: <double>[
               ..._entries[existingIdx].attemptScores,
               _entries[existingIdx].effectiveScore,

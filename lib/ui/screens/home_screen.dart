@@ -199,6 +199,8 @@ class _HomeScreenState extends State<HomeScreen> {
       (_localHistoryStore ??= ExamHistoryStore(authController: widget.authController));
   static const Duration _kFailureNoticeDuration = Duration(seconds: 3);
   bool _loadingPaper = false;
+  String? _loadingOnlineEntryId;
+  bool _homeTopProgressScrolledOut = false;
   bool _generatingPaper = false;
   String? _statusMessage;
   Timer? _statusMessageTimer;
@@ -561,6 +563,8 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (_activeTab == HomeTab.assistant) {
       _assistantActivationSeq = 1;
     }
+    _tabScrollCtrls[HomeTab.home.index].addListener(_onHomeScrollChanged);
+    _desktopListCtrl.addListener(_onHomeScrollChanged);
     DesktopLayoutPreference.shared.addListener(_onDesktopLayoutModeChanged);
     widget.authController?.addListener(_onAuthChanged);
     widget.backgroundJobManager?.onPaperReady = _onBackgroundPaperReady;
@@ -658,6 +662,8 @@ class _HomeScreenState extends State<HomeScreen> {
       widget.backgroundJobManager?.onPaperReady = null;
     }
     OnlineAssessmentRouter.instance.removeListener(_onOnlineAssessmentReturn);
+    _tabScrollCtrls[HomeTab.home.index].removeListener(_onHomeScrollChanged);
+    _desktopListCtrl.removeListener(_onHomeScrollChanged);
     DesktopLayoutPreference.shared.removeListener(_onDesktopLayoutModeChanged);
     widget.authController?.removeListener(_onAuthChanged);
     _localHistoryStore?.dispose();
@@ -873,7 +879,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final strictMode = await _askExamModeDialog();
     if (strictMode == null || !mounted) return;
     unlockAudioOnUserGesture();
-    setState(() => _loadingPaper = true);
+    setState(() {
+      _loadingPaper = true;
+      _loadingOnlineEntryId = entry.id;
+    });
     try {
       final cached = _localPaperCache[entry.id];
       final rawPaper =
@@ -888,6 +897,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _selectedPaper = tagged;
         _selectedOnline = entry;
         _loadingPaper = false;
+        _loadingOnlineEntryId = null;
       });
       widget.onTrackReturnTab?.call(HomeTab.home);
       final user = widget.authController?.user;
@@ -907,9 +917,96 @@ class _HomeScreenState extends State<HomeScreen> {
       _showFailureNotice(
         statusMessage: '加载在线试卷失败',
         toastMessage: '加载在线试卷失败，请稍后重试',
-        extraState: () => _loadingPaper = false,
+        extraState: () {
+          _loadingPaper = false;
+          _loadingOnlineEntryId = null;
+        },
       );
     }
+  }
+
+  Widget _buildBackgroundGradingBanner() {
+    return AnimatedBuilder(
+      animation: BackgroundGradingManager.shared,
+      builder: (context, _) {
+        final jobs = BackgroundGradingManager.shared.visibleJobs;
+        if (jobs.isEmpty) return const SizedBox.shrink();
+        final p = CelstColors.of(context);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: IosSpacing.s12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final j in jobs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: GestureDetector(
+                    onTap: j.status == GradingQueueStatus.succeeded &&
+                            j.completedRecord != null
+                        ? () {
+                            BackgroundGradingManager.shared.onGradingReady
+                                ?.call(j);
+                          }
+                        : null,
+                    child: GlassSurface(
+                      material: GlassMaterial.regular,
+                      shape: CelstShape.squircle(IosRadius.md),
+                      backdrop: false,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          if (j.isWaitingOrActive)
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Icon(
+                              j.status == GradingQueueStatus.succeeded
+                                  ? Icons.check_circle_rounded
+                                  : Icons.error_outline_rounded,
+                              size: 18,
+                              color: j.status == GradingQueueStatus.succeeded
+                                  ? p.green
+                                  : p.red,
+                            ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '${j.paperTitle} · ${j.displayLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: IosText.footnote(color: p.label).copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (j.status == GradingQueueStatus.failed)
+                            IconButton(
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: p.secondaryLabel,
+                              ),
+                              onPressed: () => unawaited(
+                                BackgroundGradingManager.shared
+                                    .acknowledge(j.ticketId),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildBackgroundJobsBanner() {
@@ -1179,11 +1276,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Icon(
-                    Icons.play_circle_outline_rounded,
-                    size: 18,
-                    color: p.accent,
-                  ),
+                  if (_loadingOnlineEntryId == entry.id)
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: p.accent,
+                      ),
+                    )
+                  else
+                    Icon(
+                      Icons.play_circle_outline_rounded,
+                      size: 18,
+                      color: p.accent,
+                    ),
                 ],
               ),
               Text(
@@ -1841,6 +1948,76 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _onHomeScrollChanged() {
+    if (!mounted) return;
+    final ctrl = _tabScrollCtrls[HomeTab.home.index];
+    final off = ctrl.hasClients ? ctrl.offset : 0.0;
+    final hidden = off > 140.0;
+    if (hidden != _homeTopProgressScrolledOut) {
+      setState(() => _homeTopProgressScrolledOut = hidden);
+    }
+  }
+
+  Future<void> _redoHistoryEntry(ExamHistoryEntry entry) async {
+    if (_loadingPaper) return;
+    setState(() => _loadingPaper = true);
+    try {
+      CelstPaper? paper = _localPaperCache[entry.paperId];
+      if (paper == null) {
+        OnlinePaperEntry? match;
+        for (final p in _onlinePapers) {
+          if (p.id == entry.paperId) {
+            match = p;
+            break;
+          }
+        }
+        if (match != null) {
+          paper = await widget.paperRepository.downloadOnlinePaper(match);
+        } else {
+          final builtins = await widget.paperRepository.loadBundledCatalog();
+          for (final b in builtins) {
+            if (b.id == entry.paperId) {
+              paper = await widget.paperRepository.downloadOnlinePaper(b);
+              break;
+            }
+          }
+        }
+      }
+      if (!mounted) return;
+      if (paper == null) {
+        _showFailureNotice(
+          statusMessage: '未找到对应试卷',
+          toastMessage: '未找到该历史记录对应的试卷，无法重做',
+          extraState: () => _loadingPaper = false,
+        );
+        return;
+      }
+      _localPaperCache[paper.id] = paper;
+      setState(() => _loadingPaper = false);
+      widget.onTrackReturnTab?.call(HomeTab.history);
+      final user = widget.authController?.user;
+      widget.onEnterSoundCheck(
+        ExamStartConfig(
+          candidateNo: user?.userId ?? '202700010088',
+          candidateName: user?.username ?? '考生',
+          practiceMode: true,
+          strictExamMode: false,
+          volume: _volume,
+          recordVolume: 0.85,
+          paper: paper,
+          section: entry.section,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showFailureNotice(
+        statusMessage: '加载试卷失败',
+        toastMessage: '加载试卷失败，请稍后重试',
+        extraState: () => _loadingPaper = false,
+      );
+    }
+  }
+
   void _onDesktopLayoutModeChanged() {
     if (!mounted) return;
     setState(() {});
@@ -2090,6 +2267,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       returnTab: HomeTab.history,
                     );
                   },
+                  onRedoEntry: (entry) => unawaited(_redoHistoryEntry(entry)),
                 ),
                 AssistantTabView(
                   authController: widget.authController,
@@ -2148,6 +2326,26 @@ class _HomeScreenState extends State<HomeScreen> {
                   },
                 );
               },
+            ),
+          ),
+        if (_loadingPaper &&
+            _activeTab == HomeTab.home &&
+            _homeTopProgressScrolledOut)
+          Positioned.fill(
+            key: const Key('home-scrolled-loading-overlay'),
+            child: ColoredBox(
+              color: Colors.black.withValues(alpha: 0.24),
+              child: const Center(
+                child: GlassSurface(
+                  material: GlassMaterial.regular,
+                  padding: EdgeInsets.all(20),
+                  child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  ),
+                ),
+              ),
             ),
           ),
         if (!desktop)
@@ -2243,79 +2441,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildHomeHeroCard(desktop: true),
               const SizedBox(height: IosSpacing.s16),
               _buildBackgroundJobsBanner(),
-              AnimatedBuilder(
-                animation: BackgroundGradingManager.shared,
-                builder: (context, _) {
-                  final jobs = BackgroundGradingManager.shared.visibleJobs;
-                  if (jobs.isEmpty) return const SizedBox.shrink();
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: IosSpacing.s12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final j in jobs)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: GlassSurface(
-                              material: GlassMaterial.regular,
-                              shape: CelstShape.squircle(IosRadius.md),
-                              backdrop: false,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  if (j.isWaitingOrActive)
-                                    const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  else
-                                    Icon(
-                                      j.status == GradingQueueStatus.succeeded
-                                          ? Icons.check_circle_rounded
-                                          : Icons.error_outline_rounded,
-                                      size: 18,
-                                      color: j.status ==
-                                              GradingQueueStatus.succeeded
-                                          ? p.green
-                                          : p.red,
-                                    ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      '${j.paperTitle} · ${j.displayLabel}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: IosText.footnote(color: p.label)
-                                          .copyWith(fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                  if (!j.isWaitingOrActive)
-                                    IconButton(
-                                      icon: Icon(
-                                        Icons.close_rounded,
-                                        size: 16,
-                                        color: p.secondaryLabel,
-                                      ),
-                                      onPressed: () => unawaited(
-                                        BackgroundGradingManager.shared
-                                            .acknowledge(j.ticketId),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+              _buildBackgroundGradingBanner(),
               IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3125,6 +3251,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildHomeHeroCard(desktop: false),
               SizedBox(height: cardGap),
               _buildBackgroundJobsBanner(),
+              _buildBackgroundGradingBanner(),
               _buildStructureList(compact: true),
               SizedBox(height: cardGap),
               _buildMobilePaperCard(),

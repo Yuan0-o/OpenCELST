@@ -522,9 +522,9 @@ def _write_apprun(appdir: Path, libmpv_soname: str | None) -> Path:
         "\n"
         "# Portable USB mode: keep all user data beside the AppImage.\n"
         'PORTABLE_ROOT=""\n'
-        'if [ -n "${APPIMAGE:-}" ]; then\n'
+        'if [ "${OPENCELST_PORTABLE:-}" != "0" ] && [ -n "${APPIMAGE:-}" ]; then\n'
         '  APPIMAGE_DIR="$(dirname "${APPIMAGE}")"\n'
-        '  if [ "${OPENCELST_PORTABLE:-0}" = "1" ] || [ -d "${APPIMAGE}.home" ] || [ -d "${APPIMAGE_DIR}/OpenCELST_Data" ] || [ -f "${APPIMAGE_DIR}/.portable" ]; then\n'
+        '  if [ "${OPENCELST_PORTABLE:-}" = "1" ] || [ -d "${APPIMAGE}.home" ] || [ -d "${APPIMAGE_DIR}/OpenCELST_Data" ] || [ -f "${APPIMAGE_DIR}/.portable" ] || [ -w "${APPIMAGE_DIR}" ]; then\n'
         '    PORTABLE_ROOT="${APPIMAGE_DIR}/OpenCELST_Data"\n'
         '  fi\n'
         'elif [ "${OPENCELST_PORTABLE:-0}" = "1" ]; then\n'

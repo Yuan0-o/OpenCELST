@@ -287,6 +287,59 @@ class AnnouncementApiTests(unittest.TestCase):
                 self.assertEqual(r_after.status_code, 200)
                 self.assertIsNone(r_after.json()["announcement"])
 
+    def test_ack_key_cross_device_sync_and_content_change_reshow(self) -> None:
+        try:
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("fastapi/testclient not installed")
+        from server import announcement as ann_mod
+        from server import auth as auth_mod
+        from server import auth_core
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ann_store = core.AnnouncementStore(td_path / "announcement.json")
+            acc_store = auth_core.AccountStore(td_path / "accounts.db")
+            user = acc_store.register_user(username="AnnSyncUser", password="Password123!")
+            token = acc_store.create_session(user["user_id"])
+            app = FastAPI()
+            app.include_router(ann_mod.router)
+            client = TestClient(app)
+
+            with (
+                mock.patch.object(ann_mod, "get_store", return_value=ann_store),
+                mock.patch.object(auth_mod, "get_store", return_value=acc_store),
+            ):
+                r1 = ann_store.update(
+                    title="维护通知",
+                    content="第一版内容",
+                    enabled=True,
+                    ends_at="2028-01-01 00:00:00",
+                )
+                headers = {"Authorization": f"Bearer {token}"}
+                g1 = client.get("/api/announcement", headers=headers)
+                self.assertEqual(g1.status_code, 200)
+                self.assertIsNotNone(g1.json()["announcement"])
+
+                # Ack with ack_key (as client does)
+                a1 = client.post("/api/announcement/ack", headers=headers, json={"id": r1["ack_key"]})
+                self.assertEqual(a1.status_code, 200)
+                self.assertTrue(a1.json()["acked"])
+
+                # Second device fetches -> suppressed!
+                g2 = client.get("/api/announcement", headers=headers)
+                self.assertEqual(g2.status_code, 200)
+                self.assertIsNone(g2.json()["announcement"])
+                self.assertTrue(g2.json()["acked"])
+
+                # Content edited -> new ack_key -> must show again!
+                ann_store.update(content="第二版更新内容")
+                g3 = client.get("/api/announcement", headers=headers)
+                self.assertEqual(g3.status_code, 200)
+                self.assertIsNotNone(g3.json()["announcement"])
+                self.assertFalse(g3.json()["acked"])
+
 
 if __name__ == "__main__":
     unittest.main()

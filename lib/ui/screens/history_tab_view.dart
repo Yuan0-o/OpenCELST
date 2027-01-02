@@ -25,6 +25,7 @@ class HistoryTabView extends StatefulWidget {
   final ScrollController? scrollController;
   final VoidCallback? onGoHome;
   final ValueChanged<ExamSection>? onTrainSection;
+  final ValueChanged<ExamHistoryEntry>? onRedoEntry;
   final bool isActive;
   final int activationSeq;
 
@@ -34,6 +35,7 @@ class HistoryTabView extends StatefulWidget {
     this.scrollController,
     this.onGoHome,
     this.onTrainSection,
+    this.onRedoEntry,
     this.isActive = true,
     this.activationSeq = 0,
   });
@@ -373,6 +375,16 @@ class _HistoryTabViewState extends State<HistoryTabView> {
               const SizedBox(height: 12),
               CelstGroupedList(
                 children: [
+                  if (widget.onRedoEntry != null)
+                    CelstGroupedRow(
+                      icon: Icons.replay_rounded,
+                      iconBg: p.accent,
+                      title: '重做此卷',
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        widget.onRedoEntry?.call(entry);
+                      },
+                    ),
                   CelstGroupedRow(
                     icon: Icons.archive_outlined,
                     iconBg: p.indigo,
@@ -444,6 +456,15 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                         style: IosText.headline(color: p.label),
                       ),
                     ),
+                    if (widget.onRedoEntry != null)
+                      IconButton(
+                        tooltip: '重做此卷',
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          widget.onRedoEntry?.call(entry);
+                        },
+                        icon: Icon(Icons.replay_rounded, color: p.accent),
+                      ),
                     IconButton(
                       tooltip: '查看详细报告',
                       onPressed: () {
@@ -474,6 +495,26 @@ class _HistoryTabViewState extends State<HistoryTabView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (entry.attemptScores.isNotEmpty) ...[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (var i = 0; i < entry.attemptScores.length; i++)
+                              CelstPillBadge(
+                                label: '第${i + 1}次 ${entry.attemptScores[i].toStringAsFixed(1)}',
+                                color: p.secondaryLabel,
+                                backgroundColor: p.tertiaryFill,
+                              ),
+                            CelstPillBadge(
+                              label: '最新 ${entry.effectiveScore.toStringAsFixed(1)}',
+                              color: p.accentDark,
+                              backgroundColor: p.accentSoft,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: CelstShape.squircleDecoration(

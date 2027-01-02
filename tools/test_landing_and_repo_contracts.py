@@ -147,7 +147,11 @@ class LandingAndBuildCommunityPagesTests(unittest.TestCase):
 class RepoAndDartContractTests(unittest.TestCase):
     def test_default_app_version_is_001(self) -> None:
         src = (ROOT_DIR / "lib" / "core" / "app_version.dart").read_text(encoding="utf-8")
-        self.assertRegex(src, r"defaultValue:\s*'1.0.0'")
+        pub = (ROOT_DIR / "pubspec.yaml").read_text(encoding="utf-8")
+        m_pub = re.search(r"^version:\s*(\d+\.\d+\.\d+)\+\d+", pub, re.M)
+        self.assertIsNotNone(m_pub)
+        assert m_pub is not None
+        self.assertRegex(src, rf"defaultValue:\s*'{re.escape(m_pub.group(1))}'")
 
     def test_ci_workflow_has_7_release_builds_and_deploy_deps(self) -> None:
         wf_dir = ROOT_DIR / ".github" / "workflows"

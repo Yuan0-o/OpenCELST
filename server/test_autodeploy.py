@@ -457,7 +457,9 @@ server {
         wf_test = (wf_dir / "job_test.yml").read_text(encoding="utf-8")
         wf_pub = (wf_dir / "job_publish_release.yml").read_text(encoding="utf-8")
         self.assertIn("tools/release_channel.py", wf_test)
-        self.assertIn("'v*.*.*'", wf_stable)
+        self.assertIn("workflow_dispatch:", wf_stable)
+        self.assertNotIn("\n  push:\n", wf_alpha)
+        self.assertNotIn("\n  push:\n", wf_stable)
         self.assertIn('--channel "${{ inputs.channel || \'preview\' }}"', wf_test)
         self.assertIn('--event-name "${{ github.event_name }}"', wf_test)
         self.assertIn('--ref "${{ github.ref }}"', wf_test)
@@ -1385,7 +1387,7 @@ server {{
         )
         # Ensure VPS deploy job has extended timeout and SSH keepalive
         wf = (ROOT_DIR / ".github" / "workflows" / "job_deploy_vps.yml").read_text(encoding="utf-8")
-        deploy_job_block = wf[wf.index("name: 8. Auto-Deploy to VPS"):]
+        deploy_job_block = wf[wf.index("name: 9. Auto-Deploy to VPS"):]
         self.assertIn("timeout-minutes: 45", deploy_job_block)
         self.assertIn("ServerAliveInterval=30", deploy_job_block)
         self.assertIn("ServerAliveCountMax=10", deploy_job_block)
@@ -1396,10 +1398,9 @@ server {{
         wf_path = ROOT_DIR / ".github" / "workflows" / "sync_release_to_r2.yml"
         self.assertTrue(wf_path.is_file())
         wf = wf_path.read_text(encoding="utf-8")
-        self.assertIn("release:", wf)
-        self.assertIn("published", wf)
-        self.assertIn("released", wf)
-        self.assertIn("edited", wf)
+        self.assertIn("workflow_dispatch:", wf)
+        self.assertIn("workflow_call:", wf)
+        self.assertNotIn("\n  release:\n", wf)
         self.assertIn("mirror_release_to_r2.py", wf)
         self.assertIn("--sync-latest-both", wf)
         self.assertIn("--prune-stale", wf)

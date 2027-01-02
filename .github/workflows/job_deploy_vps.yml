@@ -1,4 +1,4 @@
-name: Step 8 · Deploy to VPS
+name: Step 9 · Deploy to VPS
 
 on:
   workflow_call:
@@ -96,7 +96,7 @@ env:
 
 jobs:
   deploy-vps:
-    name: 8. Auto-Deploy to VPS (App + API + Sites)
+    name: 9. Auto-Deploy to VPS (App + API + Sites)
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     concurrency:

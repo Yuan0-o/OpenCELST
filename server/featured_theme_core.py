@@ -684,7 +684,7 @@ def upsert_featured_theme(body: dict[str, Any]) -> Optional[dict[str, Any]]:
             else copy.deepcopy(DEFAULT_FEATURED_THEME)
         )
 
-    nested_keys = ("light", "dark", "fireworks", "particles", "background")
+    nested_keys = ("light", "dark", "fireworks", "particles", "particleSpec", "background")
     for k, v in body.items():
         if k == "preset":
             continue

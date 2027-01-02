@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../auth/auth_http_client.dart';
+
 /// Represents an active announcement returned by `GET /api/announcement`.
 class ServerAnnouncement {
   final String id;
@@ -73,11 +75,30 @@ class AnnouncementService {
   final DateTime Function() _nowProvider;
   final Map<String, String> _sessionDismissedDayByKey = <String, String>{};
   String? Function()? _authTokenProvider;
+  bool Function()? _isAuthenticatedProvider;
+  String? Function()? _userIdProvider;
   String _lastApiBaseUrl = '';
 
   void setAuthTokenProvider(String? Function() provider) {
     _authTokenProvider = provider;
   }
+
+  void setAuthStateProviders({
+    bool Function()? isAuthenticatedProvider,
+    String? Function()? userIdProvider,
+  }) {
+    _isAuthenticatedProvider = isAuthenticatedProvider;
+    _userIdProvider = userIdProvider;
+  }
+
+  String get _effectivePrefsKey {
+    final uid = _userIdProvider?.call()?.trim() ?? '';
+    return uid.isEmpty ? hiddenTodayPrefsKey : '${hiddenTodayPrefsKey}_$uid';
+  }
+
+  bool get _hasCloudAuth =>
+      (_isAuthenticatedProvider?.call() ?? false) ||
+      (_authTokenProvider?.call()?.trim().isNotEmpty ?? false);
 
   Map<String, String> _authHeaders({bool jsonBody = false}) {
     final tok = _authTokenProvider?.call()?.trim() ?? '';
@@ -107,7 +128,7 @@ class AnnouncementService {
   String _todayKey() => localDayKey(_nowProvider());
 
   Map<String, String> _readHiddenDayMap(SharedPreferences prefs) {
-    final raw = prefs.getString(hiddenTodayPrefsKey);
+    final raw = prefs.getString(_effectivePrefsKey);
     if (raw == null || raw.trim().isEmpty) return <String, String>{};
     try {
       final decoded = jsonDecode(raw);
@@ -136,7 +157,7 @@ class AnnouncementService {
     if (uri == null) return null;
 
     final ownsClient = _httpClient == null;
-    final client = _httpClient ?? http.Client();
+    final client = _httpClient ?? createAuthHttpClient();
     try {
       final resp = await client
           .get(uri, headers: _authHeaders())
@@ -195,15 +216,14 @@ class AnnouncementService {
       while (existing.length > maxStoredHiddenKeys) {
         existing.remove(existing.keys.first);
       }
-      await prefs.setString(hiddenTodayPrefsKey, jsonEncode(existing));
+      await prefs.setString(_effectivePrefsKey, jsonEncode(existing));
     } catch (_) {}
     final base = _lastApiBaseUrl;
-    final tok = _authTokenProvider?.call()?.trim() ?? '';
-    if (base.isNotEmpty && tok.isNotEmpty) {
+    if (base.isNotEmpty && _hasCloudAuth) {
       final uri = Uri.tryParse('$base/api/announcement/ack');
       if (uri != null) {
         final ownsClient = _httpClient == null;
-        final client = _httpClient ?? http.Client();
+        final client = _httpClient ?? createAuthHttpClient();
         try {
           await client
               .post(

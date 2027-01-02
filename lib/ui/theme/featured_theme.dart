@@ -437,6 +437,7 @@ class FeaturedThemeConfig {
         if (background != null && background!.hasImage)
           'background': background!.toJson(),
         if (particles != null) 'particles': particles!.toJson(),
+        if (particleSpec != null) 'particleSpec': particleSpec,
         'light': light.toJson(),
         'dark': dark.toJson(),
       };

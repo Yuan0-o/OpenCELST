@@ -1,4 +1,4 @@
-name: Step 6b · Build MacOS DMG
+name: Step 7 · Build MacOS DMG
 
 on:
   workflow_call:
@@ -91,7 +91,7 @@ env:
 
 jobs:
   build-macos:
-    name: 6b. Build MacOS DMG
+    name: 7. Build MacOS DMG
     runs-on: macos-latest
     timeout-minutes: 30
     concurrency:

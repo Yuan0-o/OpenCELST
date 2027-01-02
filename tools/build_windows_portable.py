@@ -27,13 +27,21 @@ SetCompressor /SOLID lzma
 Section "Run"
   StrCpy $0 "$EXEDIR\OpenCELST_Data"
   CreateDirectory "$0"
+  CreateDirectory "$0\AppData\Roaming"
+  CreateDirectory "$0\AppData\Local"
+  CreateDirectory "$0\WebView2"
   System::Call 'Kernel32::SetEnvironmentVariableW(w "OPENCELST_PORTABLE", w "1")'
   System::Call 'Kernel32::SetEnvironmentVariableW(w "OPENCELST_DATA_DIR", w "$0")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "USERPROFILE", w "$0")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "APPDATA", w "$0\AppData\Roaming")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "LOCALAPPDATA", w "$0\AppData\Local")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "WEBVIEW2_USER_DATA_FOLDER", w "$0\WebView2")'
 
   StrCpy $1 "$TEMP\OpenCELST_Portable_{tag}"
   SetOutPath "$1"
   File /r "{release_dir}\*.*"
   ExecWait '"$1\opencelst.exe" $CMDLINE'
+  RMDir /r "$1"
 SectionEnd
 '''
 

@@ -311,8 +311,8 @@ my-paper.zip
 | Part A 字幕与时间轴 | `subtitles` / `subtitles.srt`、`videoTimeline` | 字幕若填写须为数组且每条满足有限数 `0 <= startMs <= endMs`、`text` 非空（留空时自动解析 `media/partA/subtitles.srt` 或 `.vtt`）；`videoTimeline` 若存在须含有限非负 `listenStartSec`、`listenEndSec`、`recStartSec`、`recEndSec`，且 `listenEndSec > listenStartSec`、`recEndSec > recStartSec` |
 | Part A 视频源 | `videoSource` | 若存在须含非空 `provider` 与 `mode`；`clips` 若存在须为数组且每条 `clips[i].url` 以 `http://` 或 `https://` 开头 |
 | Part B 情景（`full` / `part_b`） | `scenarioZh`、`dialogueAudio` | 中文情景提示词非空；对话音频须存在且 > 1KB；`dialoguePlayCount` 仅允许 `1` 或 `2`（默认 `1`） |
-| Part B 三问（`full` / `part_b`） | `threeQuestions` | **必须正好 3 题**；每题 `promptZh`、`computerReplyTranscript` 非空，对应回答音频存在且 > 1KB，`replyPlayCount` 仅允许 `1` 或 `2`（默认 `2`），`replyGapMs` 须为非负有限数（默认 `5000`） |
-| Part B 五答（`full` / `part_b`） | `fiveAnswers` | **必须正好 5 题**；每题 `questionEn` 非空，对应提问音频存在且 > 1KB，`questionPlayCount` 仅允许 `1` 或 `2`（默认 `2`），`questionGapMs` 须为非负有限数（默认 `5000`） |
+| Part B 三问（`full` / `part_b`） | `threeQuestions` | **必须正好 3 题**；每题 `promptZh`、`computerReplyTranscript` 非空，对应回答音频存在且 > 1KB，`replyPlayCount` 仅允许 `1` 或 `2`（默认 `2`），`replyGapMs` 须为非负有限数（默认 `2000`） |
+| Part B 五答（`full` / `part_b`） | `fiveAnswers` | **必须正好 5 题**；每题 `questionEn` 非空，对应提问音频存在且 > 1KB，`questionPlayCount` 仅允许 `1` 或 `2`（默认 `2`），`questionGapMs` 须为非负有限数（默认 `2000`） |
 | Part C（`full` / `part_c`） | `storyHintZh`、`keywords`、`storyAudio`、`storyTranscript`、`keyPoints` | 全部必填且非空（`keywords` 与 `keyPoints` 须为非空数组）；`storyAudio` > 1KB；`storyTranscript` **禁止出现** `()` `[]` |
 
 ### 5. 本地打包与校验命令

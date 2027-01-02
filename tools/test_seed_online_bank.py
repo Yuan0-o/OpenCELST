@@ -137,11 +137,11 @@ class SeedOnlineBankTests(unittest.TestCase):
             self.assertEqual(len(pb["fiveAnswers"]), 5)
             for q in pb["threeQuestions"]:
                 self.assertEqual(q["replyPlayCount"], 2)
-                self.assertEqual(q["replyGapMs"], 5000)
+                self.assertEqual(q["replyGapMs"], 2000)
                 self.assertNotIn("referenceQuestions", q)
             for q in pb["fiveAnswers"]:
                 self.assertEqual(q["questionPlayCount"], 2)
-                self.assertEqual(q["questionGapMs"], 5000)
+                self.assertEqual(q["questionGapMs"], 2000)
                 self.assertFalse(q["includesLeadIn"])
                 self.assertNotIn("referenceAnswers", q)
 

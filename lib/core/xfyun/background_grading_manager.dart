@@ -79,6 +79,8 @@ class BackgroundGradingManager extends ChangeNotifier {
   List<BackgroundGradingJob> get visibleJobs =>
       _jobs.where((j) => !j.acknowledged && j.status != GradingQueueStatus.cancelled).toList();
 
+  bool get isConfigured => _apiBaseUrl.isNotEmpty;
+
   bool get hasVisibleJobs => visibleJobs.isNotEmpty;
 
   void configure({

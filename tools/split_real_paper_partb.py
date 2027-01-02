@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Split composite Part B audio timestamps in all 48 built-in real CELST papers
-into clean single-play segments with explicit playCount=2 and gapMs=5000.
+into clean single-play segments with explicit playCount=2 and gapMs=2000.
 
 Usage:
   python3 tools/split_real_paper_partb.py [--dry-run] [--ids 2023-A,2016-A]
@@ -551,10 +551,10 @@ CANONICAL_FLOW: dict[str, int] = {
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -596,12 +596,12 @@ def process_paper(
             q["prepareSec"] = 20
             q["recordSec"] = 10
             q["replyPlayCount"] = 2
-            q["replyGapMs"] = 5000
+            q["replyGapMs"] = 2000
         for a in pb.get("fiveAnswers") or []:
             a["prepareSec"] = 10
             a["recordSec"] = 10
             a["questionPlayCount"] = 2
-            a["questionGapMs"] = 5000
+            a["questionGapMs"] = 2000
             a["includesLeadIn"] = False
         if not dry_run:
             payload = json.dumps(paper, ensure_ascii=False, indent=2)
@@ -630,8 +630,8 @@ def process_paper(
             dur = e - s
             if q.get("replyPlayCount") != 2:
                 errors.append(f"{pid} 3Q[{i}]: replyPlayCount={q.get('replyPlayCount')} != 2")
-            if q.get("replyGapMs") != 5000:
-                errors.append(f"{pid} 3Q[{i}]: replyGapMs={q.get('replyGapMs')} != 5000")
+            if q.get("replyGapMs") != 2000:
+                errors.append(f"{pid} 3Q[{i}]: replyGapMs={q.get('replyGapMs')} != 2000")
             if not (10.0 <= dur <= 42.0):
                 errors.append(f"{pid} 3Q[{i}]: dur={dur:.2f}s out of [10, 42]")
             if not (prev_end < s < e <= file_dur + 0.05):
@@ -649,8 +649,8 @@ def process_paper(
             dur = e - s
             if a.get("questionPlayCount") != 2:
                 errors.append(f"{pid} 5A[{i}]: questionPlayCount={a.get('questionPlayCount')} != 2")
-            if a.get("questionGapMs") != 5000:
-                errors.append(f"{pid} 5A[{i}]: questionGapMs={a.get('questionGapMs')} != 5000")
+            if a.get("questionGapMs") != 2000:
+                errors.append(f"{pid} 5A[{i}]: questionGapMs={a.get('questionGapMs')} != 2000")
             if a.get("includesLeadIn") is not False:
                 errors.append(f"{pid} 5A[{i}]: includesLeadIn={a.get('includesLeadIn')!r} != False")
             if not (0.8 <= dur <= 12.0):
@@ -725,7 +725,7 @@ def process_paper(
             q["replyStartSec"] = res["startSec"]
             q["replyEndSec"] = res["endSec"]
             q["replyPlayCount"] = 2
-            q["replyGapMs"] = 5000
+            q["replyGapMs"] = 2000
             report["3q"].append(res)
             if res["startSec"] <= prev_end:
                 errors.append(f"{pid} 3Q[{i}]: start {res['startSec']:.2f} <= prev_end {prev_end:.2f}")
@@ -746,7 +746,7 @@ def process_paper(
             a["questionStartSec"] = res["startSec"]
             a["questionEndSec"] = res["endSec"]
             a["questionPlayCount"] = 2
-            a["questionGapMs"] = 5000
+            a["questionGapMs"] = 2000
             a["includesLeadIn"] = False
             report["5a"].append(res)
             if res["startSec"] <= prev_end:

@@ -29,6 +29,7 @@ import 'core/update/app_update_manager.dart';
 import 'core/update/app_update_types.dart';
 import 'core/update/external_url_opener.dart';
 import 'core/video/mpv_env.dart';
+import 'core/xfyun/background_grading_manager.dart';
 import 'core/xfyun/celst_evaluator.dart';
 import 'core/xfyun/xf_spark_grader.dart';
 import 'ui/ios/ios_ui.dart';
@@ -41,6 +42,7 @@ import 'ui/screens/sound_check_screen.dart';
 import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
 import 'ui/theme/desktop_layout_mode.dart';
+import 'ui/theme/ios_tokens.dart';
 import 'ui/theme/theme_controller.dart';
 import 'ui/widgets/ai_paper_ready_dialog.dart';
 import 'ui/widgets/app_update_dialog.dart';
@@ -260,6 +262,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _queueDeferredStartupWork(GlyphGuard.scheduleIdlePreload);
     _aiPaperService.setAuthTokenProvider(() => _authController.activeToken);
     _announcementService.setAuthTokenProvider(() => _authController.activeToken);
+    _announcementService.setAuthStateProviders(
+      isAuthenticatedProvider: () => _authController.isAuthenticated,
+      userIdProvider: () => _authController.user?.userId,
+    );
     _assistantStore.attachCloudSync(
       apiBaseUrlProvider: () => _authController.apiBaseUrl,
       authTokenProvider: () => _authController.activeToken,
@@ -273,6 +279,19 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         unawaited(_authController.refreshMe());
       }
     };
+    _backgroundJobManager.onRemoteJobAcknowledged = (jobId) {
+      if (_showingReadyPaperPrompt?.jobId == jobId) {
+        final dCtx = _readyPaperDialogContext;
+        if (dCtx != null && dCtx.mounted) {
+          Navigator.of(dCtx).pop(false);
+        }
+      }
+    };
+    BackgroundGradingManager.shared.configure(
+      apiBaseUrl: _authController.apiBaseUrl,
+      authTokenProvider: () => _authController.activeToken,
+    );
+    BackgroundGradingManager.shared.onGradingReady = _handleBackgroundGradingReady;
     _backgroundJobManager.addListener(_onBackgroundJobsChanged);
     _authController.addListener(_onAuthChanged);
     final registerTap =
@@ -665,6 +684,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
 
   void _onBackgroundJobsChanged() {
     _maybeShowPendingReadyPaperDialog();
+    _maybeShowPendingFailureDialog();
   }
 
   bool _canShowReadyPaperPromptNow() {
@@ -697,7 +717,9 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         _readyPaperDialogShowing = false;
         return;
       }
-      final prompt = _backgroundJobManager.takeNextPendingReadyPrompt();
+      final prompt = _backgroundJobManager.takeNextPendingReadyPrompt(
+        ackRemote: false,
+      );
       if (prompt == null) {
         _readyPaperDialogShowing = false;
         return;
@@ -712,6 +734,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
           onDialogContext: (dCtx) => _readyPaperDialogContext = dCtx,
         );
       } finally {
+        _backgroundJobManager.markPromptHandled(
+          jobId: prompt.jobId,
+          paperId: prompt.paper.id,
+        );
         _showingReadyPaperPrompt = null;
         _readyPaperDialogContext = null;
         _readyPaperDialogShowing = false;
@@ -720,6 +746,109 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         await _enterReadyPaper(prompt);
       } else if (_backgroundJobManager.pendingReadyPrompt != null) {
         _maybeShowPendingReadyPaperDialog();
+      } else if (_backgroundJobManager.pendingFailurePrompt != null) {
+        _maybeShowPendingFailureDialog();
+      }
+    });
+  }
+
+  void _maybeShowPendingFailureDialog() {
+    if (!mounted ||
+        !_isAppForeground ||
+        _readyPaperDialogShowing ||
+        _isInActiveExam ||
+        _route != _AppRoute.home) {
+      return;
+    }
+    final fail = _backgroundJobManager.pendingFailurePrompt;
+    if (fail == null) return;
+    _readyPaperDialogShowing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ctx = _navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted) {
+        _readyPaperDialogShowing = false;
+        return;
+      }
+      final prompt = _backgroundJobManager.takeNextPendingFailurePrompt();
+      if (prompt == null) {
+        _readyPaperDialogShowing = false;
+        return;
+      }
+      try {
+        await showDialog<void>(
+          context: ctx,
+          builder: (dCtx) {
+            final p = CelstColors.of(dCtx);
+            return CelstAlertDialog(
+              title: Text('生成未完成', style: IosText.headline(color: p.label)),
+              content: Text(
+                prompt.message,
+                textAlign: TextAlign.center,
+                style: IosText.subheadline(color: p.secondaryLabel),
+              ),
+              actions: [
+                CelstAlertAction(
+                  label: const Text('知道了'),
+                  isDefault: true,
+                  onPressed: () => Navigator.of(dCtx).pop(),
+                ),
+              ],
+            );
+          },
+        );
+      } finally {
+        _readyPaperDialogShowing = false;
+      }
+    });
+  }
+
+  void _handleBackgroundGradingReady(BackgroundGradingJob job) {
+    final rec = job.completedRecord;
+    if (!mounted || rec == null || _isInActiveExam) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ctx = _navigatorKey.currentContext;
+      if (ctx == null || !ctx.mounted || _isInActiveExam) return;
+      final viewNow = await showDialog<bool>(
+        context: ctx,
+        builder: (dCtx) {
+          final p = CelstColors.of(dCtx);
+          return CelstAlertDialog(
+            title: Text('评分完成', style: IosText.headline(color: p.label)),
+            content: Text(
+              '「${job.paperTitle}」已完成评分，是否立即进入查看详细成绩？',
+              textAlign: TextAlign.center,
+              style: IosText.subheadline(color: p.secondaryLabel),
+            ),
+            actions: [
+              CelstAlertAction(
+                label: const Text('暂不查看'),
+                onPressed: () => Navigator.of(dCtx).pop(false),
+              ),
+              CelstAlertAction(
+                label: const Text('进入查看'),
+                isDefault: true,
+                onPressed: () => Navigator.of(dCtx).pop(true),
+              ),
+            ],
+          );
+        },
+      );
+      if (viewNow == true && mounted) {
+        await BackgroundGradingManager.shared.acknowledge(job.ticketId);
+        await _historyStore.recordExam(rec);
+        _navigatorKey.currentState?.push(
+          MaterialPageRoute<void>(
+            builder: (rCtx) => ScoreReportScreen(
+              paper: job.paper,
+              record: rec,
+              volume: 1.0,
+              onHome: () => Navigator.of(rCtx).pop(),
+              onRecordUpdated: (updated) {
+                unawaited(_historyStore.recordExam(updated));
+              },
+            ),
+          ),
+        );
       }
     });
   }
@@ -902,6 +1031,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _authController.removeListener(_onAuthChanged);
     _backgroundJobManager.removeListener(_onBackgroundJobsChanged);
     _backgroundJobManager.onJobSettled = null;
+    _backgroundJobManager.onRemoteJobAcknowledged = null;
+    if (BackgroundGradingManager.shared.onGradingReady == _handleBackgroundGradingReady) {
+      BackgroundGradingManager.shared.onGradingReady = null;
+    }
     if (_ownsBackgroundJobManager) {
       _backgroundJobManager.dispose();
     } else {
@@ -1154,7 +1287,12 @@ class _OpenCelstAppState extends State<OpenCelstApp>
                 config: _activeConfig!,
                 evaluator: _evaluator,
                 onFinished: (record) {
-                  unawaited(_historyStore.recordExam(record));
+                  unawaited(
+                    _historyStore.recordExam(
+                      record,
+                      updateExistingForPaper: true,
+                    ),
+                  );
                   setState(() {
                     _lastRecord = record;
                     _route = _AppRoute.report;

@@ -2148,8 +2148,11 @@ class AiPaperService {
             http.Response? lastBadResp;
 
             // Phase 1: primary job download endpoint (2 attempts).
-            final primaryUri =
-                Uri.parse('$base/api/generate-paper/jobs/$jobId/download');
+            final primaryUri = Uri.parse(
+              kIsWeb
+                  ? '$base/api/generate-paper/jobs/$jobId/download?proxy=1'
+                  : '$base/api/generate-paper/jobs/$jobId/download',
+            );
             for (var attempt = 1; attempt <= 2; attempt++) {
               cancelToken?.throwIfCancelled();
               try {

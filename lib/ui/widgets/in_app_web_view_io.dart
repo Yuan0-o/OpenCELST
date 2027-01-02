@@ -656,6 +656,9 @@ Widget buildInAppWebView({
       initialUrl: url,
       onUrlChanged: onUrlChanged,
       onTitleChanged: onTitleChanged,
+      onProgressChanged: onProgressChanged,
+      onControllerReady: onControllerReady,
+      onHistoryChanged: onHistoryChanged,
       onUnavailable: onError,
     );
   }

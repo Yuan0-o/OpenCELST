@@ -24,6 +24,7 @@ import '../theme/squircle.dart';
 import '../widgets/assistant_attachment_preview.dart';
 import '../widgets/floating_glass_nav_bar.dart';
 import '../widgets/tab_hero_card.dart';
+import 'in_app_browser_screen.dart';
 
 /// "AI 助手" tab: a chat-app style conversation with streaming output,
 /// auto-follow (interrupted by user scroll), multiple conversations and an
@@ -123,6 +124,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   bool _follow = true;
   bool _reduceMotion = false;
+  Timer? _syncTimer;
 
   bool get _streaming => _controller.isStreaming(_current?.id);
   String? get _streamStatusText => _controller.statusTextFor(_current?.id);
@@ -154,6 +156,20 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     unawaited(_loadCustom());
     unawaited(_loadBaseModels());
     _onAuthChanged();
+    _updateSyncTimer();
+  }
+
+  void _updateSyncTimer() {
+    final shouldPoll = widget.isActive && _auth?.user != null;
+    if (shouldPoll) {
+      _syncTimer ??= Timer.periodic(const Duration(seconds: 12), (_) {
+        if (!mounted || !widget.isActive || _auth?.user == null) return;
+        unawaited(_store.syncFromServer());
+      });
+    } else {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+    }
   }
 
   @override
@@ -197,6 +213,10 @@ class _AssistantTabViewState extends State<AssistantTabView> {
         unawaited(_store.syncFromServer());
       }
     }
+    if (oldWidget.isActive != widget.isActive ||
+        oldWidget.authController != widget.authController) {
+      _updateSyncTimer();
+    }
     if (oldWidget.historyStore != widget.historyStore) {
       oldWidget.historyStore?.removeListener(_onHistoryChanged);
       widget.historyStore?.addListener(_onHistoryChanged);
@@ -207,6 +227,8 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   void dispose() {
     AssistantCustomLlm.changes.removeListener(_onCustomLlmChanged);
     BaseModelSettings.changes.removeListener(_onBaseModelsChanged);
+    _syncTimer?.cancel();
+    _syncTimer = null;
     _auth?.removeListener(_onAuthChanged);
     _store.removeListener(_onStoreChanged);
     widget.historyStore?.removeListener(_onHistoryChanged);
@@ -664,6 +686,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
       final label = switch (a.value) {
         'home' => '首页',
         'training' => '板块特训',
+        'training_part_a' => 'Part A 模仿朗读特训',
+        'training_part_b' => 'Part B 角色扮演特训',
+        'training_part_c' => 'Part C 故事复述特训',
         'history' => '历史成绩',
         'account' => '账号',
         'settings' => '设置',
@@ -1823,8 +1848,23 @@ class _MessageBubble extends StatelessWidget {
     } else {
       body = SelectableText.rich(
         isUser
-            ? TextSpan(text: shown, style: baseStyle)
-            : renderAssistantRichText(shown, baseStyle, p),
+            ? renderAssistantRichText(
+                shown,
+                baseStyle,
+                p,
+                onOpenUrl: (url, label) => unawaited(
+                  openInAppBrowser(context, url, title: label),
+                ),
+                userBubble: true,
+              )
+            : renderAssistantRichText(
+                shown,
+                baseStyle,
+                p,
+                onOpenUrl: (url, label) => unawaited(
+                  openInAppBrowser(context, url, title: label),
+                ),
+              ),
       );
     }
 
@@ -1947,24 +1987,34 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-final RegExp _inlineRe = RegExp(r'(\*\*[^*\n]+\*\*|`[^`\n]+`)');
+final RegExp _inlineRe = RegExp(
+  r'(\[[^\]\n]+\]\(https?://[^\s)]+\)|https?://[^\s<>()]+|\*\*[^*\n]+\*\*|`[^`\n]+`)',
+);
 
-/// Tiny markdown subset: `**bold**`, `` `code` ``, `- ` bullets and `#` headings.
+/// Tiny markdown subset: links, `**bold**`, `` `code` ``, `- ` bullets and `#` headings.
 TextSpan renderAssistantRichText(
-    String text, TextStyle base, CelstPalette p) {
+  String text,
+  TextStyle base,
+  CelstPalette p, {
+  void Function(String url, String label)? onOpenUrl,
+  bool userBubble = false,
+}) {
   final spans = <InlineSpan>[];
   final lines = text.split('\n');
+  final linkColor = userBubble ? Colors.white : p.accent;
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
     var style = base;
-    final bullet = RegExp(r'^\s*[-*]\s+').firstMatch(line);
-    if (bullet != null) {
-      line = '•  ${line.substring(bullet.end)}';
-    }
-    final heading = RegExp(r'^#{1,6}\s+').firstMatch(line);
-    if (heading != null) {
-      line = line.substring(heading.end);
-      style = base.copyWith(fontWeight: FontWeight.w700);
+    if (!userBubble) {
+      final bullet = RegExp(r'^\s*[-*]\s+').firstMatch(line);
+      if (bullet != null) {
+        line = '•  ${line.substring(bullet.end)}';
+      }
+      final heading = RegExp(r'^#{1,6}\s+').firstMatch(line);
+      if (heading != null) {
+        line = line.substring(heading.end);
+        style = base.copyWith(fontWeight: FontWeight.w700);
+      }
     }
     var cursor = 0;
     for (final m in _inlineRe.allMatches(line)) {
@@ -1972,7 +2022,34 @@ TextSpan renderAssistantRichText(
         spans.add(TextSpan(text: line.substring(cursor, m.start), style: style));
       }
       final tok = m.group(0)!;
-      if (tok.startsWith('**')) {
+      if (tok.startsWith('[') && tok.contains('](')) {
+        final sep = tok.indexOf('](');
+        final label = tok.substring(1, sep);
+        final url = tok.substring(sep + 2, tok.length - 1);
+        spans.add(TextSpan(
+          text: label,
+          style: style.copyWith(
+            color: linkColor,
+            decoration: TextDecoration.underline,
+            decorationColor: linkColor,
+          ),
+          recognizer: onOpenUrl == null
+              ? null
+              : (TapGestureRecognizer()..onTap = () => onOpenUrl(url, label)),
+        ));
+      } else if (tok.startsWith('http://') || tok.startsWith('https://')) {
+        spans.add(TextSpan(
+          text: tok,
+          style: style.copyWith(
+            color: linkColor,
+            decoration: TextDecoration.underline,
+            decorationColor: linkColor,
+          ),
+          recognizer: onOpenUrl == null
+              ? null
+              : (TapGestureRecognizer()..onTap = () => onOpenUrl(tok, tok)),
+        ));
+      } else if (tok.startsWith('**')) {
         spans.add(TextSpan(
           text: tok.substring(2, tok.length - 2),
           style: style.copyWith(fontWeight: FontWeight.w700),
@@ -1982,7 +2059,7 @@ TextSpan renderAssistantRichText(
           text: tok.substring(1, tok.length - 1),
           style: style.copyWith(
             backgroundColor: p.tertiaryFill,
-            color: p.accent,
+            color: userBubble ? Colors.white : p.accent,
           ),
         ));
       }

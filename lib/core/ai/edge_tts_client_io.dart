@@ -90,6 +90,7 @@ class EdgeTtsClient {
     required String text,
     required String voice,
     required String rate,
+    String pitch = '+0Hz',
     required Duration timeout,
   }) async {
     final connId = _randomHex(16);
@@ -162,7 +163,7 @@ class EdgeTtsClient {
 
       final safeText = escapeEdgeSsmlXml(text.trim());
       final ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
-          "<voice name='$voice'><prosody pitch='+0Hz' rate='$rate' volume='+0%'>"
+          "<voice name='$voice'><prosody pitch='$pitch' rate='$rate' volume='+0%'>"
           '$safeText</prosody></voice></speak>';
       final ssmlMsg = 'X-RequestId:$reqId\r\n'
           'Content-Type:application/ssml+xml\r\n'
@@ -188,6 +189,7 @@ class EdgeTtsClient {
     String text, {
     String voice = voicePartAMale,
     String rate = partARate,
+    String pitch = '+0Hz',
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final cleaned = text.trim();
@@ -202,6 +204,7 @@ class EdgeTtsClient {
           text: cleaned,
           voice: candidates[i],
           rate: rate,
+          pitch: pitch,
           timeout: timeout,
         );
       } on WebSocketException catch (e) {
@@ -296,20 +299,66 @@ class EdgeTtsClient {
       final key = paper.partA.modelAudio.trim().isNotEmpty
           ? paper.partA.modelAudio.trim()
           : 'media/partA/audio.mp3';
-      final res = await synthesize(
-        paper.partA.text,
-        voice: voicePartAMale,
-        rate: partARate,
-      );
-      out[key] = res.audioBytes;
+      final sentences = paper.partA.text
+          .trim()
+          .replaceAllMapped(
+            RegExp(r'([.!?]["\x27”’)\]]*)\s+'),
+            (m) => '${m.group(1)}\n',
+          )
+          .split('\n')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final audioBuf = BytesBuilder(copy: false);
+      final allBounds = <SubtitleCue>[];
+      final silence500 = buildEdgeSilence500msMp3();
+      var cursorMs = 0;
+      if (sentences.length > 1) {
+        audioBuf.add(silence500.sublist(0, (silence500.length ~/ 2) - ((silence500.length ~/ 2) % 144)));
+        cursorMs += 240;
+      }
+      for (var i = 0; i < sentences.length; i++) {
+        checkCancel();
+        final sent = sentences[i];
+        final pitch = sent.endsWith('?') || sent.endsWith('!')
+            ? '+2Hz'
+            : (sent.split(RegExp(r'\s+')).length >= 18 ? '-1Hz' : '+0Hz');
+        final seg = await synthesize(
+          sent,
+          voice: voicePartAMale,
+          rate: '-8%',
+          pitch: pitch,
+        );
+        audioBuf.add(seg.audioBytes);
+        for (final b in seg.boundaries) {
+          allBounds.add(
+            SubtitleCue(
+              text: b.text,
+              startMs: b.startMs + cursorMs,
+              endMs: b.endMs + cursorMs,
+            ),
+          );
+        }
+        cursorMs += estimateEdgeMp3DurationMs(seg.audioBytes);
+        if (i < sentences.length - 1) {
+          audioBuf.add(silence500);
+          audioBuf.add(silence500);
+          cursorMs += 1008;
+        }
+      }
+      if (sentences.length > 1) {
+        audioBuf.add(silence500);
+      }
+      final combinedBytes = audioBuf.takeBytes();
+      out[key] = combinedBytes;
       var maxBoundEnd = 0;
-      for (final b in res.boundaries) {
+      for (final b in allBounds) {
         if (b.endMs > maxBoundEnd) maxBoundEnd = b.endMs;
       }
-      final estMs = estimateEdgeMp3DurationMs(res.audioBytes);
+      final estMs = estimateEdgeMp3DurationMs(combinedBytes);
       partASubtitles = buildEdgeSentenceSubtitles(
         text: paper.partA.text,
-        boundaries: res.boundaries,
+        boundaries: allBounds,
         totalDurationMs: maxBoundEnd > estMs ? maxBoundEnd : estMs,
       );
       tick('已合成 Part A 朗读与字幕时间轴');

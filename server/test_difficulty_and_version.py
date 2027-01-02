@@ -50,7 +50,7 @@ def _load_backend_difficulty_symbols() -> tuple[dict, dict, object, str]:
 class DifficultyAndVersionTests(unittest.TestCase):
     def test_backend_four_difficulties_and_aliases(self) -> None:
         guidance, aliases, normalize, version = _load_backend_difficulty_symbols()
-        self.assertEqual(version, "1.0.0")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
 
         expected_keys = ["basic", "standard", "advanced", "challenge"]
         expected_labels = ["基础入门", "标准实战", "进阶突破", "极限挑战"]
@@ -71,17 +71,22 @@ class DifficultyAndVersionTests(unittest.TestCase):
         self.assertEqual(normalize("unknown"), "standard")
 
     def test_version_0_0_1_consistent_across_repo(self) -> None:
+        _, _, _, fastapi_ver = _load_backend_difficulty_symbols()
         pubspec = (ROOT_DIR / "pubspec.yaml").read_text(encoding="utf-8")
-        self.assertIn("version: 1.0.0+1", pubspec)
+        m_pub = re.search(r"^version:\s*(\d+\.\d+\.\d+)\+\d+", pubspec, re.M)
+        self.assertIsNotNone(m_pub, "pubspec.yaml missing version: X.Y.Z+N")
+        assert m_pub is not None
+        ver = m_pub.group(1)
+        self.assertEqual(fastapi_ver, ver)
 
         iss = (ROOT_DIR / "tools" / "OpenCELST.iss").read_text(encoding="utf-8")
-        self.assertIn('#define AppVersion "1.0.0"', iss.replace('  #define', '#define'))
+        self.assertIn(f'#define AppVersion "{ver}"', iss.replace("  #define", "#define"))
 
         part_a_video = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
-        self.assertIn("OpenCELST/1.0.0", part_a_video)
+        self.assertIn(f"OpenCELST/{ver}", part_a_video)
 
         app_version = (ROOT_DIR / "lib" / "core" / "app_version.dart").read_text(encoding="utf-8")
-        self.assertIn("'1.0.0'", app_version)
+        self.assertIn(f"'{ver}'", app_version)
 
     def test_flutter_exam_difficulty_enum_four_levels_no_gaokao(self) -> None:
         dart_src = (ROOT_DIR / "lib" / "core" / "ai" / "ai_paper_service.dart").read_text(

@@ -1,4 +1,4 @@
-name: Step 7 · Publish GitHub Release
+name: Step 8 · Publish GitHub Release
 
 on:
   workflow_call:
@@ -96,7 +96,7 @@ env:
 
 jobs:
   publish-release:
-    name: 7. Publish Native Release
+    name: 8. Publish Native Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -216,8 +216,7 @@ jobs:
             fi
           else
             TITLE="OpenCELST v${APP_VERSION} 正式版全平台原生客户端 (Android / iOS / Windows / MacOS / Linux)"
-            NOTES="OpenCELST 正式稳定版 v${APP_VERSION}（独立版本发布，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、MacOS Universal DMG（OpenCELST-MacOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
-            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-app-version:${APP_VERSION} -->"$'\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
+            NOTES="$(python3 tools/generate_release_notes.py --version "$APP_VERSION" --build-number "$BUILD_NUMBER" --build-id "$BUILD_ID")"
             if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
               cleanup_stale_assets "$RELEASE_TAG"
               gh release upload "$RELEASE_TAG" dist/out/* --clobber --repo "$REPO"

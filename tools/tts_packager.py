@@ -237,6 +237,8 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir, section="full"
         job_raws.append((raw, voice, rel))
         if include_a and rel == part_a_rel:
             synth_tasks.append(_synth_part_a_natural(text, voice, raw, f"已合成配音 {rel}", rate=rate))
+        elif (include_b and rel.startswith("media/partB/reply")) or (include_c and rel == story_rel):
+            synth_tasks.append(_synth_part_a_natural(text, voice, raw, f"已合成配音 {rel}", rate=rate))
         else:
             synth_tasks.append(_synth_bounded(text, voice, raw, f"已合成配音 {rel}", rate=rate))
 

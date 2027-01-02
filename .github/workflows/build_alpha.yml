@@ -1,8 +1,6 @@
 name: Build Alpha (Preview Release)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -28,6 +26,7 @@ jobs:
       channel: preview
       version: ${{ inputs.version }}
       skip_apple: ${{ inputs.skip_apple || false }}
+      deploy_production: 'true'
     secrets: inherit
 
   build-web-and-deploy:

@@ -123,7 +123,7 @@ my-paper.zip
         "computerReplyAudio": "media/partB/reply1.mp3",
         "computerReplyTranscript": "We held it last Saturday morning.",
         "replyPlayCount": 2,
-        "replyGapMs": 5000
+        "replyGapMs": 2000
       }
     ],
     "fiveAnswers": [
@@ -135,7 +135,7 @@ my-paper.zip
         "keyPoints": ["last Saturday morning"],
         "references": ["Last Saturday morning."],
         "questionPlayCount": 2,
-        "questionGapMs": 5000,
+        "questionGapMs": 2000,
         "includesLeadIn": false
       }
     ]
@@ -198,7 +198,7 @@ my-paper.zip
 - `partA_prep`：Part A 准备指令（"Now you have ONE minute to practise reading."）
 - `partA_listen_again`：Part A 再听指令（"Now listen to the speaker once again..."）
 - `partA_record`：Part A 录音指令（"Now read as the speaker in the video."）
-- `partB_intro`：Part B 题型说明（含结尾 "Now please listen to the speaker."）
+- `partB_intro`：Part B 题型说明（已移除原结尾 "Now please listen to the speaker."）
 - `partB_ask_prompt`：三问说明
 - `partB_ans_prompt`：五答说明
 - `partB_q1_lead` .. `partB_q5_lead`：五答第 1～5 题引导语（"Please get ready to answer the first/second/third/fourth/fifth question."）
@@ -210,7 +210,7 @@ my-paper.zip
 - `manifest.json` 必须位于 ZIP 根目录且根节点为 JSON 对象。
 - `section` 可选（默认 `full`），仅支持 `full`、`part_a`、`part_b`、`part_c`；专项包仅校验并要求对应板块的字段与音频。
 - `partB.threeQuestions` 必须正好 **3 题**，`partB.fiveAnswers` 必须正好 **5 题**；`dialoguePlayCount`、`replyPlayCount`、`questionPlayCount` 若指定须为整数 `1` 或 `2`（标准值：`dialoguePlayCount: 1`、`replyPlayCount: 2`、`questionPlayCount: 2`）。
-- `threeQuestions[*].replyGapMs` 与 `fiveAnswers[*].questionGapMs` 若指定须为有限非负数值（标准值：`5000` 毫秒）；`fiveAnswers[*].includesLeadIn` 若指定须为布尔值（标准值：`false`）。
+- `threeQuestions[*].replyGapMs` 与 `fiveAnswers[*].questionGapMs` 若指定须为有限非负数值（标准值：`2000` 毫秒）；`fiveAnswers[*].includesLeadIn` 若指定须为布尔值（标准值：`false`）。
 - `partA.text` 与 `partC.storyTranscript` 禁止包含 `()` `[]`。
 - 所有音频文件必须真实存在且 > 1KB；`videoAsset` 若指定则必须真实存在且 > 10KB。
 - `partA.modelAudio` 与 `partA.videoAsset` 不能同时为空；已内嵌 `videoAsset` 时，允许省略 `partA.modelAudio`；**使用外链 `videoSource` 而未内嵌 `videoAsset` 时，`partA.modelAudio` 仍不可为空且文件须 > 1KB**。
@@ -240,15 +240,15 @@ my-paper.zip
 1. **情景阅读**：30 秒（`partBScenarioReadSec: 30`）
 2. **倒计时**：3-2-1 红色大数字（`partBCountdownSec: 3`）
 3. **双人对话**：播放 **1 遍**（`dialoguePlayCount: 1`）
-4. **三问说明** → **三问 × 3**：每题准备 **20 秒** → "滴"声后录音提问 **10 秒** → 电脑回答 **第 1 遍** → 间隔 **5 秒**（`replyGapMs: 5000`）→ 电脑回答 **第 2 遍**（`replyPlayCount: 2`）
+4. **三问说明** → **三问 × 3**：每题准备 **20 秒** → "滴"声后录音提问 **10 秒** → 电脑回答 **第 1 遍** → 间隔 **2 秒**（`replyGapMs: 2000`）→ 电脑回答 **第 2 遍**（`replyPlayCount: 2`）
 5. **五答说明** → **五答 × 5**：每题先进入准备回答页面静默缓冲 **0.9 秒**（`partBAnsLeadPauseMs: 900`，不播引导语、不显示倒计时）→ 电脑提问 **第 1 遍** → 间隔 **2 秒**（`questionGapMs: 2000`）→ 电脑提问 **第 2 遍**（`questionPlayCount: 2`）→ 准备 **10 秒** → "滴"声后录音作答 **10 秒**
 
 ### 7.2 单遍音频源契约（禁止预拼重复/引导语）
 
-- `media/partB/reply1.mp3` ～ `reply3.mp3`（以及 `computerReplyTranscript`）：**必须仅为单遍电脑回答**，严禁预先重复拼接两遍；两遍播放与 5s 间隔统一由客户端按 `replyPlayCount: 2` / `replyGapMs: 5000` 控制。
-- `media/partB/question1.mp3` ～ `question5.mp3`（以及 `questionEn`）：**必须仅为单遍纯英文提问本体**，严禁预先重复拼接两遍，也严禁包含 `"Please get ready to answer the ... question."` 引导语；须显式写入 `includesLeadIn: false`、`questionPlayCount: 2`、`questionGapMs: 5000`。
+- `media/partB/reply1.mp3` ～ `reply3.mp3`（以及 `computerReplyTranscript`）：**必须仅为单遍电脑回答**，严禁预先重复拼接两遍；两遍播放与 2s 间隔统一由客户端按 `replyPlayCount: 2` / `replyGapMs: 2000` 控制。
+- `media/partB/question1.mp3` ～ `question5.mp3`（以及 `questionEn`）：**必须仅为单遍纯英文提问本体**，严禁预先重复拼接两遍，也严禁包含 `"Please get ready to answer the ... question."` 引导语；须显式写入 `includesLeadIn: false`、`questionPlayCount: 2`、`questionGapMs: 2000`。
 
 ### 7.3 与内置 48 套真题（远端 `partB.m4a`）的播放行为
 
-- **`.zip` 题包与内置 48 套真题（已拆分单段时间戳）**行为一致：三问电脑回答播 **2 遍（间隔 5s，`replyPlayCount: 2, replyGapMs: 5000`）**；五答先播内置引导语（`includesLeadIn: false`）再停 **2.7s** 后播电脑提问 **2 遍（间隔 5s，`questionPlayCount: 2, questionGapMs: 5000`）**。
+- **`.zip` 题包与内置 48 套真题（已拆分单段时间戳）**行为一致：三问电脑回答播 **2 遍（间隔 2s，`replyPlayCount: 2, replyGapMs: 2000`）**；五答进入准备页（隐藏情景说明，不播引导音频，仅留文字）停 **0.9s** 后播电脑提问 **2 遍（间隔 2s，`questionPlayCount: 2, questionGapMs: 2000`）**。
 - **旧版未拆分远端合轨片段**（`replyEndSec - replyStartSec >= 42s`，或未指定 `questionPlayCount: 2` 且 `questionEndSec - questionStartSec >= 9s`）仍自动回退为 `1` 遍 / `includesLeadIn: true`，避免重复播报。

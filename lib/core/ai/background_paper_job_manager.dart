@@ -143,6 +143,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
 
   final AiPaperService service;
   void Function(CelstPaper paper, String section, String jobId)? onPaperReady;
+  void Function(String jobId)? onRemoteJobAcknowledged;
   VoidCallback? onJobSettled;
   final Future<void> Function({
     required String title,
@@ -161,6 +162,9 @@ class BackgroundPaperJobManager extends ChangeNotifier {
   final Set<String> _cachedActiveJobIds = {};
   final Set<String> _handledPromptKeys = {};
   final List<ReadyAiPaperPrompt> _pendingReadyPrompts = [];
+  final Map<String, DateTime> _trackedStartedAt = {};
+  final Map<String, String> _failureMessages = {};
+  final List<({String jobId, String message})> _pendingFailurePrompts = [];
   Map<String, String>? _persistedPendingPromptMeta;
   int _activeForegroundDialogCount = 0;
   bool _initialSyncDone = false;
@@ -377,6 +381,7 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     final jid = jobId.trim();
     if (jid.isEmpty) return;
     final resolvedSec = examSectionKey(parseExamSectionKey(section));
+    _trackedStartedAt[jid] = DateTime.now();
     _cachedActiveJobIds.add(jid);
     if (!_jobs.any((j) => j.jobId == jid)) {
       _jobs.insert(
@@ -522,11 +527,26 @@ class BackgroundPaperJobManager extends ChangeNotifier {
     }
   }
 
+  ({String jobId, String message})? get pendingFailurePrompt =>
+      _pendingFailurePrompts.isEmpty ? null : _pendingFailurePrompts.first;
+
+  ({String jobId, String message})? takeNextPendingFailurePrompt() {
+    if (_pendingFailurePrompts.isEmpty) return null;
+    final p = _pendingFailurePrompts.removeAt(0);
+    _recordHandledKeys(jobId: p.jobId);
+    unawaited(service.ackJobById(p.jobId));
+    notifyListeners();
+    return p;
+  }
+
   /// Dequeues the next pending ready-paper prompt and marks it handled.
-  ReadyAiPaperPrompt? takeNextPendingReadyPrompt() {
+  ReadyAiPaperPrompt? takeNextPendingReadyPrompt({bool ackRemote = true}) {
     if (_pendingReadyPrompts.isEmpty) return null;
     final prompt = _pendingReadyPrompts.removeAt(0);
     _recordHandledKeys(jobId: prompt.jobId, paperId: prompt.paper.id);
+    if (ackRemote && prompt.jobId.isNotEmpty) {
+      unawaited(service.ackJobById(prompt.jobId));
+    }
     if (_matchesPersistedPendingMeta(
       jobId: prompt.jobId,
       paperId: prompt.paper.id,
@@ -613,6 +633,9 @@ class BackgroundPaperJobManager extends ChangeNotifier {
                 status == BackgroundJobStatus.failed)) {
           _dismissedIds.add(jid);
           _notifiedTerminalIds.add(jid);
+          _pendingReadyPrompts.removeWhere((p) => p.jobId == jid);
+          _pendingFailurePrompts.removeWhere((p) => p.jobId == jid);
+          onRemoteJobAcknowledged?.call(jid);
           continue;
         }
         final pct = ((raw['progress'] as num?)?.toInt() ?? 0).clamp(0, 100);
@@ -671,17 +694,37 @@ class BackgroundPaperJobManager extends ChangeNotifier {
               sendSystemNotification: false,
             );
           }
+        } else if (status == BackgroundJobStatus.succeeded &&
+            paper == null &&
+            !_notifiedTerminalIds.contains(jid)) {
+          _notifiedTerminalIds.add(jid);
+          final failMsg = '试卷生成已完成，但下载导入失败，请检查网络后重试。';
+          _failureMessages[jid] = failMsg;
+          _pendingFailurePrompts.add((jobId: jid, message: failMsg));
+          onJobSettled?.call();
+          if (isNewlyCompleted) {
+            unawaited(
+              _emitSystemNotification(
+                title: 'OpenCELST · 试卷导入失败',
+                body: failMsg,
+                tag: 'opencelst-ai-gen',
+              ),
+            );
+          }
         } else if (status == BackgroundJobStatus.failed &&
             !_notifiedTerminalIds.contains(jid)) {
           _notifiedTerminalIds.add(jid);
+          final failMsg = (err != null && err.isNotEmpty)
+              ? err
+              : '云端生成任务未完成，请稍后重试。';
+          _failureMessages[jid] = failMsg;
+          _pendingFailurePrompts.add((jobId: jid, message: failMsg));
           onJobSettled?.call();
           if (isNewlyCompleted) {
             unawaited(
               _emitSystemNotification(
                 title: 'OpenCELST · AI 生成失败',
-                body: (err != null && err.isNotEmpty)
-                    ? err
-                    : '云端生成任务未完成，请稍后重试。',
+                body: failMsg,
                 tag: 'opencelst-ai-gen',
               ),
             );
@@ -707,6 +750,17 @@ class BackgroundPaperJobManager extends ChangeNotifier {
         );
       }
 
+      final now = DateTime.now();
+      for (final prev in _jobs) {
+        if (!prev.isActive) continue;
+        final startedAt = _trackedStartedAt[prev.jobId];
+        if (startedAt != null &&
+            now.difference(startedAt) < const Duration(seconds: 12) &&
+            !next.any((j) => j.jobId == prev.jobId) &&
+            !_dismissedIds.contains(prev.jobId)) {
+          next.add(prev);
+        }
+      }
       _jobs
         ..clear()
         ..addAll(next.take(6));

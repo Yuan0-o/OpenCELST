@@ -484,7 +484,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         final tq = paper.partB.threeQuestions[idx];
         return RecordedOpenItem(
           label: q.label,
-          taskType: 'ask',
+          taskType: '角色扮演-提问',
           prompt: tq.promptZh,
           keyPoints: tq.keyPoints,
           fullScore: q.fullScore,
@@ -502,7 +502,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
         final fa = paper.partB.fiveAnswers[aIdx];
         return RecordedOpenItem(
           label: q.label,
-          taskType: 'answer',
+          taskType: '角色扮演-盲听回答',
           prompt: fa.questionEn,
           keyPoints: fa.keyPoints,
           fullScore: q.fullScore,
@@ -518,7 +518,7 @@ class _ScoreReportScreenState extends State<ScoreReportScreen> {
     }
     return RecordedOpenItem(
       label: q.label,
-      taskType: q.label == widget.record.partC.label ? 'retell' : 'answer',
+      taskType: q.label == widget.record.partC.label ? '故事复述' : '角色扮演-盲听回答',
       prompt: q.prompt,
       keyPoints: [...q.keyPointsHit, ...q.keyPointsMissed],
       fullScore: q.fullScore,

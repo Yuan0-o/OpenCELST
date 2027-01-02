@@ -2584,6 +2584,20 @@ def _configure_linux(root: Path, app_id: str) -> None:
         # Ensure single-instance GTK application (avoid G_APPLICATION_NON_UNIQUE).
         # Use ((GApplicationFlags)0) for compatibility with both GLib < 2.74 and >= 2.74.
         mtxt = mtxt.replace("G_APPLICATION_NON_UNIQUE", "((GApplicationFlags)0)")
+        if "gtk_application_get_windows(GTK_APPLICATION(application))" not in mtxt:
+            mtxt = re.sub(
+                r"(static void my_application_activate\(GApplication\* application\)\s*\{\s*)",
+                (
+                    r"\1"
+                    "  GList* existing_windows = gtk_application_get_windows(GTK_APPLICATION(application));\n"
+                    "  if (existing_windows != nullptr) {\n"
+                    "    gtk_window_present(GTK_WINDOW(existing_windows->data));\n"
+                    "    return;\n"
+                    "  }\n"
+                ),
+                mtxt,
+                count=1,
+            )
         if "cv.opencelst.app/wakelock" not in mtxt:
             updated = mtxt
             if "guint inhibit_cookie;" not in updated:

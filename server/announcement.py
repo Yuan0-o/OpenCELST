@@ -108,7 +108,12 @@ def get_public_announcement(request: Request):
                 except ImportError:
                     import auth as _auth_mod  # type: ignore
                 today = _today_shanghai_str(now)
-                if _auth_mod.get_store().is_announcement_acked(uid, str(active["id"]), today):
+                auth_store = _auth_mod.get_store()
+                ack_key = str(active.get("ack_key") or "").strip()
+                ann_id = str(active["id"])
+                if (ack_key and auth_store.is_announcement_acked(uid, ack_key, today)) or (
+                    auth_store.is_announcement_acked(uid, ann_id, today)
+                ):
                     active = None
                     acked = True
             except Exception:
@@ -135,7 +140,7 @@ async def ack_public_announcement(request: Request):
     ann_id = str((body or {}).get("id") or (body or {}).get("announcement_id") or "").strip()
     if not ann_id:
         active = get_store().get_active(now=dt.datetime.now(dt.timezone.utc))
-        ann_id = str((active or {}).get("id") or "").strip()
+        ann_id = str((active or {}).get("ack_key") or (active or {}).get("id") or "").strip()
     if not ann_id:
         return _json_response({"ok": True, "acked": False})
     today = _today_shanghai_str(dt.datetime.now(dt.timezone.utc))

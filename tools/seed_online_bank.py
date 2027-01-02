@@ -62,10 +62,10 @@ DEFAULT_FLOW: dict[str, int] = {
     "partBAskPrepSec": 20,
     "partBAskRecordSec": 10,
     "partBReplyPlayCount": 2,
-    "partBReplyGapMs": 5000,
-    "partBAnsLeadPauseMs": 2700,
+    "partBReplyGapMs": 2000,
+    "partBAnsLeadPauseMs": 900,
     "partBAnsPlayCount": 2,
-    "partBAnsGapMs": 5000,
+    "partBAnsGapMs": 2000,
     "partBAnsPrepSec": 10,
     "partBAnsRecordSec": 10,
     "partCSynopsisReadSec": 15,
@@ -174,7 +174,7 @@ def _make_manifest(spec: dict[str, Any], *, section: str = "full") -> dict[str, 
                 "computerReplyAudio": f"media/partB/reply{i}.mp3",
                 "computerReplyTranscript": q["computerReplyTranscript"],
                 "replyPlayCount": 2,
-                "replyGapMs": 5000,
+                "replyGapMs": 2000,
             })
         five_as = []
         for i, q in enumerate(pb["fiveAnswers"], 1):
@@ -187,7 +187,7 @@ def _make_manifest(spec: dict[str, Any], *, section: str = "full") -> dict[str, 
                 "keyPoints": list(q.get("keyPoints") or refs[:3]),
                 "references": refs,
                 "questionPlayCount": 2,
-                "questionGapMs": 5000,
+                "questionGapMs": 2000,
                 "includesLeadIn": False,
             })
         m["partB"] = {
@@ -437,9 +437,9 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
         return False
     if (
         flow.get("partBReplyPlayCount") != 2
-        or flow.get("partBReplyGapMs") != 5000
+        or flow.get("partBReplyGapMs") != 2000
         or flow.get("partBAnsPlayCount") != 2
-        or flow.get("partBAnsGapMs") != 5000
+        or flow.get("partBAnsGapMs") != 2000
     ):
         return False
     sec = str(manifest.get("section") or "full").strip().lower()
@@ -468,12 +468,12 @@ def _is_pack_up_to_date(zip_path: Path, expected_section: str) -> bool:
         if not str(pb.get("dialogueTranscript") or "").strip():
             return False
         for q in pb.get("threeQuestions") or []:
-            if q.get("replyPlayCount") != 2 or q.get("replyGapMs") != 5000:
+            if q.get("replyPlayCount") != 2 or q.get("replyGapMs") != 2000:
                 return False
         for q in pb.get("fiveAnswers") or []:
             if (
                 q.get("questionPlayCount") != 2
-                or q.get("questionGapMs") != 5000
+                or q.get("questionGapMs") != 2000
                 or q.get("includesLeadIn") is not False
             ):
                 return False

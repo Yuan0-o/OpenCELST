@@ -1377,7 +1377,8 @@ if (Q.get('deleted') === '1') {
   } catch (e) {}
 }
 
-function loadGraphicCaptcha(btnId, imgId, onToken){
+function loadGraphicCaptcha(btnId, imgId, onToken, attempt){
+  attempt = attempt || 0;
   var btn = $(btnId);
   var img = $(imgId);
   if (!btn || !img) return Promise.resolve(null);
@@ -1392,6 +1393,11 @@ function loadGraphicCaptcha(btnId, imgId, onToken){
     btn.classList.remove('is-loading');
     return c;
   }).catch(function(){
+    if (attempt < 2) {
+      return new Promise(function(resolve){
+        setTimeout(function(){ resolve(loadGraphicCaptcha(btnId, imgId, onToken, attempt + 1)); }, 600 * (attempt + 1));
+      });
+    }
     btn.classList.remove('is-loading');
     return null;
   });
@@ -1994,7 +2000,8 @@ var hvSlider = mountHumanSlider($('hvInline'), {
   onReset: function(){ signupHumanToken = ''; }
 });
 
-function refreshCaptcha(){
+function refreshCaptcha(attempt){
+  attempt = attempt || 0;
   captchaProof = '';
   var btn = $('captchaBtn');
   var img = $('captchaImg');
@@ -2009,11 +2016,16 @@ function refreshCaptcha(){
     btn.classList.remove('is-loading');
     return c;
   }).catch(function(){
+    if (attempt < 2) {
+      return new Promise(function(resolve){
+        setTimeout(function(){ resolve(refreshCaptcha(attempt + 1)); }, 600 * (attempt + 1));
+      });
+    }
     btn.classList.remove('is-loading');
     return null;
   });
 }
-refreshCaptcha();
+refreshCaptcha(0);
 
 function refreshChallenge(){
   return api('/api/auth/challenge', { cache:'no-store' }).then(function(c){
