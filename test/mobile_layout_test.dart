@@ -149,7 +149,7 @@ void main() {
       expect(find.text('开始试音'), findsNothing);
       expect(find.text('AI 生成新卷'), findsOneWidget);
       expect(find.byType(CelstTopBar), findsNothing);
-      expect(find.text('v1.0.0'), findsNothing);
+      expect(find.text('v$kAppVersion'), findsNothing);
 
       // Zero exposed API / config UI, zero legacy demo paper, and no top-bar theme toggle on home
       expect(find.byType(PopupMenuButton<ThemeMode>), findsNothing);
@@ -3988,7 +3988,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('关于 OpenCELST'), findsNothing);
-    expect(find.text('v1.0.0'), findsNothing);
+    expect(find.text('v$kAppVersion'), findsNothing);
     expect(find.text('版本号'), findsNothing);
     expect(find.text('检查新版本'), findsNothing);
   });
@@ -4023,10 +4023,10 @@ void main() {
             jsonEncode({
               'ok': true,
               'channel': 'preview',
-              'version': hasUpdate ? '1.0.1' : '1.0.0',
+              'version': hasUpdate ? '9.9.9' : kAppVersion,
               'build_number': hasUpdate ? 12 : 1,
               'tag_name': 'preview',
-              'name': hasUpdate ? 'OpenCELST v1.0.1' : 'OpenCELST v1.0.0',
+              'name': hasUpdate ? 'OpenCELST v9.9.9' : 'OpenCELST v$kAppVersion',
               'published_at': '2026-12-27T08:00:00Z',
               'release_url': 'https://github.com/Yuan0-o/OpenCELST/releases/tag/preview',
               'download_page_url': 'https://opencelst.cv/download',
@@ -4061,14 +4061,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('关于 OpenCELST'), findsOneWidget);
-      expect(find.text('v1.0.0'), findsOneWidget);
+      expect(find.text('v$kAppVersion'), findsOneWidget);
 
       await tester.ensureVisible(find.text('关于 OpenCELST'));
       await tester.tap(find.text('关于 OpenCELST'));
       await tester.pumpAndSettle();
       expect(find.byType(AboutScreen), findsOneWidget);
       expect(find.byKey(AboutScreen.versionBadgeKey), findsOneWidget);
-      expect(find.text('v1.0.0'), findsWidgets);
+      expect(find.text('v$kAppVersion'), findsWidgets);
       expect(find.text('检查新版本'), findsOneWidget);
 
       // First check: already up to date

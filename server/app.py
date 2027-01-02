@@ -208,7 +208,7 @@ async def _lifespan(_app: FastAPI):
 _ENABLE_DOCS = os.environ.get("OPENCELST_ENABLE_DOCS", "").strip() == "1"
 app = FastAPI(
     title="OpenCELST AI Paper Generator API",
-    version="1.0.0",
+    version="1.0.1",
     lifespan=_lifespan,
     docs_url="/docs" if _ENABLE_DOCS else None,
     redoc_url="/redoc" if _ENABLE_DOCS else None,
