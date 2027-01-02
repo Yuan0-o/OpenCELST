@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../storage/portable_paths.dart';
+
 /// Pure in-memory URL TTL cache entry (used across Web / Native / Tests).
 class CachedUrlEntry {
   final String url;
@@ -55,11 +57,7 @@ class ClientVideoCache {
       raw.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
 
   static Future<Directory> _cacheDir() async {
-    final dir = Directory('${Directory.systemTemp.path}/opencelst_video_cache');
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir;
+    return PortablePaths.resolveTempDir('opencelst_video_cache');
   }
 
   static Future<String?> getCachedPath(String cacheKey) async {

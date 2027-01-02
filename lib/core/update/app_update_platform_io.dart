@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
+import '../storage/portable_paths.dart';
 import 'app_update_types.dart';
 
 const MethodChannel _updaterChannel = MethodChannel('cv.opencelst.app/updater');
@@ -106,6 +107,8 @@ Future<Directory> _resolveUpdateDirectory(String? overridePath) async {
     }
     return dir;
   }
+  final portableDir = PortablePaths.resolveSubdir('updates');
+  if (portableDir != null) return portableDir;
   if (Platform.isAndroid) {
     try {
       final path =
@@ -155,6 +158,8 @@ Future<Directory> _resolveDedicatedUpdateDirectory(
   if (overridePath != null && overridePath.trim().isNotEmpty) {
     return Directory(overridePath.trim());
   }
+  final portableDir = PortablePaths.resolveSubdir('updates');
+  if (portableDir != null) return portableDir;
   if (Platform.isAndroid) {
     try {
       final path =

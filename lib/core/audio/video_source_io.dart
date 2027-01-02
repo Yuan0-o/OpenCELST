@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../storage/portable_paths.dart';
 import '../video/video_cache.dart';
 
 class PreparedVideoSource {
@@ -27,8 +28,9 @@ Future<PreparedVideoSource?> prepareVideoSource({
   String? url,
 }) async {
   if (bytes != null && bytes.isNotEmpty) {
+    final tmpDir = PortablePaths.resolveTempDir('opencelst_audio_tmp');
     final file = File(
-      '${Directory.systemTemp.path}/opencelst_partA_${DateTime.now().microsecondsSinceEpoch}.mp4',
+      '${tmpDir.path}${Platform.pathSeparator}opencelst_partA_${DateTime.now().microsecondsSinceEpoch}.mp4',
     );
     await file.writeAsBytes(bytes, flush: true);
     return PreparedVideoSource(

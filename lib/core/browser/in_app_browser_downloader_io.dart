@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../storage/portable_paths.dart';
 import 'in_app_browser_download.dart';
 
 const MethodChannel _browserChannel = MethodChannel('cv.opencelst.app/browser');
@@ -217,27 +218,32 @@ Future<Directory?> _resolveDownloadsDirectory(String? overridePath) async {
   final candidates = <String>[];
   if (overridePath != null && overridePath.trim().isNotEmpty) {
     candidates.add(overridePath.trim());
-  } else if (Platform.isWindows) {
-    final profile = Platform.environment['USERPROFILE']?.trim();
-    if (profile != null && profile.isNotEmpty) {
-      candidates.add('$profile\\Downloads');
-    }
-  } else if (Platform.isMacOS) {
-    final home = Platform.environment['HOME']?.trim();
-    if (home != null && home.isNotEmpty) {
-      candidates.add('$home/Downloads');
-    }
-  } else if (Platform.isLinux) {
-    final home = Platform.environment['HOME']?.trim();
-    if (home != null && home.isNotEmpty) {
-      final xdg = _readLinuxXdgDownloadsDir(home);
-      if (xdg != null) candidates.add(xdg);
-      candidates.add('$home/Downloads');
-    }
-  } else if (Platform.isIOS) {
-    final home = Platform.environment['HOME']?.trim();
-    if (home != null && home.isNotEmpty) {
-      candidates.add('$home/Documents/Downloads');
+  } else {
+    final portableDir = PortablePaths.resolveDownloadsDir();
+    if (portableDir != null) {
+      candidates.add(portableDir.path);
+    } else if (Platform.isWindows) {
+      final profile = Platform.environment['USERPROFILE']?.trim();
+      if (profile != null && profile.isNotEmpty) {
+        candidates.add('$profile\\Downloads');
+      }
+    } else if (Platform.isMacOS) {
+      final home = Platform.environment['HOME']?.trim();
+      if (home != null && home.isNotEmpty) {
+        candidates.add('$home/Downloads');
+      }
+    } else if (Platform.isLinux) {
+      final home = Platform.environment['HOME']?.trim();
+      if (home != null && home.isNotEmpty) {
+        final xdg = _readLinuxXdgDownloadsDir(home);
+        if (xdg != null) candidates.add(xdg);
+        candidates.add('$home/Downloads');
+      }
+    } else if (Platform.isIOS) {
+      final home = Platform.environment['HOME']?.trim();
+      if (home != null && home.isNotEmpty) {
+        candidates.add('$home/Documents/Downloads');
+      }
     }
   }
 

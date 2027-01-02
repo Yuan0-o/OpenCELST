@@ -25,6 +25,7 @@ import 'core/navigation/web_focus_guard.dart';
 import 'core/network/cf_ip_accelerator.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/papers/paper_repository.dart';
+import 'core/storage/portable_storage.dart';
 import 'core/update/app_update_manager.dart';
 import 'core/update/app_update_types.dart';
 import 'core/update/external_url_opener.dart';
@@ -50,6 +51,9 @@ import 'ui/widgets/server_announcement_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    initializePortableStorage();
+  } catch (_) {}
   if (kReleaseMode) {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }

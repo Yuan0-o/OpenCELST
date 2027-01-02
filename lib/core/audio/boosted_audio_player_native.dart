@@ -7,6 +7,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../storage/portable_paths.dart';
 import 'pcm_wav_utils.dart';
 import 'volume_curve.dart';
 
@@ -354,7 +355,8 @@ class BoostedAudioPlayer {
     if (validUrls.isEmpty) return null;
     final key = sha256.convert(utf8.encode(validUrls.first)).toString().substring(0, 16);
     final ext = validUrls.first.toLowerCase().contains('.mp3') ? 'mp3' : 'm4a';
-    final target = File('${Directory.systemTemp.path}/opencelst_audio_$key.$ext');
+    final tmpDir = PortablePaths.resolveTempDir('opencelst_audio_tmp');
+    final target = File('${tmpDir.path}${Platform.pathSeparator}opencelst_audio_$key.$ext');
 
     try {
       if (await target.exists() && (await target.length()) > 10 * 1024) {
@@ -738,7 +740,8 @@ class BoostedAudioPlayer {
       if (cached != null && _cachedBeepDigest == digest && await cached.exists()) {
         return cached;
       }
-      final target = File('${Directory.systemTemp.path}${Platform.pathSeparator}opencelst_beep_$digest.wav');
+      final tmpDir = PortablePaths.resolveTempDir('opencelst_audio_tmp');
+      final target = File('${tmpDir.path}${Platform.pathSeparator}opencelst_beep_$digest.wav');
       if (await target.exists() && await target.length() == playData.length) {
         _cachedBeepFile = target;
         _cachedBeepDigest = digest;
