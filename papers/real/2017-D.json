@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 68.29,
-    "recStartSec": 68.29,
+    "listenStartSec": 0.3,
+    "listenEndSec": 64.89,
+    "recStartSec": 69.29,
     "recEndSec": 133.93,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 68.29,
-      "recStartSec": 68.29,
+      "listenStartSec": 0.3,
+      "listenEndSec": 64.89,
+      "recStartSec": 69.29,
       "recEndSec": 133.93
     },
     "text": "When do we first become aware of ourselves? To address that very question, watch a well-established experiment known as the mirror test. First up is 16-month-old Owen. If Owen knows who he is, he should notice the mark and know it is on his cheek. Next it's the turn of Bethan. Her mum puts the mark on her face as instructed. Time and time again this test demonstrates that it's between the ages of {18}<eighteen> and {24}<twenty four> months that we become self-aware. It is this that distinguishes us from other animals and gives us a unique relationship with the world.",
     "highlightSentence": "Time and time again this test demonstrates that it's between the ages of {18}<eighteen> and {24}<twenty four> months that we become self-aware.",
     "speakerHint": "原真题视频 · 105 词",
     "prepareSec": 60,
-    "recordSec": 66,
+    "recordSec": 65,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,9 +35,9 @@
       "cacheKey": "vps_720p_v2_2017-D_partA",
       "durationMs": 133930,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 68290,
-        "recordStartMs": 68290,
+        "listenStartMs": 300,
+        "listenEndMs": 64890,
+        "recordStartMs": 69290,
         "recordEndMs": 133930
       }
     }

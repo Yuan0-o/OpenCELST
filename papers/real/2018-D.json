@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2018-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 69.31,
-    "recStartSec": 69.31,
+    "listenEndSec": 65.91,
+    "recStartSec": 70.41,
     "recEndSec": 136.23,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 69.31,
-      "recStartSec": 69.31,
+      "listenEndSec": 65.91,
+      "recStartSec": 70.41,
       "recEndSec": 136.23
     },
     "text": "The wind has had some of its most dramatic effects on human history when it interacts with the energy of the oceans. It's an interaction that can have major long term consequences. But it can also bring short term disaster. The sea acts as a main store of the sun's heat. There's more energy in the top 3 meters of the ocean than the whole of the atmosphere. By pumping this energy into the air, the ocean is constantly influencing the wind. A principle that is demonstrated each year: the hotter the ocean, the faster the air above rises.",
     "highlightSentence": "The wind has had some of its most dramatic effects on human history when it interacts with the energy of the oceans.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 67,
+    "recordSec": 66,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,8 +36,8 @@
       "durationMs": 136230,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 69310,
-        "recordStartMs": 69310,
+        "listenEndMs": 65910,
+        "recordStartMs": 70410,
         "recordEndMs": 136230
       }
     }

@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2019-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 67.0,
-    "recStartSec": 67.0,
-    "recEndSec": 131.2,
+    "listenStartSec": 0.4,
+    "listenEndSec": 63.5,
+    "recStartSec": 68.0,
+    "recEndSec": 131.1,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 67.0,
-      "recStartSec": 67.0,
-      "recEndSec": 131.2
+      "listenStartSec": 0.4,
+      "listenEndSec": 63.5,
+      "recStartSec": 68.0,
+      "recEndSec": 131.1
     },
     "text": "We all worry about the weather. But now there is a new kind of weather to worry about, solar storms. This weather comes from 93 million miles beyond, the sun, the giver of life, light and heat. But, when sun spots erupt on its surface, it could shut us down. Why is it that some sun spots just pass calmly across the sun's surface, while others erupt? This is the secret to understanding this violent weather from space. The force that makes sun spots erupt is something few of us even think about. So what is this force?",
     "highlightSentence": "This weather comes from 93 million miles beyond, the sun, the giver of life, light and heat.",
     "speakerHint": "原真题视频 · 99 词",
     "prepareSec": 60,
-    "recordSec": 64,
+    "recordSec": 63,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2019-B_partA",
       "durationMs": 131200,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 67000,
-        "recordStartMs": 67000,
-        "recordEndMs": 131200
+        "listenStartMs": 400,
+        "listenEndMs": 63500,
+        "recordStartMs": 68000,
+        "recordEndMs": 131100
       }
     }
   },

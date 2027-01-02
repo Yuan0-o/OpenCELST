@@ -253,15 +253,15 @@ class CelstTabHeroBadge extends StatelessWidget {
         shadows: [
           BoxShadow(
             color: IosColors.logoBadgeShadowDeep
-                .withValues(alpha: isDark ? 0.50 : 0.24),
+                .withValues(alpha: isDark ? 0.50 : 0.10),
             blurRadius: isDark ? 12 : 10,
             spreadRadius: -1,
             offset: const Offset(0, 4),
           ),
           BoxShadow(
             color: IosColors.logoBadgeGlowCyan
-                .withValues(alpha: isDark ? 0.28 : 0.20),
-            blurRadius: isDark ? 18 : 15,
+                .withValues(alpha: isDark ? 0.28 : 0.14),
+            blurRadius: isDark ? 18 : 14,
             spreadRadius: -2,
             offset: const Offset(0, 3),
           ),
@@ -271,8 +271,8 @@ class CelstTabHeroBadge extends StatelessWidget {
         radius: CelstTabHeroCard.leadingRadius,
         side: BorderSide(
           color: IosColors.logoBadgeGlowRim
-              .withValues(alpha: isDark ? 0.44 : 0.36),
-          width: isDark ? 0.9 : 0.75,
+              .withValues(alpha: isDark ? 0.44 : 0.65),
+          width: isDark ? 0.9 : 0.85,
         ),
       ),
       child: ClipPath(

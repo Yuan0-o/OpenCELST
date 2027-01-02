@@ -132,7 +132,26 @@ class LightweightTtsTests(unittest.TestCase):
             {"speaker": "M", "text": "Hello, when does the library open?"},
             {"speaker": "F", "text": "It opens at nine o'clock every morning."},
         ]
-        fake_edge = type("FakeEdge", (), {"Communicate": _FakeCommunicate})
+        class _AlignedFakeCommunicate:
+            def __init__(self, txt: str, voice: str, rate: str = "-8%", proxy=None) -> None:
+                self.txt = txt
+
+            async def stream(self):
+                words = [w for w in self.txt.split() if w]
+                # 48kbps = 6 bytes/ms; 350ms/word = 2100 bytes/word so fake audio aligns with bounds
+                total_ms = max(400, len(words) * 350)
+                yield {"type": "audio", "data": _fake_mp3_bytes(total_ms * 6)}
+                offset = 0
+                for w in words[:40]:
+                    yield {
+                        "type": "WordBoundary",
+                        "text": w,
+                        "offset": offset,
+                        "duration": 3_000_000,
+                    }
+                    offset += 3_500_000
+
+        fake_edge = type("FakeEdge", (), {"Communicate": _AlignedFakeCommunicate})
         progress_events: list[tuple[float, str]] = []
 
         with tempfile.TemporaryDirectory() as td:
@@ -169,6 +188,59 @@ class LightweightTtsTests(unittest.TestCase):
                     self.assertTrue(zf.read(f"media/partB/question{idx}.mp3").endswith(lw.SILENCE_500MS_MP3))
                 loaded_m = json.loads(zf.read("manifest.json").decode("utf-8"))
                 self.assertGreaterEqual(len(loaded_m["partA"]["subtitles"]), 1)
+
+    def test_split_sentences_protects_abbreviations_and_quotes(self) -> None:
+        text = 'Dr. Smith visited the U.S. museum yesterday. He said, "It was wonderful!" Then he left at 3.5 p.m. today.'
+        sents = lw._split_sentences(text)
+        self.assertEqual(len(sents), 3, f"unexpected split: {sents}")
+        self.assertTrue(sents[0].startswith("Dr. Smith"))
+        self.assertTrue(sents[1].endswith('wonderful!"'))
+        self.assertIn("3.5 p.m.", sents[2])
+
+    def test_part_a_natural_pacing_adds_lead_tail_clause_and_sentence_pauses(self) -> None:
+        text = (
+            "Today, many young learners visit local community gardens to learn about plants, "
+            "and they also help neighbors build small wooden boxes for fresh vegetables. "
+            "Why do they enjoy this? Because working together feels rewarding!"
+        )
+        class _AlignedFakeCommunicate:
+            def __init__(self, txt: str, voice: str, rate: str = "-8%", proxy=None) -> None:
+                self.txt = txt
+
+            async def stream(self):
+                words = [w for w in self.txt.split() if w]
+                # 48kbps = 6 bytes/ms; 350ms/word = 2100 bytes/word so fake audio aligns with bounds
+                total_ms = max(400, len(words) * 350)
+                yield {"type": "audio", "data": _fake_mp3_bytes(total_ms * 6)}
+                offset = 0
+                for w in words[:40]:
+                    yield {
+                        "type": "WordBoundary",
+                        "text": w,
+                        "offset": offset,
+                        "duration": 3_000_000,
+                    }
+                    offset += 3_500_000
+
+        fake_edge = type("FakeEdge", (), {"Communicate": _AlignedFakeCommunicate})
+        with mock.patch.dict(sys.modules, {"edge_tts": fake_edge}):
+            audio, bounds = asyncio.run(
+                lw.synth_mp3_with_boundaries(
+                    text,
+                    lw.PARTA_VOICE_MALE,
+                    rate=lw.PARTA_RATE,
+                    part_a_natural_pacing=True,
+                )
+            )
+        # Leading 10 silent frames + trailing 15 silent frames
+        self.assertTrue(audio.startswith(lw._SILENT_MP3_FRAME_24K_48K_MONO * 10))
+        self.assertTrue(audio.endswith(lw._SILENT_MP3_FRAME_24K_48K_MONO * 15))
+        # At least 840ms (35 frames) silent gap between sentences
+        self.assertIn(lw._SILENT_MP3_FRAME_24K_48K_MONO * 35, audio)
+        self.assertGreaterEqual(len(bounds), 6)
+        self.assertGreaterEqual(bounds[0]["offset_ms"], 240)
+        offsets = [b["offset_ms"] for b in bounds]
+        self.assertEqual(offsets, sorted(offsets))
 
 
 if __name__ == "__main__":

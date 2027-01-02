@@ -20,7 +20,7 @@ PARTA_VOICES = {
     "male": PARTA_VOICE_MALE,
     "female": PARTA_VOICE_FEMALE,
 }
-PARTA_RATE = "-6%"
+PARTA_RATE = "-8%"
 VOICE_F = "en-GB-SoniaNeural"
 VOICE_M = "en-GB-RyanNeural"
 RATE = "-10%"
@@ -50,12 +50,88 @@ def _proxy() -> Optional[str]:
     return os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or None
 
 
+_ABBREV_WORDS = (
+    "Mr", "Mrs", "Ms", "Dr", "Prof", "St", "Jr", "Sr", "vs", "etc", "No", "Fig",
+)
+_ABBREV_RE = re.compile(
+    r"\b(?:" + "|".join(_ABBREV_WORDS) + r")\.|"
+    r"\b(?:[A-Za-z]\.){2,}|"
+    r"(?<=\d)\.(?=\d)",
+    re.IGNORECASE,
+)
+
+
 def _split_sentences(text: str) -> list[str]:
     raw = re.sub(r"\s+", " ", str(text or "")).strip()
     if not raw:
         return []
-    parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw) if s.strip()]
+    sentinel = "\x00"
+    protected = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", sentinel), raw)
+    parts = [
+        s.replace(sentinel, ".").strip()
+        for s in re.sub(r'([.!?]["\x27”’)\]]*)\s+', r"\1\n", protected).split("\n")
+        if s.strip()
+    ]
     return parts if parts else [raw]
+
+
+def _split_part_a_clauses(sentence: str) -> list[tuple[str, str]]:
+    """Split a long Part A sentence into (clause_text, pause_kind) pairs.
+
+    `pause_kind` is 'strong' for `;`/`:`/`—`, 'comma' for `,`, or '' for the final clause.
+    Only splits commas when both sides carry at least 5 words so short phrases stay fluent.
+    """
+    s = re.sub(r"\s+", " ", str(sentence or "")).strip()
+    if not s:
+        return []
+    if _word_count(s) < 12:
+        return [(s, "")]
+
+    tokens = re.split(r"(?<=[;:])\s+|\s+(?:—|--)\s+|(?<=,)\s+", s)
+    if len(tokens) <= 1:
+        return [(s, "")]
+
+    out: list[tuple[str, str]] = []
+    buf = ""
+    for idx, tok in enumerate(tokens):
+        part = tok.strip()
+        if not part:
+            continue
+        candidate = f"{buf} {part}".strip() if buf else part
+        rest = " ".join(t.strip() for t in tokens[idx + 1 :] if t.strip())
+        if not rest:
+            out.append((candidate, ""))
+            buf = ""
+            break
+        ends_strong = candidate.endswith((";", ":")) or "—" in s[max(0, s.find(part) - 2) : s.find(part) + len(part) + 2]
+        min_words = 4 if ends_strong else 5
+        if _word_count(candidate) >= min_words and _word_count(rest) >= min_words:
+            out.append((candidate, "strong" if ends_strong else "comma"))
+            buf = ""
+        else:
+            buf = candidate
+    if buf:
+        out.append((buf, ""))
+    return out if out else [(s, "")]
+
+
+def _part_a_prosody_for_sentence(text: str, base_rate: str = PARTA_RATE) -> tuple[str, str]:
+    """Calm, clear exam-narrator prosody for Part A (never rushes short sentences)."""
+    s = str(text or "").strip()
+    base_pct = -8
+    if isinstance(base_rate, str) and base_rate.endswith("%"):
+        try:
+            base_pct = int(base_rate[:-1])
+        except ValueError:
+            base_pct = -8
+    if s.endswith("?"):
+        return f"{base_pct - 1:+d}%", "+2Hz"
+    if s.endswith("!"):
+        return f"{base_pct:+d}%", "+2Hz"
+    wc = _word_count(s)
+    if wc >= 18:
+        return f"{base_pct - 1:+d}%", "-1Hz"
+    return f"{base_pct:+d}%", "+0Hz"
 
 
 def _word_count(text: str) -> int:
@@ -187,6 +263,7 @@ async def synth_mp3_with_boundaries(
     rate: str = RATE,
     *,
     timeout: float = 30.0,
+    part_a_natural_pacing: bool = False,
 ) -> tuple[bytes, list[dict[str, Any]]]:
     """Synthesize MP3 bytes in-memory using `edge_tts` with sentence-level prosody and pauses."""
     import edge_tts  # lazy import so pure stdlib environments can import module
@@ -196,11 +273,77 @@ async def synth_mp3_with_boundaries(
         return b"", []
 
     sentences = _split_sentences(cleaned)
-    # Multi-sentence passages: synthesize per sentence with subtle pitch/rate variation
-    # and stitch natural silent MP3 pauses (288ms between sentences, 504ms after ?/!).
+    if part_a_natural_pacing:
+        # Synthesize every sentence (and long-sentence clauses) first so we can
+        # dynamically balance inter-sentence pauses to natural exam pacing (~55-62s
+        # for a 95-115 word passage) with accurate subtitle offset tracking.
+        sent_chunks: list[tuple[str, list[tuple[bytes, list[dict[str, Any]], int]]]] = []
+        total_speech_ms = 0
+        total_clause_pause_ms = 0
+        lead_frames = 10  # 240ms
+        tail_frames = 15  # 360ms
+
+        for sent in sentences:
+            eff_rate, eff_pitch = _part_a_prosody_for_sentence(sent, base_rate=rate)
+            clauses = _split_part_a_clauses(sent)
+            clause_results: list[tuple[bytes, list[dict[str, Any]], int]] = []
+            for c_idx, (clause_txt, pause_kind) in enumerate(clauses):
+                seg_bytes, seg_bounds = await _synth_single_chunk(
+                    edge_tts, clause_txt, voice, eff_rate, eff_pitch, timeout=timeout
+                )
+                total_speech_ms += estimate_mp3_duration_ms(seg_bytes)
+                if c_idx + 1 < len(clauses):
+                    c_frames = 14 if pause_kind == "strong" else 11  # 336ms / 264ms
+                    total_clause_pause_ms += c_frames * 24
+                else:
+                    c_frames = 0
+                clause_results.append((seg_bytes, seg_bounds, c_frames))
+            sent_chunks.append((sent, clause_results))
+
+        n_gaps = max(0, len(sent_chunks) - 1)
+        lead_ms = lead_frames * 24
+        tail_ms = tail_frames * 24
+        target_ms = 56_000
+        if n_gaps > 0:
+            rem_ms = target_ms - (total_speech_ms + total_clause_pause_ms + lead_ms + tail_ms)
+            base_gap_frames = int(round((rem_ms / n_gaps) / 24.0))
+        else:
+            base_gap_frames = 35
+        base_gap_frames = max(35, min(58, base_gap_frames))  # 840ms..1392ms
+
+        combined = bytearray(_SILENT_MP3_FRAME_24K_48K_MONO * lead_frames)
+        all_bounds: list[dict[str, Any]] = []
+        cursor_ms = lead_ms
+        for s_idx, (sent, clause_results) in enumerate(sent_chunks):
+            for seg_bytes, seg_bounds, c_frames in clause_results:
+                for b in seg_bounds:
+                    all_bounds.append(
+                        {
+                            **b,
+                            "offset_ms": int(b.get("offset_ms") or 0) + cursor_ms,
+                        }
+                    )
+                combined.extend(seg_bytes)
+                cursor_ms += estimate_mp3_duration_ms(seg_bytes)
+                if c_frames > 0:
+                    combined.extend(_SILENT_MP3_FRAME_24K_48K_MONO * c_frames)
+                    cursor_ms += c_frames * 24
+            if s_idx + 1 < len(sent_chunks):
+                if sent.endswith(("?", "!", '?"', '!"', "?”", "!”")):
+                    gap_frames = max(42, min(65, base_gap_frames + 7))  # 1008ms..1560ms
+                else:
+                    gap_frames = base_gap_frames
+                combined.extend(_SILENT_MP3_FRAME_24K_48K_MONO * gap_frames)
+                cursor_ms += gap_frames * 24
+
+        combined.extend(_SILENT_MP3_FRAME_24K_48K_MONO * tail_frames)
+        return bytes(combined), all_bounds
+
+    # Multi-sentence passages (Part B/C): synthesize per sentence with subtle pitch/rate
+    # variation and stitch short silent MP3 pauses.
     if len(sentences) > 1:
         combined = bytearray()
-        all_bounds: list[dict[str, Any]] = []
+        all_bounds = []
         cursor_ms = 0
         for s_idx, sent in enumerate(sentences):
             eff_rate, eff_pitch = prosody_for_sentence(sent, base_rate=rate)
@@ -397,7 +540,12 @@ async def package_paper_lightweight(
         nonlocal done_units
         _check_cancel()
         async with sem:
-            data, bounds = await synth_mp3_with_boundaries(text, voice, rate=rate)
+            data, bounds = await synth_mp3_with_boundaries(
+                text,
+                voice,
+                rate=rate,
+                part_a_natural_pacing=(arc == part_a_rel),
+            )
         audio_map[arc] = (data + SILENCE_500MS_MP3) if (arc in part_b_padded_arcs and data) else data
         if arc == part_a_rel:
             part_a_boundaries.extend(bounds)

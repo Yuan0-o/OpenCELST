@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2026-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 68.08,
-    "recStartSec": 68.08,
-    "recEndSec": 135.4,
+    "listenEndSec": 64.58,
+    "recStartSec": 68.28,
+    "recEndSec": 132.8,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 68.08,
-      "recStartSec": 68.08,
-      "recEndSec": 135.4
+      "listenEndSec": 64.58,
+      "recStartSec": 68.28,
+      "recEndSec": 132.8
     },
     "text": "Against the cliffs on Mount Heng, an ancient temple is seemingly suspended in mid-air, a remarkable structure known as the Hanging Temple. With its distinct blend of danger, innovation and elegance, the Hanging Temple stands out as a unique masterpiece among the world's cliffside structures. Rooted in solid stone with slender wooden supports, its pavilions seem to grow organically from the cliff itself. Despite braving the elements for centuries above a deep valley, the temple has remained silently yet firmly fixed to the cliffside. Visitors from all over the world are drawn here to applaud its architectural wonder.",
     "highlightSentence": "With its distinct blend of danger, innovation and elegance, the Hanging Temple stands out as a unique masterpiece among the world's cliffside structures.",
     "speakerHint": "原真题视频 · 98 词",
     "prepareSec": 60,
-    "recordSec": 67,
+    "recordSec": 65,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 135400,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 68080,
-        "recordStartMs": 68080,
-        "recordEndMs": 135400
+        "listenEndMs": 64580,
+        "recordStartMs": 68280,
+        "recordEndMs": 132800
       }
     }
   },

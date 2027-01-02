@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2020-D/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 69.06,
-    "recStartSec": 69.06,
-    "recEndSec": 135.93,
+    "listenStartSec": 0.5,
+    "listenEndSec": 66.0,
+    "recStartSec": 70.86,
+    "recEndSec": 135.53,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 69.06,
-      "recStartSec": 69.06,
-      "recEndSec": 135.93
+      "listenStartSec": 0.5,
+      "listenEndSec": 66.0,
+      "recStartSec": 70.86,
+      "recEndSec": 135.53
     },
     "text": "The oceans cover 70% of the surface of our planet, and yet they are still the least explored. Hidden beneath the waves, there are creatures beyond our imagination. From creating the weather to producing oxygen, the seas keep our world healthy. With revolutionary technology, we can enter new worlds and shine the light on behaviors in ways that were impossible just a generation ago. We've also recognized an uncomfortable fact. They're changing at a faster rate than ever before in human history. In the Arctic, here in the past 30 years, the ice in summer has been reduced by 40% .",
     "highlightSentence": "With revolutionary technology, we can enter new worlds and shine the light on behaviors in ways that were impossible just a generation ago.",
     "speakerHint": "原真题视频 · 101 词",
     "prepareSec": 60,
-    "recordSec": 67,
+    "recordSec": 65,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2020-D_partA",
       "durationMs": 135930,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 69060,
-        "recordStartMs": 69060,
-        "recordEndMs": 135930
+        "listenStartMs": 500,
+        "listenEndMs": 66000,
+        "recordStartMs": 70860,
+        "recordEndMs": 135530
       }
     }
   },

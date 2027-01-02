@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2019-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 62.43,
-    "recStartSec": 62.43,
-    "recEndSec": 122.07,
+    "listenStartSec": 0.4,
+    "listenEndSec": 58.93,
+    "recStartSec": 63.43,
+    "recEndSec": 121.97,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 62.43,
-      "recStartSec": 62.43,
-      "recEndSec": 122.07
+      "listenStartSec": 0.4,
+      "listenEndSec": 58.93,
+      "recStartSec": 63.43,
+      "recEndSec": 121.97
     },
     "text": "Exercise. I know I should. But I don't particularly enjoy it, and I never seem to make much progress. So I wanted to find out what I should be doing, how much and why. I have been meeting scientists who are changing our view of exercise. They discovered that we all respond to exercise in very different ways. And I've looked at some extraordinary new research, which suggests we can get many of the health benefits of exercise from just three minutes a week. And research is also showing us how, without breaking a sweat, we can all live healthier and longer lives.",
     "highlightSentence": "And I've looked at some extraordinary new research, which suggests we can get many of the health benefits of exercise from just three minutes a week.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 60,
+    "recordSec": 59,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2019-C_partA",
       "durationMs": 122070,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 62430,
-        "recordStartMs": 62430,
-        "recordEndMs": 122070
+        "listenStartMs": 400,
+        "listenEndMs": 58930,
+        "recordStartMs": 63430,
+        "recordEndMs": 121970
       }
     }
   },

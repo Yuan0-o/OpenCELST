@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2016-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 60.03,
-    "recStartSec": 60.03,
-    "recEndSec": 117.67,
+    "listenEndSec": 56.63,
+    "recStartSec": 61.03,
+    "recEndSec": 117.57,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 60.03,
-      "recStartSec": 60.03,
-      "recEndSec": 117.67
+      "listenEndSec": 56.63,
+      "recStartSec": 61.03,
+      "recEndSec": 117.57
     },
     "text": "Beside many a tropical river, there hangs the biggest of all seed pods,the sea bean.These huge containers house one of the most successful of all vegetable travelers. One by one, the sea beans start on theirvoyages. This one is setting off down a small river in Africa.After a few miles,even, perhaps,a few hundred miles, the seed arrives at the mouth of its river. It can voyage through groups of islands and out into the open sea to ride the great ocean currents for as much as a year and still remain alive.",
     "highlightSentence": "Beside many a tropical river, there hangs the biggest of all seed pods,the sea bean.These huge containers house one of the most successful of all vegetable travelers.",
     "speakerHint": "原真题视频 · 97 词",
     "prepareSec": 60,
-    "recordSec": 58,
+    "recordSec": 57,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 117670,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 60030,
-        "recordStartMs": 60030,
-        "recordEndMs": 117670
+        "listenEndMs": 56630,
+        "recordStartMs": 61030,
+        "recordEndMs": 117570
       }
     }
   },

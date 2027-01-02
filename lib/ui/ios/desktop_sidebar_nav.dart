@@ -64,7 +64,7 @@ class DesktopSidebarNav extends StatelessWidget {
                       ),
                       child: Align(
                         alignment: showExpanded
-                            ? Alignment.centerLeft
+                            ? Alignment.centerRight
                             : Alignment.center,
                         child: MouseRegion(
                           cursor: SystemMouseCursors.click,

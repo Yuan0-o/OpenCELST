@@ -79,23 +79,25 @@ _DEFAULT_CONTACTS: list[dict[str, str]] = [
     },
 ]
 
-_COMMON_LETTER_PARAGRAPHS: list[str] = [
-    "OpenCELST 诞生于一个简单的念头：让每一位面对广东高考英语听说的同学，都能拥有一套顺手、安静、贴近考场的练习工具。本项目为独立运作的非公益项目，由开发者持续打磨与维护，与任何官方考试机构无隶属关系。",
-    "系统的稳定运行离不开实打实的持续投入。云端服务器的日常运转、语音评测与大模型 API 的每一次调用、域名与带宽开销，以及长期的版本维护，都需要承担真实的运行成本。",
+_NEW_LETTER_TITLE = "致每一位备考的前行者"
+_NEW_LETTER_PARAGRAPHS: list[str] = [
+    "做 OpenCELST，是出于一个简单的想法：让准备广东高考英语听说的同学，都能有一套顺手、安静、贴近考场的练习工具。",
+    "它由我们独立开发和维护，不是公益项目，与任何官方考试机构也没有隶属关系。",
+    "项目代码是开源的，但让它稳定在线并不免费。服务器、域名和带宽，每一次语音评测与大模型调用，以及长期的版本维护，都是实实在在的成本。",
+    "来源真切，去向坦诚：为了让它持续运行和更新，我们设置了 Premium 方案：12 元，有效期至 2027 年 3 月 31 日（除特别说明外，会员天数可自动叠加）。如果基础免费额度已经够用，安心练习就好，不必开通。",
+    "祝备考顺利，开口从容。",
 ]
+_COMMON_LETTER_PARAGRAPHS: list[str] = _NEW_LETTER_PARAGRAPHS[:3]
 
 DEFAULT_PRO_PLANS_CONFIG: dict[str, Any] = {
     "version": 1,
     "updated_at": None,
     "headline": "OpenCELST Premium",
     "expired_subtitle": "原权益已到期，欢迎继续同行",
-    "letter_title": "致每一位并肩前行的备考者",
-    "letter_paragraphs": [
-        *_COMMON_LETTER_PARAGRAPHS,
-        "为了保障这方小小的考场稳定运转并持续更新，我们为希望开通 Premium 的同学提供 12 元权益方案，有效期延续至 2027 年 3 月 31 日（除特殊说明外，会员天数可自动叠加）；若你暂时只需使用基础免费额度，我们同样欢迎你安心练习。",
-    ],
+    "letter_title": _NEW_LETTER_TITLE,
+    "letter_paragraphs": copy.deepcopy(_NEW_LETTER_PARAGRAPHS),
     "letter_signature": "Evander Y. Zhao & Kevin Lin",
-    "letter_role": "OpenCELST 创始人",
+    "letter_role": "",
     "redeem_notice": "非公益项目，需承担服务器与 API 运行成本：¥12 / 有效期至 2027.3.31（除特殊说明外，会员天数可叠加）",
     "selection_mode": "display_only",
     "selection_action": "redeem",
@@ -131,13 +133,10 @@ PRO_PLAN_PRESETS: dict[str, dict[str, Any]] = {
         "updated_at": None,
         "headline": "OpenCELST Premium",
         "expired_subtitle": "原权益已到期，欢迎继续同行",
-        "letter_title": "致每一位并肩前行的备考者",
-        "letter_paragraphs": [
-            *_COMMON_LETTER_PARAGRAPHS,
-            "为了保障这方小小的考场稳定运转并持续更新，我们提供按月付、按季付和按年付等多种灵活套餐（除特殊说明外，会员天数可自动叠加）；若你暂时只需使用基础免费额度，我们同样欢迎你安心练习。",
-        ],
+        "letter_title": _NEW_LETTER_TITLE,
+        "letter_paragraphs": copy.deepcopy(_NEW_LETTER_PARAGRAPHS),
         "letter_signature": "Evander Y. Zhao & Kevin Lin",
-        "letter_role": "OpenCELST 创始人",
+        "letter_role": "",
         "redeem_notice": "",
         "selection_mode": "display_only",
         "selection_action": "redeem",
@@ -612,7 +611,18 @@ class ProPlansStore:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return copy.deepcopy(DEFAULT_PRO_PLANS_CONFIG)
-        return _normalize_config(data, strict=False)
+        cfg = _normalize_config(data, strict=False)
+        if cfg.get("letter_title") == "致每一位并肩前行的备考者":
+            cfg["letter_title"] = _NEW_LETTER_TITLE
+            cfg["letter_paragraphs"] = copy.deepcopy(_NEW_LETTER_PARAGRAPHS)
+            cfg["letter_signature"] = "Evander Y. Zhao & Kevin Lin"
+            cfg["letter_role"] = ""
+            cfg["version"] = int(cfg.get("version") or 1) + 1
+            try:
+                _atomic_write_json(self.path, cfg)
+            except OSError:
+                pass
+        return cfg
 
     def get_raw(self) -> dict[str, Any]:
         with self._lock:

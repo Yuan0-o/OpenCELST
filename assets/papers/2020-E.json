@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2020-E/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 65.9,
-    "recStartSec": 65.9,
+    "listenStartSec": 0.5,
+    "listenEndSec": 62.8,
+    "recStartSec": 67.7,
     "recEndSec": 129.63,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 65.9,
-      "recStartSec": 65.9,
+      "listenStartSec": 0.5,
+      "listenEndSec": 62.8,
+      "recStartSec": 67.7,
       "recEndSec": 129.63
     },
     "text": "In the last years of the nineteenth century, thousands of people came to London to see these works of art of an African society. The public were fascinated but also troubled by what they saw, because it was widely believed that the people of the Dark Continent had no history and no culture and the thing called civilization. In fact, created from the 16th century onwards in the ancient West African kingdom, these works record Benin's great kings, her wealth, power and the history that Africans were supposed to lack. They are now regarded as one of Africa's greatest treasures.",
     "highlightSentence": "The public were fascinated but also troubled by what they saw, because it was widely believed that the people of the Dark Continent had no history and no culture and the thing called civilization.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 64,
+    "recordSec": 62,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,9 +35,9 @@
       "cacheKey": "vps_720p_v2_2020-E_partA",
       "durationMs": 129630,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 65900,
-        "recordStartMs": 65900,
+        "listenStartMs": 500,
+        "listenEndMs": 62800,
+        "recordStartMs": 67700,
         "recordEndMs": 129630
       }
     }

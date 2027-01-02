@@ -203,12 +203,42 @@ async def build_audio(manifest, dialogue_lines, out_root, tmpdir, section="full"
             await synth(text, voice, out_path, rate=rate)
             _emit_progress(label)
 
+    async def _synth_part_a_natural(text, voice, out_path, label, rate=PARTA_RATE):
+        async with sem:
+            from pathlib import Path
+            import sys
+            _repo_root = str(Path(__file__).resolve().parent.parent)
+            if _repo_root not in sys.path:
+                sys.path.insert(0, _repo_root)
+            from server import lightweight_tts as _lw
+            sentences = _lw._split_sentences(text)
+            if len(sentences) <= 1:
+                await synth(text, voice, out_path, rate=rate)
+            else:
+                buf = bytearray(_lw._SILENT_MP3_FRAME_24K_48K_MONO * 10)
+                for s_idx, sent in enumerate(sentences):
+                    seg_path = f"{out_path}.s{s_idx}.mp3"
+                    eff_rate, _ = _lw._part_a_prosody_for_sentence(sent, base_rate=rate)
+                    await synth(sent, voice, seg_path, rate=eff_rate)
+                    with open(seg_path, "rb") as _sf:
+                        buf.extend(_sf.read())
+                    if s_idx + 1 < len(sentences):
+                        gap_frames = 44 if sent.endswith(("?", "!")) else 38
+                        buf.extend(_lw._SILENT_MP3_FRAME_24K_48K_MONO * gap_frames)
+                buf.extend(_lw._SILENT_MP3_FRAME_24K_48K_MONO * 15)
+                with open(out_path, "wb") as _fh:
+                    _fh.write(buf)
+            _emit_progress(label)
+
     synth_tasks = []
     job_raws = []
     for idx, (text, voice, rate, rel) in enumerate(jobs):
         raw = os.path.join(tmpdir, f"raw_{idx}.mp3")
         job_raws.append((raw, voice, rel))
-        synth_tasks.append(_synth_bounded(text, voice, raw, f"已合成配音 {rel}", rate=rate))
+        if include_a and rel == part_a_rel:
+            synth_tasks.append(_synth_part_a_natural(text, voice, raw, f"已合成配音 {rel}", rate=rate))
+        else:
+            synth_tasks.append(_synth_bounded(text, voice, raw, f"已合成配音 {rel}", rate=rate))
 
     line_raws = []
     for i, line in enumerate(active_dialogue_lines):

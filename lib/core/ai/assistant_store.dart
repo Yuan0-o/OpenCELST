@@ -62,15 +62,20 @@ class AssistantStore extends ChangeNotifier {
   List<AssistantConversation> _items = [];
   bool _loaded = false;
   bool _syncing = false;
+  final Set<String> _pushInFlight = <String>{};
+  final Map<String, AssistantConversation> _pendingPush = <String, AssistantConversation>{};
   String Function()? _apiBaseUrlProvider;
   String? Function()? _authTokenProvider;
+  bool Function()? _isAuthenticatedProvider;
 
   void attachCloudSync({
     required String Function() apiBaseUrlProvider,
     required String? Function() authTokenProvider,
+    bool Function()? isAuthenticatedProvider,
   }) {
     _apiBaseUrlProvider = apiBaseUrlProvider;
     _authTokenProvider = authTokenProvider;
+    _isAuthenticatedProvider = isAuthenticatedProvider;
   }
 
   Map<String, String> _cloudHeaders({bool jsonBody = false}) {
@@ -86,7 +91,30 @@ class AssistantStore extends ChangeNotifier {
 
   bool get _hasCloud =>
       _cloudBase().isNotEmpty &&
-      (_authTokenProvider?.call()?.trim().isNotEmpty ?? false);
+      ((_isAuthenticatedProvider?.call() ?? false) ||
+          (_authTokenProvider?.call()?.trim().isNotEmpty ?? false));
+
+  static int _parseServerMs(Map raw, String msKey, String secKey) {
+    final msVal = raw[msKey];
+    if (msVal is num && msVal.toInt() > 0) {
+      final v = msVal.toInt();
+      return v >= 1000000000000 ? v : v * 1000;
+    }
+    final secVal = raw[secKey];
+    if (secVal is num && secVal.toInt() > 0) {
+      final v = secVal.toInt();
+      return v >= 1000000000000 ? v : v * 1000;
+    }
+    return 0;
+  }
+
+  static int _totalMessageChars(List<AssistantMessage> msgs) {
+    var total = 0;
+    for (final m in msgs) {
+      total += m.content.length;
+    }
+    return total;
+  }
 
   List<AssistantConversation> get conversations => List.unmodifiable(
         _items.where((e) => e.hasUserMessage),
@@ -122,10 +150,21 @@ class AssistantStore extends ChangeNotifier {
     }
   }
 
+  void clearInMemory() {
+    _items = [];
+    _loaded = false;
+    _userId = 'local';
+    _syncing = false;
+    _pushInFlight.clear();
+    _pendingPush.clear();
+    notifyListeners();
+  }
+
   Future<void> syncFromServer() async {
     if (_syncing || !_hasCloud) return;
     _syncing = true;
     final client = createAuthHttpClient();
+    final toBackfill = <AssistantConversation>[];
     try {
       final resp = await client
           .get(
@@ -141,26 +180,50 @@ class AssistantStore extends ChangeNotifier {
       final merged = <String, AssistantConversation>{
         for (final c in _items) c.id: c,
       };
+      final remoteSeen = <String>{};
+      final tombstoned = <String>{};
       for (final raw in obj['conversations'] as List) {
         if (raw is! Map) continue;
         final id = (raw['id'] ?? '').toString().trim();
         if (id.isEmpty) continue;
-        if (raw['deleted_at'] != null) {
+        remoteSeen.add(id);
+        if (raw['deleted_at'] != null || raw['deleted_at_ms'] != null) {
+          tombstoned.add(id);
           merged.remove(id);
           continue;
         }
-        final remoteTs = ((raw['updated_at'] as num?)?.toInt() ?? 0) * 1000;
+        final remoteMs = _parseServerMs(raw, 'updated_at_ms', 'updated_at');
         final conv = AssistantConversation.fromJson({
           'id': id,
           'title': raw['title'] ?? '新对话',
-          'ts': remoteTs,
+          'ts': remoteMs,
           'messages': raw['messages'] ?? const [],
         });
         if (conv == null || !conv.hasUserMessage) continue;
         final existing = merged[id];
-        if (existing == null ||
-            conv.updatedAt.isAfter(existing.updatedAt)) {
+        if (existing == null) {
           merged[id] = conv;
+        } else if (conv.updatedAt.isAfter(existing.updatedAt)) {
+          merged[id] = conv;
+        } else if (conv.updatedAt.isAtSameMomentAs(existing.updatedAt)) {
+          final remoteChars = _totalMessageChars(conv.messages);
+          final localChars = _totalMessageChars(existing.messages);
+          if (conv.messages.length > existing.messages.length ||
+              (conv.messages.length == existing.messages.length &&
+                  remoteChars > localChars)) {
+            merged[id] = conv;
+          } else if (existing.messages.length > conv.messages.length ||
+              localChars > remoteChars) {
+            toBackfill.add(existing);
+          }
+        } else if (existing.updatedAt.isAfter(conv.updatedAt)) {
+          toBackfill.add(existing);
+        }
+      }
+      for (final local in _items) {
+        if (!local.hasUserMessage) continue;
+        if (!remoteSeen.contains(local.id) && !tombstoned.contains(local.id)) {
+          toBackfill.add(local);
         }
       }
       _items = merged.values.toList()
@@ -174,6 +237,9 @@ class AssistantStore extends ChangeNotifier {
     } finally {
       client.close();
       _syncing = false;
+    }
+    for (final c in toBackfill) {
+      unawaited(_pushConversation(c));
     }
   }
 
@@ -234,24 +300,46 @@ class AssistantStore extends ChangeNotifier {
   }
 
   Future<void> _pushConversation(AssistantConversation c) async {
-    if (!_hasCloud) return;
-    final client = createAuthHttpClient();
+    if (!_hasCloud || !c.hasUserMessage) return;
+    final snapshot = AssistantConversation(
+      id: c.id,
+      title: c.title,
+      updatedAt: c.updatedAt,
+      messages: List<AssistantMessage>.from(c.messages),
+    );
+    if (_pushInFlight.contains(snapshot.id)) {
+      _pendingPush[snapshot.id] = snapshot;
+      return;
+    }
+    _pushInFlight.add(snapshot.id);
+    var current = snapshot;
     try {
-      await client
-          .post(
-            Uri.parse('${_cloudBase()}/api/assistant/conversations'),
-            headers: _cloudHeaders(jsonBody: true),
-            body: jsonEncode(<String, dynamic>{
-              'id': c.id,
-              'title': c.title,
-              'messages': [for (final m in c.messages) m.toJson()],
-              'updated_at': c.updatedAt.millisecondsSinceEpoch ~/ 1000,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-    } catch (_) {
+      while (true) {
+        final client = createAuthHttpClient();
+        try {
+          await client
+              .post(
+                Uri.parse('${_cloudBase()}/api/assistant/conversations'),
+                headers: _cloudHeaders(jsonBody: true),
+                body: jsonEncode(<String, dynamic>{
+                  'id': current.id,
+                  'title': current.title,
+                  'messages': [for (final m in current.messages) m.toJson()],
+                  'updated_at': current.updatedAt.millisecondsSinceEpoch ~/ 1000,
+                  'updated_at_ms': current.updatedAt.millisecondsSinceEpoch,
+                }),
+              )
+              .timeout(const Duration(seconds: 10));
+        } catch (_) {
+        } finally {
+          client.close();
+        }
+        final queued = _pendingPush.remove(snapshot.id);
+        if (queued == null || !_hasCloud) break;
+        current = queued;
+      }
     } finally {
-      client.close();
+      _pushInFlight.remove(snapshot.id);
     }
   }
 
@@ -316,9 +404,14 @@ class AssistantStore extends ChangeNotifier {
   }
 
   Future<void> clearAll() async {
+    final ids = [for (final c in _items) c.id];
     _items.clear();
+    _pendingPush.clear();
     await _persist();
     notifyListeners();
+    for (final id in ids) {
+      unawaited(_deleteConversationRemote(id));
+    }
   }
 
   Future<void> _persist() async {

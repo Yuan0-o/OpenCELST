@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2019-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 75.24,
-    "recStartSec": 75.24,
+    "listenStartSec": 0.2,
+    "listenEndSec": 71.84,
+    "recStartSec": 76.34,
     "recEndSec": 147.9,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 75.24,
-      "recStartSec": 75.24,
+      "listenStartSec": 0.2,
+      "listenEndSec": 71.84,
+      "recStartSec": 76.34,
       "recEndSec": 147.9
     },
     "text": "At the heart of being human is our culture, and something that goes hand in hand with human culture is our ability to co-operate. But co-operation in the chimp world is a fragile thing. Chimps will co-operate, but only for selfish ends. Human children did something that no other ape will do. In that small act of sharing, they reveal something that really does lie at the heart of what it is to be human. It's a tiny but profound difference between us and the other apes, and it's a way of thinking that underpins our ability to co-operate and create human culture.",
     "highlightSentence": "It's a tiny but profound difference between us and the other apes, and it's a way of thinking that underpins our ability to co-operate and create human culture.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 73,
+    "recordSec": 72,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,9 +35,9 @@
       "cacheKey": "vps_720p_v2_2019-A_partA",
       "durationMs": 147900,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 75240,
-        "recordStartMs": 75240,
+        "listenStartMs": 200,
+        "listenEndMs": 71840,
+        "recordStartMs": 76340,
         "recordEndMs": 147900
       }
     }

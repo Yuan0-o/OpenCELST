@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2020-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 67.57,
-    "recStartSec": 67.57,
+    "listenStartSec": 0.5,
+    "listenEndSec": 64.5,
+    "recStartSec": 69.37,
     "recEndSec": 132.9,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 67.57,
-      "recStartSec": 67.57,
+      "listenStartSec": 0.5,
+      "listenEndSec": 64.5,
+      "recStartSec": 69.37,
       "recEndSec": 132.9
     },
     "text": "Back then, most of Arabia was brutal desert. Is it really possible that a handful of Stone Age people could've trekked through hundreds of miles of this and gone on to populate the whole world? There is no way they could've done it without more widespread sources of fresh water. So, around 70, 000 years ago, the Arabian coastline was very different to today. Freshwater springs bubbled up all the way along it. If our ancestors attempted this route, they would've found a lifeline. And it's perhaps no wonder that there seems to have been just one successful attempt in our ancestors' journey.",
     "highlightSentence": "Is it really possible that a handful of Stone Age people could've trekked through hundreds of miles of this and gone on to populate the whole world?",
     "speakerHint": "原真题视频 · 103 词",
     "prepareSec": 60,
-    "recordSec": 65,
+    "recordSec": 64,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,9 +35,9 @@
       "cacheKey": "vps_720p_v2_2020-B_partA",
       "durationMs": 132900,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 67570,
-        "recordStartMs": 67570,
+        "listenStartMs": 500,
+        "listenEndMs": 64500,
+        "recordStartMs": 69370,
         "recordEndMs": 132900
       }
     }

@@ -130,9 +130,8 @@ class SparkConfigTests(unittest.TestCase):
                 self.assertNotIn(removed, src, f"Removed Spark Lite token {removed!r} still in {rel}")
 
     def test_ci_workflow_embeds_no_provider_secrets_in_client_builds(self) -> None:
-        wf_src = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(
-            encoding="utf-8"
-        )
+        wf_dir = ROOT_DIR / ".github" / "workflows"
+        wf_src = "\n".join(p.read_text(encoding="utf-8") for p in sorted(wf_dir.glob("*.yml")))
         build_count = len(
             re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_src)
         )

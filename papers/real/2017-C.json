@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 65.02,
-    "recStartSec": 65.02,
+    "listenEndSec": 61.52,
+    "recStartSec": 66.12,
     "recEndSec": 127.67,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 65.02,
-      "recStartSec": 65.02,
+      "listenEndSec": 61.52,
+      "recStartSec": 66.12,
       "recEndSec": 127.67
     },
     "text": "At the time Hawking was working on black holes, he'd achieved amazing insights into the workings of these objects. Black holes are the most terrifying places in the universe. Created when a giant star dies, at their dark hearts is a point of infinite gravity. So powerful, nothing can escape it, not even light. Black holes, instead of lasting forever, as everyone thought, eventually disappear, leaving no trace of anything, including information. Every black hole has a boundary. It's the point of no return. If anything passes the boundary, it takes its information with it.",
     "highlightSentence": "Black holes, instead of lasting forever, as everyone thought, eventually disappear, leaving no trace of anything, including information.",
     "speakerHint": "原真题视频 · 97 词",
     "prepareSec": 60,
-    "recordSec": 63,
+    "recordSec": 62,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,8 +36,8 @@
       "durationMs": 127670,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 65020,
-        "recordStartMs": 65020,
+        "listenEndMs": 61520,
+        "recordStartMs": 66120,
         "recordEndMs": 127670
       }
     }

@@ -5282,6 +5282,64 @@ class AccountChurnBlacklistTests(unittest.TestCase):
         ):
             self.assertIn(needle, auth_src)
 
+    def test_assistant_conversation_sync_ms_timestamps_and_tombstone(self) -> None:
+        u = self.store.register_user(
+            username="sync_user_1",
+            password="Password123!",
+        )
+        uid = str(u["user_id"])
+        ts_ms = 1800000000500
+        # Save richer reply at ts_ms
+        saved = self.store.upsert_assistant_conversation(
+            uid,
+            {
+                "id": "conv-ms-1",
+                "title": "Test Sync",
+                "updated_at_ms": ts_ms,
+                "messages": [
+                    {"role": "user", "content": "Hello"},
+                    {"role": "assistant", "content": "Complete detailed answer."},
+                ],
+            },
+        )
+        self.assertEqual(saved["updated_at_ms"], ts_ms)
+        self.assertEqual(saved["updated_at"], ts_ms // 1000)
+
+        # Out-of-order stale placeholder with identical ms timestamp must NOT overwrite
+        after = self.store.upsert_assistant_conversation(
+            uid,
+            {
+                "id": "conv-ms-1",
+                "title": "Test Sync",
+                "updated_at_ms": ts_ms,
+                "messages": [
+                    {"role": "user", "content": "Hello"},
+                    {"role": "assistant", "content": ""},
+                ],
+            },
+        )
+        self.assertEqual(len(after["messages"][1]["content"]), len("Complete detailed answer."))
+
+        # Legacy seconds timestamp (1800000000 * 1000 < 1800000000500) must NOT overwrite
+        after_sec = self.store.upsert_assistant_conversation(
+            uid,
+            {
+                "id": "conv-ms-1",
+                "title": "Old Sec",
+                "updated_at": ts_ms // 1000,
+                "messages": [{"role": "user", "content": "Hello"}],
+            },
+        )
+        self.assertEqual(after_sec["updated_at_ms"], ts_ms)
+
+        # Delete creates tombstone with ms timestamp
+        self.assertTrue(self.store.delete_assistant_conversation(uid, "conv-ms-1"))
+        listed = self.store.list_assistant_conversations(uid, limit=20)
+        self.assertEqual(len(listed), 1)
+        self.assertIsNotNone(listed[0]["deleted_at"])
+        self.assertIsNotNone(listed[0]["deleted_at_ms"])
+        self.assertEqual(listed[0]["messages"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

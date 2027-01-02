@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2024-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 61.58,
-    "recStartSec": 61.58,
-    "recEndSec": 122.1,
+    "listenStartSec": 0.1,
+    "listenEndSec": 58.08,
+    "recStartSec": 61.78,
+    "recEndSec": 119.6,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 61.58,
-      "recStartSec": 61.58,
-      "recEndSec": 122.1
+      "listenStartSec": 0.1,
+      "listenEndSec": 58.08,
+      "recStartSec": 61.78,
+      "recEndSec": 119.6
     },
     "text": "Underwater bubbles are pockets of gas that are trapped within liquids, a mixture much more substantial than air, but considerably softer and less dense than water. Animals that spend a lot of time underwater have some incredible ways of exploiting the fact that bubbles reduce the density of water. These are emperor penguins. They store air in their feathers, which they release as clouds of bubbles. This makes the water around the penguin less dense and much easier to move through. It means the penguins can travel up to 50% faster than if there were no bubbles.",
     "highlightSentence": "Underwater bubbles are pockets of gas that are trapped within liquids, a mixture much more substantial than air, but considerably softer and less dense than water.",
     "speakerHint": "原真题视频 · 97 词",
     "prepareSec": 60,
-    "recordSec": 61,
+    "recordSec": 58,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2024-B_partA",
       "durationMs": 122100,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 61580,
-        "recordStartMs": 61580,
-        "recordEndMs": 122100
+        "listenStartMs": 100,
+        "listenEndMs": 58080,
+        "recordStartMs": 61780,
+        "recordEndMs": 119600
       }
     }
   },

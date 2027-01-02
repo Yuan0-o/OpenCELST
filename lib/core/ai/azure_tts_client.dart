@@ -43,11 +43,43 @@ class AzureTtsClient {
     String text, {
     String voice = voiceFemale,
     String rate = '-8%',
+    bool naturalPauses = false,
   }) {
-    final safeText = escapeXml(text.trim());
+    final cleaned = text.trim();
+    final String body;
+    if (naturalPauses) {
+      final sentences = cleaned
+          .replaceAllMapped(
+            RegExp(r'([.!?]["\x27”’)\]]*)\s+'),
+            (m) => '${m.group(1)}\n',
+          )
+          .split('\n')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (sentences.length > 1) {
+        final buf = StringBuffer('<break time="240ms"/>');
+        for (var i = 0; i < sentences.length; i++) {
+          final safe = escapeXml(sentences[i])
+              .replaceAll('; ', '; <break time="280ms"/>')
+              .replaceAll(': ', ': <break time="280ms"/>');
+          buf.write(safe);
+          if (i < sentences.length - 1) {
+            final isQ = RegExp(r'[!?]["\x27”’)\]]*$').hasMatch(sentences[i]);
+            buf.write(isQ ? '<break time="1050ms"/>' : '<break time="900ms"/>');
+          }
+        }
+        buf.write('<break time="360ms"/>');
+        body = buf.toString();
+      } else {
+        body = escapeXml(cleaned);
+      }
+    } else {
+      body = escapeXml(cleaned);
+    }
     return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-GB">'
         '<voice name="$voice">'
-        '<prosody rate="$rate">$safeText</prosody>'
+        '<prosody rate="$rate">$body</prosody>'
         '</voice>'
         '</speak>';
   }
@@ -120,12 +152,13 @@ class AzureTtsClient {
       String voice = voiceFemale,
       String label = '',
       bool padTail = false,
+      bool naturalPauses = false,
     }) async {
       final cleaned = text.trim();
       if (cleaned.isEmpty) return;
       if (label.isNotEmpty) onStatus?.call(label);
       final bytes = await synthesizeSsml(
-        buildSingleVoiceSsml(cleaned, voice: voice),
+        buildSingleVoiceSsml(cleaned, voice: voice, naturalPauses: naturalPauses),
       );
       if (padTail && bytes.isNotEmpty) {
         final padded = BytesBuilder(copy: false)
@@ -145,6 +178,7 @@ class AzureTtsClient {
         paper.partA.text,
         voice: voiceFemale,
         label: '正在合成 Part A 配音...',
+        naturalPauses: true,
       );
     }
 

@@ -1,0 +1,293 @@
+name: Step 6b · Build MacOS DMG
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  build-macos:
+    name: 6b. Build MacOS DMG
+    runs-on: macos-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ci-macos-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: python3 tools/fetch_resources.py --groups app
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Cache CocoaPods
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            cocoapods-macos-${{ runner.os }}-${{ runner.arch }}-
+      - name: Generate MacOS platform files, Bundle ID, entitlements & brand icons
+        run: |
+          flutter config --enable-macos-desktop
+          flutter create --platforms=macos --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms macos --verify
+      - run: flutter pub get
+      - name: Ensure Podfile targets MacOS 11.0
+        run: |
+          flutter build macos --config-only --release \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}"
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          grep -nE "platform :osx|MACOSX_DEPLOYMENT_TARGET" macos/Podfile || true
+      - name: Build MacOS Release (Universal Binary)
+        run: |
+          flutter build macos --release \
+            --obfuscate \
+            --split-debug-info=build/symbols/macos \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ steps.meta.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ steps.meta.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ steps.meta.outputs.build_id }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+      - name: Package & verify OpenCELST-MacOS-Universal.dmg (with overwrite upgrade)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="build/macos/Build/Products/Release/OpenCELST.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            echo "ERROR: $APP_BUNDLE not found; available bundles:"
+            ls -la build/macos/Build/Products/Release/ || true
+            exit 1
+          fi
+          BIN_PATH="$APP_BUNDLE/Contents/MacOS/OpenCELST"
+          echo "=== Binary architectures ==="
+          file "$BIN_PATH"
+          lipo -info "$BIN_PATH"
+
+          rm -rf build/macos/dmg-stage build/macos/dmg
+          mkdir -p build/macos/dmg-stage build/macos/dmg
+          ditto "$APP_BUNDLE" "build/macos/dmg-stage/OpenCELST.app"
+          DSYM_COUNT=$(find build/macos/dmg-stage/OpenCELST.app -name "*.dSYM" | wc -l | tr -d ' ')
+          if [ "$DSYM_COUNT" != "0" ]; then echo "ERROR: Found .dSYM inside OpenCELST.app"; exit 1; fi
+          ln -s /Applications "build/macos/dmg-stage/Applications"
+          hdiutil create \
+            -volname "OpenCELST" \
+            -srcfolder build/macos/dmg-stage \
+            -ov \
+            -format ULMO \
+            build/macos/dmg/OpenCELST-MacOS-Universal.dmg
+          ls -lh build/macos/dmg/OpenCELST-MacOS-Universal.dmg
+
+          MNT="/tmp/opencelst-dmg-verify"
+          MNT_PREV="/tmp/opencelst-dmg-prev"
+          PREV_DMG_DIR="/tmp/opencelst-prev-dmg"
+          UPGRADE_DIR="/tmp/opencelst-macos-upgrade"
+          PREV_APP_DIR="/tmp/opencelst-macos-prev"
+          rm -rf "$PREV_DMG_DIR" "$UPGRADE_DIR" "$PREV_APP_DIR"
+          mkdir -p "$MNT" "$MNT_PREV" "$PREV_DMG_DIR" "$UPGRADE_DIR/container" "$PREV_APP_DIR"
+
+          cleanup() {
+            hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
+            hdiutil detach "$MNT_PREV" -force >/dev/null 2>&1 || true
+            rm -rf "$PREV_DMG_DIR" "$UPGRADE_DIR" "$PREV_APP_DIR"
+          }
+          trap cleanup EXIT
+
+          printf '{"sentinel":"preserve-me"}\n' > "$UPGRADE_DIR/container/prefs.json"
+
+          PREV_ARGS=()
+          PREV_TAG="${{ steps.meta.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "*.dmg" -D "$PREV_DMG_DIR" --clobber || true
+          fi
+          PREV_DMG=$(find "$PREV_DMG_DIR" -maxdepth 1 -name '*.dmg' | head -n 1 || true)
+          if [ -n "$PREV_DMG" ] && [ -f "$PREV_DMG" ]; then
+            hdiutil attach "$PREV_DMG" -nobrowse -readonly -mountpoint "$MNT_PREV"
+            ditto "$MNT_PREV/OpenCELST.app" "$UPGRADE_DIR/OpenCELST.app"
+            ditto "$MNT_PREV/OpenCELST.app" "$PREV_APP_DIR/OpenCELST.app"
+            PREV_ARGS=(--prev-app "$PREV_APP_DIR/OpenCELST.app")
+          else
+            echo "No previous MacOS DMG (prev_release_tag='${PREV_TAG}'); verifying new DMG metadata only."
+          fi
+
+          hdiutil attach build/macos/dmg/OpenCELST-MacOS-Universal.dmg -nobrowse -readonly -mountpoint "$MNT"
+          test -d "$MNT/OpenCELST.app"
+          test "$(readlink "$MNT/Applications")" = "/Applications"
+
+          # Real in-place replacement simulating drag-to-Applications overwrite upgrade
+          rm -rf "$UPGRADE_DIR/OpenCELST.app"
+          ditto "$MNT/OpenCELST.app" "$UPGRADE_DIR/OpenCELST.app"
+
+          python3 tools/verify_upgrade_compat.py macos \
+            --app "$UPGRADE_DIR/OpenCELST.app" \
+            ${PREV_ARGS[@]+"${PREV_ARGS[@]}"} \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ steps.meta.outputs.app_version }}" \
+            --expected-build-number "${{ steps.meta.outputs.build_number }}"
+
+          codesign --verify --deep --strict "$UPGRADE_DIR/OpenCELST.app"
+          echo "OK: codesign --verify --deep --strict passed"
+
+          MOUNTED_BIN="$UPGRADE_DIR/OpenCELST.app/Contents/MacOS/OpenCELST"
+          LIPO_OUT=$(lipo -info "$MOUNTED_BIN")
+          echo "$LIPO_OUT"
+          echo "$LIPO_OUT" | grep -q "x86_64"
+          echo "$LIPO_OUT" | grep -q "arm64"
+          echo "OK: Verified universal binary (x86_64 + arm64)"
+
+          ENT_OUT=$(codesign -d --entitlements - --xml "$UPGRADE_DIR/OpenCELST.app" 2>/dev/null || true)
+          echo "=== Entitlements ==="
+          echo "$ENT_OUT"
+          echo "$ENT_OUT" | grep -q "com.apple.security.network.client"
+          echo "$ENT_OUT" | grep -q "com.apple.security.device.audio-input"
+          echo "$ENT_OUT" | grep -q "com.apple.security.files.user-selected.read-only"
+          echo "OK: Verified MacOS entitlements"
+
+          grep -q '"preserve-me"' "$UPGRADE_DIR/container/prefs.json"
+          echo "OK: MacOS sentinel container data intact after overwrite"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenCELST-MacOS-DMG
+          path: build/macos/dmg/OpenCELST-MacOS-Universal.dmg

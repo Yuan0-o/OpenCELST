@@ -40,6 +40,7 @@ import 'ui/screens/score_report_screen.dart';
 import 'ui/screens/sound_check_screen.dart';
 import 'ui/screens/welcome_onboarding_screen.dart';
 import 'ui/theme/celst_theme.dart';
+import 'ui/theme/desktop_layout_mode.dart';
 import 'ui/theme/theme_controller.dart';
 import 'ui/widgets/ai_paper_ready_dialog.dart';
 import 'ui/widgets/app_update_dialog.dart';
@@ -262,6 +263,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _assistantStore.attachCloudSync(
       apiBaseUrlProvider: () => _authController.apiBaseUrl,
       authTokenProvider: () => _authController.activeToken,
+      isAuthenticatedProvider: () => _authController.isAuthenticated,
     );
     _aiPaperService.setUnauthorizedHandler(
       _authController.handleUnauthorizedResponse,
@@ -294,6 +296,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
       _keyPool.loadPersistedState(),
       _aiPaperService.loadConfig(),
       _themeController.load(),
+      DesktopLayoutPreference.shared.load(),
       _updateManager.initialize(),
     ]).then((_) async {
       final apiBase = _authController.apiBaseUrl;
@@ -337,6 +340,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
     _isAppForeground = true;
     if (triggerSync && _authController.user != null) {
       unawaited(_backgroundJobManager.syncNow());
+      unawaited(_assistantStore.syncFromServer());
     }
     _resumeReadyPromptTimer?.cancel();
     final grace = widget.readyPromptResumeGraceDuration;
@@ -863,6 +867,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         _stopSessionWatchdog();
         _backgroundJobManager.stopAndClear();
         _historyStore.clearInMemory();
+        _assistantStore.clearInMemory();
       }
     }
     if (_themeController.featuredTheme == null &&
@@ -958,7 +963,10 @@ class _OpenCelstAppState extends State<OpenCelstApp>
   Widget build(BuildContext context) {
     return CelstWebPopRouteObserver(
       child: AnimatedBuilder(
-        animation: _themeController,
+        animation: Listenable.merge([
+          _themeController,
+          DesktopLayoutPreference.shared,
+        ]),
         builder: (context, _) => MaterialApp(
           navigatorKey: _navigatorKey,
           title: 'OpenCELST · 广东省普通高考英语听说模拟考试',

@@ -56,20 +56,27 @@ LEGACY_ENV_PATH = SERVER_DIR / ".env"
 
 ROUTE_DERIVATION_LABEL = b"opencelst-vault-route-v1"
 DEFAULT_ALLOWED_REPO = "Yuan0-o/OpenCELST"
-DEFAULT_ALLOWED_WORKFLOW = "Yuan0-o/OpenCELST/.github/workflows/build_release.yml"
+DEFAULT_ALLOWED_WORKFLOW = "Yuan0-o/OpenCELST/.github/workflows/build_alpha.yml"
 DEFAULT_ALLOWED_WORKFLOWS = (
-    "Yuan0-o/OpenCELST/.github/workflows/build_release.yml",
     "Yuan0-o/OpenCELST/.github/workflows/build_alpha.yml",
     "Yuan0-o/OpenCELST/.github/workflows/build_stable.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/sync_release_to_r2.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_test.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_build_web.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_build_android.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_build_windows.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_build_linux.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_build_ios.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_build_macos.yml",
+    "Yuan0-o/OpenCELST/.github/workflows/job_publish_release.yml",
     "Yuan0-o/OpenCELST/.github/workflows/job_deploy_vps.yml",
     "Yuan0-o/OpenCELST/.github/workflows/job_sync_r2.yml",
-    "Yuan0-o/OpenCELST/.github/workflows/sync_release_to_r2.yml",
 )
 DEFAULT_ALLOWED_REF = "refs/heads/main"
 DEFAULT_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 DEFAULT_OIDC_AUDIENCE = "https://api.opencelst.cv"
 DEFAULT_OIDC_JWKS_URL = "https://token.actions.githubusercontent.com/.well-known/jwks"
-ALLOWED_OIDC_EVENTS = frozenset({"push", "workflow_dispatch"})
+ALLOWED_OIDC_EVENTS = frozenset({"push", "workflow_dispatch", "release"})
 
 TIMESTAMP_SKEW_SEC = 90
 NONCE_TTL_SEC = 300

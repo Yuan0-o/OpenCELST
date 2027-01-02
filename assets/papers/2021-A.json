@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2021-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 67.02,
-    "recStartSec": 67.02,
-    "recEndSec": 132.0,
+    "listenStartSec": 0.2,
+    "listenEndSec": 63.32,
+    "recStartSec": 68.12,
+    "recEndSec": 131.3,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 67.02,
-      "recStartSec": 67.02,
-      "recEndSec": 132.0
+      "listenStartSec": 0.2,
+      "listenEndSec": 63.32,
+      "recStartSec": 68.12,
+      "recEndSec": 131.3
     },
     "text": "In recent years, more and more ice has been melting. And for one animal, this is a critical issue. A mother bear and her cub rest on a small piece of sea ice. With the melt, they're forced to swim greater distances to hunt for seals. Their Arctic home is vulnerable to climate change, and this year there has been even less ice than normal. If future ice melts are as extreme as this one, bears like these may starve or drown, lost at sea. This is one of the last pieces of ice now floating. The polar bear's icy world has melted away.",
     "highlightSentence": "Their Arctic home is vulnerable to climate change, and this year there has been even less ice than normal.",
     "speakerHint": "原真题视频 · 106 词",
     "prepareSec": 60,
-    "recordSec": 65,
+    "recordSec": 63,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2021-A_partA",
       "durationMs": 132000,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 67020,
-        "recordStartMs": 67020,
-        "recordEndMs": 132000
+        "listenStartMs": 200,
+        "listenEndMs": 63320,
+        "recordStartMs": 68120,
+        "recordEndMs": 131300
       }
     }
   },

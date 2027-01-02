@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2023-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 69.41,
-    "recStartSec": 69.41,
-    "recEndSec": 136.73,
+    "listenStartSec": 0.3,
+    "listenEndSec": 65.71,
+    "recStartSec": 70.61,
+    "recEndSec": 136.03,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 69.41,
-      "recStartSec": 69.41,
-      "recEndSec": 136.73
+      "listenStartSec": 0.3,
+      "listenEndSec": 65.71,
+      "recStartSec": 70.61,
+      "recEndSec": 136.03
     },
     "text": "Greece is located at the crossroads of Europe, Asia and Africa. Greece is rich in color, spectacle and beauty. It's the birthplace of democracy , Western philosophy, drama and the Olympic Games. The stories of this nation stretch back to before history began. Every new year begins with the whole country undergoing a dramatic transformation. Across the country, Greek cities are gearing up for a busy tourist season. One in ten jobs rely on the 33 million visitors that come to Greece every year. And one city attracts more tourists than any other: the capital, Athens .",
     "highlightSentence": "It's the birthplace of democracy , Western philosophy, drama and the Olympic Games.",
     "speakerHint": "原真题视频 · 96 词",
     "prepareSec": 60,
-    "recordSec": 67,
+    "recordSec": 65,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2023-C_partA",
       "durationMs": 136730,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 69410,
-        "recordStartMs": 69410,
-        "recordEndMs": 136730
+        "listenStartMs": 300,
+        "listenEndMs": 65710,
+        "recordStartMs": 70610,
+        "recordEndMs": 136030
       }
     }
   },

@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 73.41,
-    "recStartSec": 73.41,
+    "listenStartSec": 0.4,
+    "listenEndSec": 70.01,
+    "recStartSec": 74.51,
     "recEndSec": 144.1,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 73.41,
-      "recStartSec": 73.41,
+      "listenStartSec": 0.4,
+      "listenEndSec": 70.01,
+      "recStartSec": 74.51,
       "recEndSec": 144.1
     },
     "text": "Aging is happening to us all of the time. Our own family is often our best guide to what it will mean. When we imagine our older age, a lot of us look at our parents. We know we've inherited their genes and suspect that what's happening to them now may well be what happens to us in the future. And that's something we're likely to have mixed feelings about. Because we inherit our parents' genes, we might also be vulnerable to some of the same illnesses. Our skin cells simply can't replace themselves as well as they did. Even if you have spectacular genes, eventually we'll start to look older.",
     "highlightSentence": "We know we've inherited their genes and suspect that what's happening to them now may well be what happens to us in the future.",
     "speakerHint": "原真题视频 · 117 词",
     "prepareSec": 60,
-    "recordSec": 71,
+    "recordSec": 70,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,9 +35,9 @@
       "cacheKey": "vps_720p_v2_2017-B_partA",
       "durationMs": 144100,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 73410,
-        "recordStartMs": 73410,
+        "listenStartMs": 400,
+        "listenEndMs": 70010,
+        "recordStartMs": 74510,
         "recordEndMs": 144100
       }
     }

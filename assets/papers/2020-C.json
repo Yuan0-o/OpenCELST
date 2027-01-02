@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2020-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 70.19,
-    "recStartSec": 70.19,
-    "recEndSec": 138.2,
+    "listenStartSec": 0.5,
+    "listenEndSec": 67.1,
+    "recStartSec": 71.99,
+    "recEndSec": 137.7,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 70.19,
-      "recStartSec": 70.19,
-      "recEndSec": 138.2
+      "listenStartSec": 0.5,
+      "listenEndSec": 67.1,
+      "recStartSec": 71.99,
+      "recEndSec": 137.7
     },
     "text": "In 1905, sitting alone on a city bus, Einstein looks back at the clock tower and what he sees is astonishing. In his imagination, as he reaches the speed of light, the hands of the clock appear frozen in time. Einstein knows that back at the clock tower, time is passing normally. But on Einstein's light-speed bus, the light from the clock can no longer catch up to him. The faster he races through space, the slower he moves through time. This sparks the birth of Einstein's \"Special Theory of Relativity\", which says that space and time are deeply connected.",
     "highlightSentence": "This sparks the birth of Einstein's \"Special Theory of Relativity\", which says that space and time are deeply connected.",
     "speakerHint": "原真题视频 · 100 词",
     "prepareSec": 60,
-    "recordSec": 68,
+    "recordSec": 66,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2020-C_partA",
       "durationMs": 138200,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 70190,
-        "recordStartMs": 70190,
-        "recordEndMs": 138200
+        "listenStartMs": 500,
+        "listenEndMs": 67100,
+        "recordStartMs": 71990,
+        "recordEndMs": 137700
       }
     }
   },

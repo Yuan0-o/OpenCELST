@@ -1,12 +1,14 @@
 name: Build Alpha (Preview Release)
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
-        description: 'Alpha version (manual input, e.g. 1.0.1-alpha; does NOT bump repo version)'
-        required: true
-        default: '1.0.1-alpha'
+        description: 'Alpha version override (blank -> auto latest_stable + 0.0.1 + -alpha; does NOT bump repo version)'
+        required: false
+        default: ''
         type: string
       skip_apple:
         description: 'Skip iOS/MacOS build (only during runner outage)'
@@ -16,13 +18,152 @@ on:
 
 permissions:
   contents: write
+  pages: write
   id-token: write
 
 jobs:
-  run-alpha:
-    uses: ./.github/workflows/build_release.yml
+  lint-and-test:
+    uses: ./.github/workflows/job_test.yml
     with:
       channel: preview
       version: ${{ inputs.version }}
-      skip_apple: ${{ inputs.skip_apple }}
+      skip_apple: ${{ inputs.skip_apple || false }}
+    secrets: inherit
+
+  build-web-and-deploy:
+    needs: lint-and-test
+    uses: ./.github/workflows/job_build_web.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  build-android-apk:
+    needs: lint-and-test
+    uses: ./.github/workflows/job_build_android.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  build-windows-exe:
+    needs: lint-and-test
+    uses: ./.github/workflows/job_build_windows.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  build-linux-appimage:
+    needs: lint-and-test
+    uses: ./.github/workflows/job_build_linux.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  build-ios:
+    needs: lint-and-test
+    if: ${{ !inputs.skip_apple }}
+    uses: ./.github/workflows/job_build_ios.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  build-macos:
+    needs: lint-and-test
+    if: ${{ !inputs.skip_apple }}
+    uses: ./.github/workflows/job_build_macos.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  publish-release:
+    needs: [lint-and-test, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos]
+    uses: ./.github/workflows/job_publish_release.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  deploy-vps:
+    needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos, publish-release]
+    if: >-
+      always() &&
+      needs.lint-and-test.result == 'success' &&
+      needs.build-web-and-deploy.result == 'success' &&
+      needs.build-android-apk.result == 'success' &&
+      needs.build-windows-exe.result == 'success' &&
+      needs.build-linux-appimage.result == 'success' &&
+      (
+        (needs.build-ios.result == 'success' && needs.build-macos.result == 'success' && needs.publish-release.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && inputs.skip_apple && needs.build-ios.result == 'skipped' && needs.build-macos.result == 'skipped' && needs.publish-release.result == 'skipped')
+      )
+    uses: ./.github/workflows/job_deploy_vps.yml
+    with:
+      channel: ${{ needs.lint-and-test.outputs.channel }}
+      version: ${{ needs.lint-and-test.outputs.app_version }}
+      numeric_version: ${{ needs.lint-and-test.outputs.numeric_version }}
+      build_number: ${{ needs.lint-and-test.outputs.build_number }}
+      build_id: ${{ needs.lint-and-test.outputs.build_id }}
+      prev_release_tag: ${{ needs.lint-and-test.outputs.prev_release_tag }}
+      release_tag: ${{ needs.lint-and-test.outputs.release_tag }}
+      is_prerelease: ${{ needs.lint-and-test.outputs.is_prerelease }}
+      deploy_production: ${{ needs.lint-and-test.outputs.deploy_production }}
+    secrets: inherit
+
+  sync-r2:
+    needs: [publish-release]
+    uses: ./.github/workflows/sync_release_to_r2.yml
     secrets: inherit

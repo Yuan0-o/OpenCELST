@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2016-E/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 57.03,
-    "recStartSec": 57.03,
-    "recEndSec": 111.67,
+    "listenEndSec": 53.53,
+    "recStartSec": 58.03,
+    "recEndSec": 111.57,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 57.03,
-      "recStartSec": 57.03,
-      "recEndSec": 111.67
+      "listenEndSec": 53.53,
+      "recStartSec": 58.03,
+      "recEndSec": 111.57
     },
     "text": "Ever since I was a child, food is meant the world to me.Iopened my first restaurant at the age of twenty. NowI'm better known for writing cook books. For me, nothing beats cooking at home. It's my real inspiration,and I want to share my love of it with you.I'm going to show you five recipes a good cook would be proud of. Meals you could make in your own kitchen.Lovely home-made dishes that would impress your family and friends. Follow my lead and you'll be able to cook some exceptionally good food.",
     "highlightSentence": "It's my real inspiration,and I want to share my love of it with you.I'm going to show you five recipes a good cook would be proud of.",
     "speakerHint": "原真题视频 · 96 词",
     "prepareSec": 60,
-    "recordSec": 55,
+    "recordSec": 54,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 111670,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 57030,
-        "recordStartMs": 57030,
-        "recordEndMs": 111670
+        "listenEndMs": 53530,
+        "recordStartMs": 58030,
+        "recordEndMs": 111570
       }
     }
   },

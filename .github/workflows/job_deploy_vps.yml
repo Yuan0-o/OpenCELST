@@ -1,0 +1,930 @@
+name: Step 8 · Deploy to VPS
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+      source_run_id:
+        description: 'Optional workflow run ID containing OpenCELST-Web-Bundle artifact'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  deploy-vps:
+    name: 8. Auto-Deploy to VPS (App + API + Sites)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: python3 tools/fetch_resources.py --groups server
+      - name: Cache Cargo registry & Rust target (ubuntu-22.04 glibc)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-cargo-ubuntu22-${{ hashFiles('rust/Cargo.toml', 'rust/crates/*/Cargo.toml') }}
+          restore-keys: |
+            rust-cargo-ubuntu22-
+      - name: Build Rust native extension (abi3-py310)
+        run: python3 tools/build_rust.py --native-only
+      - name: Download Web bundle artifact (current run)
+        if: ${{ inputs.source_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: OpenCELST-Web-Bundle
+          path: dist/web
+      - name: Download Web bundle artifact (specified source_run_id)
+        if: ${{ inputs.source_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: OpenCELST-Web-Bundle
+          path: dist/web
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Stage & verify deploy bundle
+        env:
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          for f in \
+            dist/web/index.html \
+            dist/web/flutter_service_worker.js \
+            dist/web/flutter_bootstrap.js \
+            dist/web/main.dart.js \
+            dist/web/version.json \
+            dist/web/_headers \
+            landing/index.html \
+            landing/download.html \
+            landing/issue/index.html \
+            landing/changelog/index.html \
+            landing/license/index.html \
+            landing/login/index.html \
+            landing/signup/index.html \
+            landing/mail/logo@2x.png \
+            landing/mail/noise.png \
+            landing/mail/founder1.jpg \
+            landing/mail/founder2.jpg \
+            landing/mail/bimi-logo.svg \
+            landing/mail/support-avatar.png \
+            landing/mail/copy.html \
+            landing/_headers \
+            server/deploy_remote.sh \
+            server/configure_web_cache_headers.py \
+            server/setup_autodeploy.sh \
+            server/opencelst_native.abi3.so \
+            server/assets/partA_bgm_default.mp3; do
+            test -s "$f" || { echo "ERROR: Missing or empty deploy file: $f" >&2; exit 1; }
+          done
+          python3 - "$BUILD_NUMBER" <<'PY'
+          import json, sys
+          from pathlib import Path
+          expected = str(sys.argv[1])
+          data = json.loads(Path("dist/web/version.json").read_text(encoding="utf-8"))
+          actual = str(data.get("build_number", ""))
+          if actual != expected:
+              raise SystemExit(f"ERROR: dist/web/version.json build_number={actual}, expected={expected}")
+          print(f"[stage OK] dist/web/version.json build_number={actual}")
+          PY
+          bash -n server/deploy_remote.sh
+          bash -n server/setup_autodeploy.sh
+          python3 -m py_compile server/configure_web_cache_headers.py
+          rm -rf dist/stage dist/deploy-bundle.tar.gz
+          mkdir -p dist/stage/web dist/stage/landing dist/stage/server/assets
+          cp -a dist/web/. dist/stage/web/
+          cp -a landing/index.html landing/download.html landing/_headers dist/stage/landing/
+          cp -a landing/issue landing/changelog landing/license landing/login landing/signup landing/exercise landing/mail dist/stage/landing/
+          cp -a server/deploy_remote.sh server/configure_web_cache_headers.py server/opencelst_native.abi3.so dist/stage/server/
+          cp -a server/assets/partA_bgm_default.mp3 dist/stage/server/assets/partA_bgm_default.mp3
+          chmod +x dist/stage/server/deploy_remote.sh dist/stage/server/configure_web_cache_headers.py dist/stage/server/opencelst_native.abi3.so
+          tar -czf dist/deploy-bundle.tar.gz -C dist/stage .
+          ls -lh dist/deploy-bundle.tar.gz
+      - name: Check VPS deploy secrets
+        id: vps_check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_HOST" ] && [ -n "$VPS_SSH_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "VPS deploy secrets configured; proceeding with live SSH deployment."
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "VPS_HOST or VPS_SSH_KEY secret is not configured; skipping live SSH deploy."
+            cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+          ### VPS Auto-Deploy Bundle Verified (Awaiting Secrets)
+
+          The deploy bundle (`app` Web bundle, `landing`/`download`/`issue`/`changelog`/`license`, `server/deploy_remote.sh`, `server/configure_web_cache_headers.py`, and `_headers`) passed all checks, but live SSH deployment was skipped because `VPS_HOST` and/or `VPS_SSH_KEY` are not yet set in GitHub Secrets.
+
+          To enable automatic VPS deployment on every green CI run:
+          1. On the VPS, run: `sudo bash server/setup_autodeploy.sh`
+          2. Add **Settings → Secrets and variables → Actions**:
+             - Required: `VPS_HOST`, `VPS_SSH_KEY`
+             - Optional: `VPS_USER` (default `root`), `VPS_PORT` (default `22`), `VPS_SSH_KNOWN_HOSTS`, `VPS_APP_REPO_DIR`, `VPS_API_SERVICE` (default `opencelst-api`), `VPS_APP_WEB_ROOT`, `VPS_LANDING_ROOT`, `VPS_DOWNLOAD_ROOT`, `VPS_ISSUE_ROOT`, `VPS_CHANGELOG_ROOT`, `VPS_LICENSE_ROOT`, `CF_API_TOKEN`, `CF_ZONE_ID`
+          MD
+          fi
+      - name: Deploy to VPS via SSH
+        if: steps.vps_check.outputs.ready == 'true' && steps.meta.outputs.deploy_production == 'true'
+        env:
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          VPS_APP_REPO_DIR: ${{ secrets.VPS_APP_REPO_DIR }}
+          VPS_API_SERVICE: ${{ secrets.VPS_API_SERVICE }}
+          VPS_APP_WEB_ROOT: ${{ secrets.VPS_APP_WEB_ROOT }}
+          VPS_LANDING_ROOT: ${{ secrets.VPS_LANDING_ROOT }}
+          VPS_DOWNLOAD_ROOT: ${{ secrets.VPS_DOWNLOAD_ROOT }}
+          VPS_ISSUE_ROOT: ${{ secrets.VPS_ISSUE_ROOT }}
+          VPS_CHANGELOG_ROOT: ${{ secrets.VPS_CHANGELOG_ROOT }}
+          VPS_LICENSE_ROOT: ${{ secrets.VPS_LICENSE_ROOT }}
+          OPENCELST_VAULT_KEY: ${{ secrets.OPENCELST_VAULT_KEY }}
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+          FEEDBACK_GH_TOKEN: ${{ secrets.FEEDBACK_GH_TOKEN }}
+          GH_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
+          FEEDBACK_REPO: ${{ secrets.FEEDBACK_REPO }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          SMTP2GO_API_KEY: ${{ secrets.SMTP2GO_API_KEY }}
+          MAILJET_API_KEY: ${{ secrets.MAILJET_API_KEY }}
+          MAILJET_API_SECRET: ${{ secrets.MAILJET_API_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          R2_RELEASE_ACCOUNT_ID: ${{ secrets.R2_RELEASE_ACCOUNT_ID }}
+          R2_RELEASE_ACCESS_KEY_ID: ${{ secrets.R2_RELEASE_ACCESS_KEY_ID }}
+          R2_RELEASE_SECRET_ACCESS_KEY: ${{ secrets.R2_RELEASE_SECRET_ACCESS_KEY }}
+          R2_RELEASE_BUCKET: ${{ secrets.R2_RELEASE_BUCKET }}
+          R2_RELEASE_PUBLIC_BASE_URL: ${{ secrets.R2_RELEASE_PUBLIC_BASE_URL }}
+          VIMEO_ACCESS_TOKEN: ${{ secrets.VIMEO_ACCESS_TOKEN }}
+          VIMEO_CLIENT_ID: ${{ secrets.VIMEO_CLIENT_ID }}
+          VIMEO_CLIENT_SECRET: ${{ secrets.VIMEO_CLIENT_SECRET }}
+          EUROPEANA_API_KEY: ${{ secrets.EUROPEANA_API_KEY }}
+          PARTA_VIDEO_PROVIDER_ORDER: ${{ secrets.PARTA_VIDEO_PROVIDER_ORDER }}
+        run: |
+          set -euo pipefail
+          SSH_USER="${VPS_USER:-root}"
+          SSH_PORT="${VPS_PORT:-22}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$VPS_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$SSH_PORT" -H "$VPS_HOST" > ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+          REMOTE_ARCHIVE="/tmp/opencelst-deploy-${BUILD_NUMBER}.tar.gz"
+          REMOTE_DIR="/tmp/opencelst-deploy-${BUILD_NUMBER}"
+          SSH_OPTS=(-i ~/.ssh/id_deploy -p "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o UserKnownHostsFile=~/.ssh/known_hosts)
+          SCP_OPTS=(-i ~/.ssh/id_deploy -P "$SSH_PORT" -o BatchMode=yes -o ConnectTimeout=20 -o UserKnownHostsFile=~/.ssh/known_hosts)
+
+          scp "${SCP_OPTS[@]}" dist/deploy-bundle.tar.gz "${SSH_USER}@${VPS_HOST}:${REMOTE_ARCHIVE}"
+
+          REMOTE_ENV=""
+          for var in VPS_APP_REPO_DIR VPS_API_SERVICE VPS_APP_WEB_ROOT VPS_LANDING_ROOT VPS_DOWNLOAD_ROOT VPS_ISSUE_ROOT VPS_CHANGELOG_ROOT VPS_LICENSE_ROOT VPS_LOGIN_ROOT VPS_SIGNUP_ROOT; do
+            val="${!var:-}"
+            if [ -n "$val" ]; then
+              REMOTE_ENV="${REMOTE_ENV} ${var}=$(printf '%q' "$val")"
+            fi
+          done
+
+          {
+            [ -n "${OPENCELST_VAULT_KEY:-}" ] && printf 'OPENCELST_VAULT_KEY=%s\n' "$OPENCELST_VAULT_KEY"
+            [ -n "${OPENCELST_RESOURCES_TOKEN:-}" ] && printf 'OPENCELST_RESOURCES_TOKEN=%s\n' "$OPENCELST_RESOURCES_TOKEN"
+            [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && printf 'ANDROID_KEYSTORE_BASE64=%s\n' "$ANDROID_KEYSTORE_BASE64"
+            [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            [ -n "${ANDROID_KEY_ALIAS:-}" ] && printf 'ANDROID_KEY_ALIAS=%s\n' "$ANDROID_KEY_ALIAS"
+            [ -n "${ANDROID_KEY_PASSWORD:-}" ] && printf 'ANDROID_KEY_PASSWORD=%s\n' "$ANDROID_KEY_PASSWORD"
+            [ -n "${VPS_HOST:-}" ] && printf 'VPS_HOST=%s\n' "$VPS_HOST"
+            [ -n "${VPS_USER:-}" ] && printf 'VPS_USER=%s\n' "$VPS_USER"
+            [ -n "${VPS_PORT:-}" ] && printf 'VPS_PORT=%s\n' "$VPS_PORT"
+            if [ -n "${VPS_SSH_KEY:-}" ]; then
+              VPS_SSH_KEY_B64="$(printf '%s\n' "$VPS_SSH_KEY" | base64 | tr -d '\r\n')"
+              printf 'CI_VPS_SSH_KEY_B64=%s\n' "$VPS_SSH_KEY_B64"
+            fi
+            if [ -n "${VPS_SSH_KNOWN_HOSTS:-}" ]; then
+              VPS_KH_B64="$(printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" | base64 | tr -d '\r\n')"
+              printf 'CI_VPS_SSH_KNOWN_HOSTS_B64=%s\n' "$VPS_KH_B64"
+            fi
+            [ -n "${VPS_APP_REPO_DIR:-}" ] && printf 'VPS_APP_REPO_DIR=%s\n' "$VPS_APP_REPO_DIR"
+            [ -n "${VPS_API_SERVICE:-}" ] && printf 'VPS_API_SERVICE=%s\n' "$VPS_API_SERVICE"
+            [ -n "${VPS_APP_WEB_ROOT:-}" ] && printf 'VPS_APP_WEB_ROOT=%s\n' "$VPS_APP_WEB_ROOT"
+            [ -n "${VPS_LANDING_ROOT:-}" ] && printf 'VPS_LANDING_ROOT=%s\n' "$VPS_LANDING_ROOT"
+            [ -n "${VPS_DOWNLOAD_ROOT:-}" ] && printf 'VPS_DOWNLOAD_ROOT=%s\n' "$VPS_DOWNLOAD_ROOT"
+            [ -n "${VPS_ISSUE_ROOT:-}" ] && printf 'VPS_ISSUE_ROOT=%s\n' "$VPS_ISSUE_ROOT"
+            [ -n "${VPS_CHANGELOG_ROOT:-}" ] && printf 'VPS_CHANGELOG_ROOT=%s\n' "$VPS_CHANGELOG_ROOT"
+            [ -n "${VPS_LICENSE_ROOT:-}" ] && printf 'VPS_LICENSE_ROOT=%s\n' "$VPS_LICENSE_ROOT"
+            [ -n "${CF_API_TOKEN:-}" ] && printf 'CF_API_TOKEN=%s\n' "$CF_API_TOKEN"
+            [ -n "${CF_ACCOUNT_ID:-}" ] && printf 'CF_ACCOUNT_ID=%s\n' "$CF_ACCOUNT_ID"
+            [ -n "${CF_ZONE_ID:-}" ] && printf 'CF_ZONE_ID=%s\n' "$CF_ZONE_ID"
+            [ -n "${FEEDBACK_GH_TOKEN:-}" ] && printf 'FEEDBACK_GH_TOKEN=%s\n' "$FEEDBACK_GH_TOKEN"
+            [ -n "${GH_WEBHOOK_SECRET:-}" ] && printf 'GH_WEBHOOK_SECRET=%s\n' "$GH_WEBHOOK_SECRET"
+            [ -n "${FEEDBACK_REPO:-}" ] && printf 'FEEDBACK_REPO=%s\n' "$FEEDBACK_REPO"
+            [ -n "${RESEND_API_KEY:-}" ] && printf 'RESEND_API_KEY=%s\n' "$RESEND_API_KEY"
+            [ -n "${BREVO_API_KEY:-}" ] && printf 'BREVO_API_KEY=%s\n' "$BREVO_API_KEY"
+            [ -n "${SMTP2GO_API_KEY:-}" ] && printf 'SMTP2GO_API_KEY=%s\n' "$SMTP2GO_API_KEY"
+            [ -n "${MAILJET_API_KEY:-}" ] && printf 'MAILJET_API_KEY=%s\n' "$MAILJET_API_KEY"
+            [ -n "${MAILJET_API_SECRET:-}" ] && printf 'MAILJET_API_SECRET=%s\n' "$MAILJET_API_SECRET"
+            [ -n "${TURNSTILE_SITE_KEY:-}" ] && printf 'TURNSTILE_SITE_KEY=%s\n' "$TURNSTILE_SITE_KEY"
+            [ -n "${TURNSTILE_SECRET:-}" ] && printf 'TURNSTILE_SECRET=%s\n' "$TURNSTILE_SECRET"
+            [ -n "${R2_ACCOUNT_ID:-}" ] && printf 'R2_ACCOUNT_ID=%s\n' "$R2_ACCOUNT_ID"
+            [ -n "${R2_ACCESS_KEY_ID:-}" ] && printf 'R2_ACCESS_KEY_ID=%s\n' "$R2_ACCESS_KEY_ID"
+            [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && printf 'R2_SECRET_ACCESS_KEY=%s\n' "$R2_SECRET_ACCESS_KEY"
+            [ -n "${R2_BUCKET:-}" ] && printf 'R2_BUCKET=%s\n' "$R2_BUCKET"
+            [ -n "${R2_PUBLIC_BASE_URL:-}" ] && printf 'R2_PUBLIC_BASE_URL=%s\n' "$R2_PUBLIC_BASE_URL"
+            [ -n "${R2_RELEASE_ACCOUNT_ID:-}" ] && printf 'R2_RELEASE_ACCOUNT_ID=%s\n' "$R2_RELEASE_ACCOUNT_ID"
+            [ -n "${R2_RELEASE_ACCESS_KEY_ID:-}" ] && printf 'R2_RELEASE_ACCESS_KEY_ID=%s\n' "$R2_RELEASE_ACCESS_KEY_ID"
+            [ -n "${R2_RELEASE_SECRET_ACCESS_KEY:-}" ] && printf 'R2_RELEASE_SECRET_ACCESS_KEY=%s\n' "$R2_RELEASE_SECRET_ACCESS_KEY"
+            [ -n "${R2_RELEASE_BUCKET:-}" ] && printf 'R2_RELEASE_BUCKET=%s\n' "$R2_RELEASE_BUCKET"
+            [ -n "${R2_RELEASE_PUBLIC_BASE_URL:-}" ] && printf 'R2_RELEASE_PUBLIC_BASE_URL=%s\n' "$R2_RELEASE_PUBLIC_BASE_URL"
+            [ -n "${VIMEO_ACCESS_TOKEN:-}" ] && printf 'VIMEO_ACCESS_TOKEN=%s\n' "$VIMEO_ACCESS_TOKEN"
+            [ -n "${VIMEO_CLIENT_ID:-}" ] && printf 'VIMEO_CLIENT_ID=%s\n' "$VIMEO_CLIENT_ID"
+            [ -n "${VIMEO_CLIENT_SECRET:-}" ] && printf 'VIMEO_CLIENT_SECRET=%s\n' "$VIMEO_CLIENT_SECRET"
+            [ -n "${EUROPEANA_API_KEY:-}" ] && printf 'EUROPEANA_API_KEY=%s\n' "$EUROPEANA_API_KEY"
+            [ -n "${PARTA_VIDEO_PROVIDER_ORDER:-}" ] && printf 'PARTA_VIDEO_PROVIDER_ORDER=%s\n' "$PARTA_VIDEO_PROVIDER_ORDER"
+            true
+          } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${VPS_HOST}" \
+            "set -euo pipefail; \
+             trap 'rm -rf ${REMOTE_ARCHIVE} ${REMOTE_DIR}' EXIT; \
+             rm -rf ${REMOTE_DIR}; \
+             mkdir -p ${REMOTE_DIR}; \
+             umask 077; \
+             cat > ${REMOTE_DIR}/.bootstrap_vault.env; \
+             tar -xzf ${REMOTE_ARCHIVE} -C ${REMOTE_DIR}; \
+             env${REMOTE_ENV} bash ${REMOTE_DIR}/server/deploy_remote.sh --bundle-dir ${REMOTE_DIR} --build-number ${BUILD_NUMBER} --bootstrap-vault ${REMOTE_DIR}/.bootstrap_vault.env"
+      - name: Cleanup local SSH key
+        if: always()
+        run: rm -rf ~/.ssh/id_deploy ~/.ssh/known_hosts
+      - name: Optional Cloudflare Edge Cache Purge
+        if: steps.vps_check.outputs.ready == 'true' && steps.meta.outputs.deploy_production == 'true'
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ZONE_ID" ]; then
+            echo "CF_API_TOKEN or CF_ZONE_ID not set; skipping Cloudflare edge cache purge."
+            exit 0
+          fi
+          RESP="$(curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
+            -H "Authorization: Bearer ${CF_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{"files":[
+              "https://app.opencelst.cv/",
+              "https://app.opencelst.cv/index.html",
+              "https://app.opencelst.cv/flutter_service_worker.js",
+              "https://app.opencelst.cv/flutter_bootstrap.js",
+              "https://app.opencelst.cv/flutter.js",
+              "https://app.opencelst.cv/main.dart.js",
+              "https://app.opencelst.cv/version.json",
+              "https://app.opencelst.cv/manifest.json",
+              "https://app.opencelst.cv/papers/index.json",
+              "https://app.opencelst.cv/login",
+              "https://app.opencelst.cv/login/",
+              "https://app.opencelst.cv/signup",
+              "https://app.opencelst.cv/signup/",
+              "https://app.opencelst.cv/issue",
+              "https://app.opencelst.cv/issue/",
+              "https://opencelst.cv/",
+              "https://opencelst.cv/index.html",
+              "https://opencelst.cv/download",
+              "https://opencelst.cv/download/",
+              "https://opencelst.cv/changelog",
+              "https://opencelst.cv/changelog/",
+              "https://opencelst.cv/license",
+              "https://opencelst.cv/license/",
+              "https://changelog.opencelst.cv/",
+              "https://license.opencelst.cv/",
+              "https://issue.opencelst.cv/",
+              "https://exercise.opencelst.cv/",
+              "https://exercise.opencelst.cv/index.html"
+            ]}')"
+          echo "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d; print("[CF purge OK]")'
+      - name: Post-deploy live verification
+        if: steps.vps_check.outputs.ready == 'true' && steps.meta.outputs.deploy_production == 'true'
+        env:
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          ok=0
+          for attempt in $(seq 1 6); do
+            echo "=== Live verification attempt ${attempt}/6 ==="
+            if python3 - "$BUILD_NUMBER" <<'PY'
+          import base64, json, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+
+          expected = str(sys.argv[1])
+
+          class _NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          _no_redir_opener = urllib.request.build_opener(_NoRedirect)
+
+          def fetch(url: str):
+              req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI-Verify/1.0"})
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+
+          def fetch_no_redirect(url: str):
+              req = urllib.request.Request(url, headers={"User-Agent": "OpenCELST-CI-Verify/1.0"})
+              try:
+                  with _no_redir_opener.open(req, timeout=10) as resp:
+                      return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+              except urllib.error.HTTPError as he:
+                  return he.code, {k.lower(): v for k, v in he.headers.items()}, he.read()
+
+          def has_nocache(hdr: dict[str, str]) -> bool:
+              cc = hdr.get("cache-control", "").lower()
+              return ("no-cache" in cc) or ("no-store" in cc)
+
+          st, _hdr, body = fetch("https://api.opencelst.cv/health")
+          assert st == 200, f"api health status={st}"
+          health_data = json.loads(body)
+          assert health_data.get("status") == "ok", f"api health body={body!r}"
+          video_resolvers = [str(p).strip().lower() for p in (health_data.get("video_resolvers") or [])]
+          missing_resolvers = {"coverr", "vimeo", "europeana"} - set(video_resolvers)
+          assert not missing_resolvers, f"missing expected video_resolvers={sorted(missing_resolvers)} in {video_resolvers!r}"
+          stock_src_str = str(health_data.get("stock_video_source") or "")
+          assert "coverr" in stock_src_str.lower(), f"expected coverr active in stock_video_source, got {stock_src_str!r}"
+          print(f"[video resolvers OK] resolvers={video_resolvers} source={stock_src_str!r}")
+          st_cov, _hdr_cov, body_cov = fetch("https://api.opencelst.cv/api/video/resolve?provider=coverr&query=ocean&count=1&min_duration=10")
+          assert st_cov == 200, f"coverr resolve status={st_cov}"
+          cov_data = json.loads(body_cov)
+          cov_clips = cov_data.get("clips") or []
+          assert cov_clips, f"coverr resolve returned empty clips: {cov_data!r}"
+          print(f"[coverr resolve OK] provider={cov_data.get('provider')} clips={len(cov_clips)}")
+          for _opt_prov in ("europeana", "vimeo"):
+              if _opt_prov in stock_src_str.lower():
+                  try:
+                      _st_op, _hdr_op, _body_op = fetch(f"https://api.opencelst.cv/api/video/resolve?provider={_opt_prov}&query=nature&count=1&min_duration=10")
+                      _op_data = json.loads(_body_op)
+                      print(f"[{_opt_prov} resolve probe] status={_st_op} provider={_op_data.get('provider')} clips={len(_op_data.get('clips') or [])}")
+                  except Exception as _op_exc:
+                      print(f"[{_opt_prov} resolve probe warn] {type(_op_exc).__name__}: {_op_exc}")
+          sv_status = health_data.get("secret_vault") or {}
+          assert sv_status.get("enabled") is True, f"secret_vault not enabled: {sv_status!r}"
+          assert sv_status.get("oidc_required") is True, f"secret_vault oidc_required not True: {sv_status!r}"
+          try:
+              req_probe = urllib.request.Request(
+                  "https://api.opencelst.cv/api/internal/v1/00000000000000000000000000000000/secrets",
+                  data=b'{"scope":"resources"}',
+                  headers={"Content-Type": "application/json", "User-Agent": "OpenCELST-CI-Verify/1.0"},
+                  method="POST",
+              )
+              urllib.request.urlopen(req_probe, timeout=10)
+              raise AssertionError("Expected 404 from bogus vault route")
+          except urllib.error.HTTPError as he:
+              assert he.code == 404, f"Expected 404 from bogus vault route, got {he.code}"
+          for hidden_doc in ("https://api.opencelst.cv/docs", "https://api.opencelst.cv/openapi.json"):
+              try:
+                  fetch(hidden_doc)
+                  raise AssertionError(f"Expected 404 from {hidden_doc}")
+              except urllib.error.HTTPError as he:
+                  assert he.code == 404, f"Expected 404 from {hidden_doc}, got {he.code}"
+          print("[vault API gate OK] secret_vault enabled+oidc_required, bogus route=404, docs/openapi=404")
+          gen_strategy = str(health_data.get("generation_strategy", ""))
+          assert gen_strategy.startswith("spark("), f"unexpected generation_strategy={gen_strategy!r}"
+          st_models, _hdr_models, body_models = fetch("https://api.opencelst.cv/api/llm/models")
+          assert st_models == 200, f"llm models status={st_models}"
+          models_data = json.loads(body_models)
+          assert models_data.get("ok") is True or models_data.get("status") == "ok", f"llm models not ok: {models_data!r}"
+          model_ids = {str(m.get("id") or "") for m in (models_data.get("models") or [])}
+          assert "spark" in model_ids, f"unexpected model ids: {model_ids!r}"
+          print(f"[llm models API OK] ids={sorted(model_ids)}")
+          st_theme, _hdr_theme, body_theme = fetch("https://api.opencelst.cv/api/theme/featured")
+          assert st_theme == 200, f"featured theme status={st_theme}"
+          theme_data = json.loads(body_theme)
+          assert theme_data.get("ok") is True, f"featured theme ok!=True: {theme_data!r}"
+          print(f"[featured theme API OK] id={(theme_data.get('theme') or {}).get('id')}")
+          cf_health = health_data.get("cf_acceleration") or {}
+          assert cf_health.get("enabled") is True, f"cf_acceleration not enabled on /health: {cf_health!r}"
+          st_cf, _hdr_cf, body_cf = fetch("https://api.opencelst.cv/api/network/cf-ips")
+          assert st_cf == 200, f"cf-ips API status={st_cf}"
+          cf_data = json.loads(body_cf)
+          assert cf_data.get("ok") is True and cf_data.get("enabled") is True, f"cf-ips payload invalid: {cf_data!r}"
+          cf_ips = [str(ip) for ip in (cf_data.get("ips") or []) if str(ip).strip()]
+          assert cf_ips, f"cf-ips empty ips: {cf_data!r}"
+          import ssl as _ssl
+          _cf_direct_ok = None
+          _cf_direct_errs = []
+          _tls_ctx = _ssl.create_default_context()
+          for _cand_ip in cf_ips[:3]:
+              try:
+                  with socket.create_connection((_cand_ip, 443), timeout=8) as _raw_s:
+                      with _tls_ctx.wrap_socket(_raw_s, server_hostname="api.opencelst.cv") as _tls_s:
+                          _tls_s.settimeout(8)
+                          _tls_s.sendall(
+                              b"GET /health HTTP/1.1\r\n"
+                              b"Host: api.opencelst.cv\r\n"
+                              b"User-Agent: OpenCELST-CI-CFProbe/1.0\r\n"
+                              b"Connection: close\r\n\r\n"
+                          )
+                          _chunks = []
+                          while True:
+                              _buf = _tls_s.recv(4096)
+                              if not _buf:
+                                  break
+                              _chunks.append(_buf)
+                              if len(b"".join(_chunks)) > 32768:
+                                  break
+                          _raw_resp = b"".join(_chunks).decode("latin1", errors="replace")
+                  _head, _, _body_txt = _raw_resp.partition("\r\n\r\n")
+                  _status_line = _head.splitlines()[0] if _head else ""
+                  _head_lower = _head.lower()
+                  if " 200 " in _status_line and "cf-ray:" in _head_lower and '"status":"ok"' in _body_txt.replace(" ", ""):
+                      _cf_direct_ok = _cand_ip
+                      break
+                  _cf_direct_errs.append(f"{_cand_ip}:{_status_line}")
+              except Exception as _cf_exc:
+                  _cf_direct_errs.append(f"{_cand_ip}:{type(_cf_exc).__name__}")
+          assert _cf_direct_ok is not None, f"Direct CF preferred IP TLS+SNI probe failed: {_cf_direct_errs}"
+          print(f"[cf-ips API OK] count={len(cf_ips)} direct_probe_ok={_cf_direct_ok}")
+          bank_counts = {}
+          sample_dl_urls = []
+          for _kind in ("full", "part_a", "part_b", "part_c"):
+              st_bank, _hdr_bank, body_bank = fetch(f"https://api.opencelst.cv/api/papers/online-bank?kind={_kind}&shuffle=0&limit=50")
+              assert st_bank == 200, f"online bank {_kind} status={st_bank}"
+              bank_data = json.loads(body_bank)
+              assert bank_data.get("ok") is True, f"online bank {_kind} ok!=True: {bank_data!r}"
+              bank_items = bank_data.get("items") or []
+              assert len(bank_items) >= 20, f"online bank {_kind} expected >=20 items, got {len(bank_items)}"
+              for _bi in bank_items:
+                  _bu = str(_bi.get("url") or "")
+                  assert _bu.lower().endswith(".zip"), f"online bank {_kind} item missing .zip suffix: {_bi!r}"
+              bank_counts[_kind] = len(bank_items)
+              if _kind in ("full", "part_a") and bank_items:
+                  sample_dl_urls.append(str(bank_items[0].get("url") or ""))
+          ex_all_items = []
+          _ex_page = 1
+          while True:
+              st_exlist, _hdr_exlist, body_exlist = fetch(f"https://api.opencelst.cv/api/exercises?page={_ex_page}&page_size=60")
+              assert st_exlist == 200, f"exercises list page={_ex_page} status={st_exlist}"
+              exlist_data = json.loads(body_exlist)
+              assert exlist_data.get("ok") is True, f"exercises list page={_ex_page} ok!=True: {exlist_data!r}"
+              ex_all_items.extend(it for grp in (exlist_data.get("groups") or []) for it in (grp.get("items") or []))
+              if _ex_page >= int(exlist_data.get("totalPages") or 1):
+                  break
+              _ex_page += 1
+          ex_sec_counts = {s: sum(1 for it in ex_all_items if str(it.get("section") or "") == s) for s in ("all", "part_a", "part_b", "part_c")}
+          for _sec, _cnt in ex_sec_counts.items():
+              assert _cnt >= 20, f"exercises section={_sec} expected >=20 items, got {_cnt}"
+          stale_ci = [str(it.get("id") or "") for it in ex_all_items if str(it.get("id") or "").startswith("ci-verify-")]
+          stale_old = [str(it.get("id") or "") for it in ex_all_items if str(it.get("id") or "").startswith("online-2026-12-29-")]
+          assert not stale_ci, f"stale ci-verify-* items in /api/exercises: {stale_ci[:10]}"
+          assert not stale_old, f"stale online-2026-12-29-* items in /api/exercises: {stale_old[:10]}"
+          ex_r2_cnt = sum(1 for it in ex_all_items if str(it.get("storage") or "") == "r2")
+          ex_local_cnt = sum(1 for it in ex_all_items if str(it.get("storage") or "") == "local")
+          for _raw_u in sample_dl_urls:
+              _ex_url = _raw_u if _raw_u.startswith("http") else ("https://api.opencelst.cv" + _raw_u)
+              _st_ex, _hdr_ex, _body_ex = fetch(_ex_url)
+              assert _st_ex == 200 and _body_ex[:2] == b"PK", f"exercise download invalid: url={_ex_url} st={_st_ex} head={_body_ex[:8]!r}"
+          print(f"[online bank API OK] counts={bank_counts} exercises_sections={ex_sec_counts} r2={ex_r2_cnt} local={ex_local_cnt}")
+          auth_status = health_data.get("auth") or {}
+          print(f"[auth status] {json.dumps(auth_status, ensure_ascii=False)}")
+          assert auth_status.get("enabled") is True, f"auth not enabled: {auth_status!r}"
+          mr_status = auth_status.get("mail_rotation") or {}
+          mr_senders = mr_status.get("senders") or {}
+          assert mr_senders.get("noreply") == "noreply@opencelst.cv", f"bad noreply sender: {mr_senders!r}"
+          assert mr_senders.get("hello") == "hello@opencelst.cv", f"bad hello sender: {mr_senders!r}"
+          assert mr_senders.get("support") == "support@opencelst.cv", f"bad support sender: {mr_senders!r}"
+          assert mr_senders.get("reply_to") == "support@opencelst.cv", f"bad reply_to: {mr_senders!r}"
+          print(f"[mail three-mailbox OK] {json.dumps(mr_senders, ensure_ascii=False)}")
+          active_provs = mr_status.get("active_providers") or []
+          assert mr_status.get("routing_mode") == "priority", f"bad routing_mode: {mr_status!r}"
+          assert mr_status.get("primary_provider") == "brevo", f"bad primary_provider: {mr_status!r}"
+          assert active_provs[:3] == ["brevo", "resend", "smtp2go"], f"expected Brevo->Resend->SMTP2GO active order, got {active_provs!r}"
+          s2g_chan = (mr_status.get("channels") or {}).get("smtp2go") or {}
+          assert s2g_chan.get("configured") is True, f"smtp2go channel not configured: {s2g_chan!r}"
+          print(f"[mail 3-tier priority OK] active={active_provs} smtp2go_status={s2g_chan.get('status')}")
+          st_cfg, _hdr_cfg, body_cfg = fetch("https://api.opencelst.cv/api/auth/config")
+          assert st_cfg == 200, f"auth config status={st_cfg}"
+          cfg_data = json.loads(body_cfg)
+          assert cfg_data.get("ok") is True, f"auth config ok!=True: {cfg_data!r}"
+          assert cfg_data.get("graphic_captcha_enabled") is True, f"graphic_captcha_enabled!=True: {cfg_data!r}"
+          assert cfg_data.get("graphic_captcha_always_enabled") is True, f"graphic_captcha_always_enabled!=True: {cfg_data!r}"
+          png_magic = b"\x89PNG\r\n\x1a\n"
+          for cap_url in (
+              "https://api.opencelst.cv/api/auth/captcha?theme=light",
+              "https://api.opencelst.cv/api/auth/captcha?theme=dark",
+              "https://api.opencelst.cv/api/auth/captcha/?theme=light",
+          ):
+              st_cap, hdr_cap, body_cap = fetch(cap_url)
+              assert st_cap == 200, f"{cap_url} status={st_cap}"
+              assert has_nocache(hdr_cap), f"{cap_url} missing no-cache/no-store Cache-Control: {hdr_cap.get('cache-control', '')!r}"
+              cap_data = json.loads(body_cap)
+              assert cap_data.get("ok") is True, f"{cap_url} ok!=True"
+              assert str(cap_data.get("captcha_token") or "").strip(), f"{cap_url} empty captcha_token"
+              assert cap_data.get("length") == 4, f"{cap_url} unexpected length={cap_data.get('length')!r}"
+              assert str(cap_data.get("image_data_url") or "").startswith("data:image/png;base64,"), f"{cap_url} bad image_data_url"
+              raw_png = base64.b64decode(str(cap_data.get("image_b64") or ""))
+              assert raw_png[:8] == png_magic, f"{cap_url} invalid PNG magic"
+          print("[captcha API OK] /api/auth/config and /api/auth/captcha (light, dark, trailing-slash) returned 200 with valid PNG")
+          for protected_url in (
+              "https://api.opencelst.cv/api/auth/me",
+              "https://api.opencelst.cv/api/community/feedback",
+          ):
+              try:
+                  fetch(protected_url)
+                  raise AssertionError(f"Expected 401 from {protected_url}, got 200")
+              except urllib.error.HTTPError as he:
+                  assert he.code == 401, f"Expected 401 from {protected_url}, got {he.code}"
+          print("[auth gate API OK] /api/auth/me and /api/community/feedback both return 401 unauthenticated")
+          req_gen_unauth = urllib.request.Request(
+              "https://api.opencelst.cv/api/generate-paper/jobs",
+              data=b'{"difficulty":"standard","section":"part_a"}',
+              headers={"Content-Type": "application/json", "User-Agent": "OpenCELST-CI-Verify/1.0"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(req_gen_unauth, timeout=10)
+              raise AssertionError("Expected 401 from unauthenticated /api/generate-paper/jobs, got 200")
+          except urllib.error.HTTPError as he:
+              body_gen = he.read().decode("utf-8", errors="replace")
+              assert "get_current_user" not in body_gen, f"Stale get_current_user error: {body_gen!r}"
+              assert he.code == 401, f"Expected 401 from unauthenticated /api/generate-paper/jobs, got {he.code}: {body_gen!r}"
+          print("[ai-gen auth gate OK] POST /api/generate-paper/jobs returns 401 unauthenticated")
+          req_aure_up_unauth = urllib.request.Request(
+              "https://api.opencelst.cv/api/assistant/attachments/upload",
+              data=b"x",
+              headers={"Content-Type": "application/octet-stream", "User-Agent": "OpenCELST-CI-Verify/1.0"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(req_aure_up_unauth, timeout=10)
+              raise AssertionError("Expected 401 from unauthenticated /api/assistant/attachments/upload, got 200")
+          except urllib.error.HTTPError as he:
+              assert he.code == 401, f"Expected 401 from unauthenticated /api/assistant/attachments/upload, got {he.code}"
+          req_aure_get_unauth = urllib.request.Request(
+              "https://api.opencelst.cv/api/assistant/attachments/ast_00000000000000000000000000000000",
+              headers={"User-Agent": "OpenCELST-CI-Verify/1.0"},
+              method="GET",
+          )
+          try:
+              urllib.request.urlopen(req_aure_get_unauth, timeout=10)
+              raise AssertionError("Expected 401 from unauthenticated /api/assistant/attachments/<id>, got 200")
+          except urllib.error.HTTPError as he:
+              assert he.code == 401, f"Expected 401 from unauthenticated /api/assistant/attachments/<id>, got {he.code}"
+          print("[aure-att auth gate OK] upload & get return 401 unauthenticated")
+          comm = health_data.get("community") or {}
+          print(f"[community status] {json.dumps(comm, ensure_ascii=False)}")
+          if comm.get("feedback_auth_configured"):
+              fb_reason = str(comm.get("feedback_sync_reason") or "")
+              transient_fb_reasons = ("rate_limited", "status=429", "status=502", "status=503", "status=504")
+              if not comm.get("feedback_sync_ready") and fb_reason in transient_fb_reasons:
+                  print(f"[community warn] feedback_sync_ready=False due to transient GitHub status: {fb_reason}")
+              else:
+                  assert comm.get("feedback_sync_ready") is True, f"feedback_sync_ready not True: {comm!r}"
+              assert comm.get("feedback_pending_count") == 0, f"feedback_pending_count != 0: {comm!r}"
+              assert comm.get("feedback_webhook_configured") is True, f"feedback_webhook_configured not True: {comm!r}"
+
+          preview_tag_re = re.compile(r"(?:^|[-_.])(?:alpha|beta|rc|pre|preview|dev|canary|nightly|media)(?:[-_.\d]|$)", re.I)
+          rel_tags = {}
+          for rel_ch in ("stable", "preview"):
+              st_rel, _hdr_rel, body_rel = fetch(f"https://api.opencelst.cv/api/community/release?channel={rel_ch}")
+              assert st_rel == 200, f"release API {rel_ch} status={st_rel}"
+              rel_data = json.loads(body_rel)
+              assert rel_data.get("ok") is True, f"release API {rel_ch} ok!=True: {rel_data!r}"
+              rel_tag = str(rel_data.get("tag_name") or "").strip()
+              assert rel_tag, f"release API {rel_ch} empty tag_name"
+              if rel_ch == "stable":
+                  assert not preview_tag_re.search(rel_tag), f"stable tag looks like prerelease: {rel_tag!r}"
+              rel_assets = rel_data.get("assets") or {}
+              assert rel_assets, f"release API {rel_ch} empty assets"
+              for _rp, _ru in rel_assets.items():
+                  assert "github.com/" not in str(_ru), f"release API {rel_ch}/{_rp} expected mirror URL, got {_ru!r}"
+              rel_tags[rel_ch] = rel_tag
+          rel_mirror_health = comm.get("release_mirror")
+          if isinstance(rel_mirror_health, dict) and isinstance(rel_mirror_health.get("disk_tags"), list):
+              allowed_disk_tags = {rel_tags["stable"], rel_tags["preview"]}
+              disk_tags = [str(t) for t in rel_mirror_health.get("disk_tags") or []]
+              extra_tags = [t for t in disk_tags if t not in allowed_disk_tags]
+              assert not extra_tags, f"release mirror disk_tags has stale tags: {extra_tags} (allowed={sorted(allowed_disk_tags)})"
+          print(f"[release mirror API OK] stable={rel_tags['stable']} preview={rel_tags['preview']}")
+
+          st, _hdr, body = fetch("https://app.opencelst.cv/version.json")
+          assert st == 200, f"app version.json status={st}"
+          actual = str(json.loads(body).get("build_number", ""))
+          assert actual == expected, f"app version.json build_number={actual}, expected={expected}"
+
+          st, _hdr, body = fetch("https://app.opencelst.cv/papers/index.json")
+          assert st == 200, f"app papers/index.json status={st}"
+          papers_idx = json.loads(body)
+          assert len(papers_idx) == 48, f"expected 48 papers in index.json, got {len(papers_idx)}"
+          assert papers_idx[0].get("id") == "2026-A", f"expected first paper 2026-A, got {papers_idx[0].get('id')}"
+
+          for media_url, expected_ctype in (
+              ("https://api.opencelst.cv/media/papers/2026-A/partA.mp4", "video/mp4"),
+              ("https://app.opencelst.cv/media/papers/2026-A/partA.mp4", "video/mp4"),
+              ("https://api.opencelst.cv/media/papers/2026-A/partB.m4a", "audio/"),
+              ("https://api.opencelst.cv/media/papers/2018-E/partA.mp4", "video/mp4"),
+          ):
+              media_req = urllib.request.Request(
+                  media_url,
+                  headers={"User-Agent": "OpenCELST-CI-Verify/1.0", "Range": "bytes=0-1023"},
+              )
+              with urllib.request.urlopen(media_req, timeout=10) as media_resp:
+                  assert media_resp.status == 206, f"expected 206 for {media_url}, got {media_resp.status}"
+                  ctype = media_resp.headers.get("Content-Type", "")
+                  assert expected_ctype in ctype, f"{media_url} unexpected Content-Type: {ctype}"
+                  assert len(media_resp.read()) == 1024, f"{media_url} short Range body"
+
+          index_url = "https://app.opencelst.cv/index.html"
+          st, hdr, body = fetch(index_url)
+          assert st == 200, f"{index_url} status={st}"
+          cc = hdr.get("cache-control", "").lower()
+          assert has_nocache(hdr), f"{index_url} missing no-cache/no-store Cache-Control: {cc!r}"
+          text = body.decode("utf-8", errors="replace")
+          for marker in ("viewport-fit=cover", "oc-shell-theme", "oc-theme-init", "#000000"):
+              assert marker in text, f"{index_url} missing marker: {marker}"
+
+          sw_url = "https://app.opencelst.cv/flutter_service_worker.js"
+          st, hdr, _body = fetch(sw_url)
+          assert st == 200, f"{sw_url} status={st}"
+          if not has_nocache(hdr):
+              cf_status = hdr.get("cf-cache-status", "").upper()
+              if cf_status == "HIT":
+                  print(
+                      f"[warn] {sw_url} returned stale Cloudflare edge HIT "
+                      f"(cf-ray={hdr.get('cf-ray', '')}, age={hdr.get('age', '')}, "
+                      f"last-modified={hdr.get('last-modified', '')}, "
+                      f"cache-control={hdr.get('cache-control', '')!r}); "
+                      "verifying origin via cache-busted request"
+                  )
+                  probe_url = f"{sw_url}?_verify={expected}-{int(time.time())}"
+                  st2, hdr2, _body2 = fetch(probe_url)
+                  assert st2 == 200, f"{probe_url} status={st2}"
+                  cf_status2 = hdr2.get("cf-cache-status", "").upper()
+                  assert cf_status2 != "HIT", f"{probe_url} unexpectedly returned cf-cache-status=HIT"
+                  assert has_nocache(hdr2), (
+                      f"{probe_url} missing no-cache/no-store Cache-Control: "
+                      f"{hdr2.get('cache-control', '')!r} (cf-cache-status={cf_status2!r})"
+                  )
+                  print(
+                      f"[origin verify OK] {probe_url} cf-cache-status={cf_status2 or 'n/a'} "
+                      f"Cache-Control={hdr2.get('cache-control', '')!r}"
+                  )
+              else:
+                  raise AssertionError(
+                      f"{sw_url} missing no-cache/no-store Cache-Control: "
+                      f"{hdr.get('cache-control', '')!r} (cf-cache-status={cf_status!r})"
+                  )
+
+          for url in (
+              "https://opencelst.cv/",
+              "https://opencelst.cv/download",
+              "https://opencelst.cv/changelog",
+              "https://opencelst.cv/license",
+              "https://app.opencelst.cv/login",
+              "https://app.opencelst.cv/signup",
+              "https://app.opencelst.cv/issue",
+          ):
+              st, hdr, body = fetch(url)
+              assert st == 200, f"{url} status={st}"
+              assert has_nocache(hdr), f"{url} missing no-cache/no-store Cache-Control: {hdr.get('cache-control', '')!r}"
+              text_u = body.decode("utf-8", errors="replace")
+              if url == "https://opencelst.cv/":
+                  m_res = re.search(r'<div class="m-res">(.*?)</div>', text_u, re.S)
+                  assert m_res, "https://opencelst.cv/ missing .m-res menu block"
+                  res_html = m_res.group(1)
+                  assert 'href="https://opencelst.cv/license">MIT 许可证</a>' in res_html, "missing opencelst.cv/license link in .m-res"
+                  assert 'href="https://opencelst.cv/changelog">更新日志</a>' in res_html, "missing opencelst.cv/changelog link in .m-res"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/"
+                  assert 'href="https://github.com/Yuan0-o/OpenCELST" target="_blank" rel="noopener">GitHub 仓库</a>' in res_html, "missing GitHub repo link in .m-res"
+                  assert "<svg" not in res_html.lower(), "unexpected arrow <svg> remaining in .m-res"
+                  assert res_html.index("MIT 许可证") < res_html.index("GitHub 仓库"), "MIT 许可证 must appear before GitHub 仓库"
+                  assert 'href="https://opencelst.cv/download' in text_u, "missing opencelst.cv/download link"
+              elif url == "https://opencelst.cv/download":
+                  assert "OpenCELST" in text_u, "opencelst.cv/download missing OpenCELST"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/download"
+              elif url == "https://opencelst.cv/changelog":
+                  assert "更新日志" in text_u, "opencelst.cv/changelog missing 更新日志"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/changelog"
+              elif url == "https://opencelst.cv/license":
+                  assert "MIT License" in text_u, "opencelst.cv/license missing MIT License"
+                  assert 'app.opencelst.cv/issue' not in text_u, "unexpected app.opencelst.cv/issue link on opencelst.cv/license"
+              elif url == "https://app.opencelst.cv/login":
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+                  assert "app.opencelst.cv/signup" in text_u, "app.opencelst.cv/login missing signup link"
+                  assert 'id="loginChecking"' in text_u, "app.opencelst.cv/login missing loginChecking state"
+                  assert 'id="loginForm" novalidate hidden' in text_u, "app.opencelst.cv/login loginForm must start hidden"
+                  assert "[hidden]{display:none !important}" in text_u, "app.opencelst.cv/login missing [hidden] CSS guard"
+              elif url == "https://app.opencelst.cv/signup":
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+                  assert "app.opencelst.cv/login" in text_u, "app.opencelst.cv/signup missing login link"
+              elif url == "https://app.opencelst.cv/issue":
+                  assert "no-store" in hdr.get("cache-control", "").lower(), f"{url} missing no-store: {hdr.get('cache-control')!r}"
+                  assert "app.opencelst.cv/login" in text_u, "app.opencelst.cv/issue missing redirect to login"
+                  assert 'id="lookup"' not in text_u, "app.opencelst.cv/issue must not expose legacy lookup form"
+
+          st_ex, hdr_ex, body_ex = fetch_no_redirect("https://exercise.opencelst.cv/")
+          assert st_ex == 200, f"https://exercise.opencelst.cv/ expected 200 (not redirect), got {st_ex} (loc={hdr_ex.get('location')!r})"
+          assert has_nocache(hdr_ex), f"https://exercise.opencelst.cv/ missing no-cache/no-store Cache-Control: {hdr_ex.get('cache-control', '')!r}"
+          text_ex = body_ex.decode("utf-8", errors="replace")
+          assert "试题资源" in text_ex, "https://exercise.opencelst.cv/ missing 试题资源"
+          print("[exercise site OK] https://exercise.opencelst.cv/ returned 200 with no-cache headers")
+
+          legacy_checks = (
+              ("https://changelog.opencelst.cv/", "https://opencelst.cv/changelog", True),
+              ("https://license.opencelst.cv/", "https://opencelst.cv/license", True),
+              ("https://issue.opencelst.cv/?ticket=OC-TEST1234", "https://app.opencelst.cv/issue?ticket=OC-TEST1234", True),
+              ("https://login.opencelst.cv/", "https://app.opencelst.cv/login", False),
+              ("https://signup.opencelst.cv/", "https://app.opencelst.cv/signup", False),
+          )
+          for src_url, expected_loc, required in legacy_checks:
+              host = urllib.parse.urlparse(src_url).hostname or ""
+              try:
+                  socket.getaddrinfo(host, 443)
+              except socket.gaierror:
+                  if required:
+                      raise AssertionError(f"DNS lookup failed for required legacy host {host}")
+                  print(f"[warn] {host} DNS not configured; skipping redirect probe")
+                  continue
+              try:
+                  st, hdr, _body = fetch_no_redirect(src_url)
+              except Exception as exc:
+                  if not required:
+                      print(f"[warn] {host} TLS/HTTP probe failed ({type(exc).__name__}); skipping optional legacy redirect probe")
+                      continue
+                  raise
+              if st == 200 and hdr.get("cf-cache-status", "").upper() == "HIT":
+                  sep = "&" if "?" in src_url else "?"
+                  bust = f"_verify={expected}-{int(time.time())}"
+                  probe_url = f"{src_url}{sep}{bust}"
+                  st, hdr, _body = fetch_no_redirect(probe_url)
+                  expected_loc = f"{expected_loc}{sep}{bust}"
+              assert st == 301, f"expected 301 from {src_url}, got {st} (loc={hdr.get('location')!r})"
+              loc = hdr.get("location", "")
+              assert loc == expected_loc, f"unexpected Location for {src_url}: got {loc!r}, expected {expected_loc!r}"
+          try:
+              fetch("https://app.opencelst.cv/main.dart.js.map")
+              raise AssertionError("Expected 404 for /main.dart.js.map")
+          except urllib.error.HTTPError as he:
+              assert he.code == 404, f"Expected 404 for /main.dart.js.map, got {he.code}"
+          print(f"[anti-re OK] /main.dart.js.map returned 404")
+          print(f"[live verify OK] build_number={expected}, api healthy, no-cache headers active, all 7 canonical pages 200, legacy 301 redirects verified")
+          PY
+            then
+              ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "ERROR: Live verification failed after 6 attempts." >&2
+            exit 1
+          fi

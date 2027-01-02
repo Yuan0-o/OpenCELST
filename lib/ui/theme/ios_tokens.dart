@@ -30,9 +30,9 @@ class IosColors {
   static const Color logoBadgeDarkStart = Color(0xFF04132C);
   static const Color logoBadgeDarkMid = Color(0xFF092A5E);
   static const Color logoBadgeDarkEnd = Color(0xFF0E4D8A);
-  static const Color logoBadgeLightStart = Color(0xFF071F48);
-  static const Color logoBadgeLightMid = Color(0xFF0D3B7A);
-  static const Color logoBadgeLightEnd = Color(0xFF145FA3);
+  static const Color logoBadgeLightStart = Color(0xFFF7FBFF);
+  static const Color logoBadgeLightMid = Color(0xFFE6F2FF);
+  static const Color logoBadgeLightEnd = Color(0xFFD0E7FF);
   static const Color logoBadgeGlowCyan = Color(0xFF56CCF2);
   static const Color logoBadgeGlowRim = Color(0xFF8FD3FF);
   static const Color logoBadgeShadowDeep = Color(0xFF062552);

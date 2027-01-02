@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2022-C/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 64.69,
-    "recStartSec": 64.69,
-    "recEndSec": 127.6,
+    "listenEndSec": 60.99,
+    "recStartSec": 65.79,
+    "recEndSec": 126.9,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 64.69,
-      "recStartSec": 64.69,
-      "recEndSec": 127.6
+      "listenEndSec": 60.99,
+      "recStartSec": 65.79,
+      "recEndSec": 126.9
     },
     "text": "Dickens was born into a comfortable middle class family and as a child he loved books and reading. But in 1823, his father got into debt. The family were locked up in Marshalsea prison, and 12-year-old Charles was sent out to work. He found himself in a blacking factory by the river Thames, putting labels on bottles of shoe polish. Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society. He wrote about what he saw: the huge houses of the rich and the terrible conditions that the poor lived in.",
     "highlightSentence": "Dickens never forgot these experiences and through his novels he showed the dark side of 19th century society.",
     "speakerHint": "原真题视频 · 99 词",
     "prepareSec": 60,
-    "recordSec": 63,
+    "recordSec": 61,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 127600,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 64690,
-        "recordStartMs": 64690,
-        "recordEndMs": 127600
+        "listenEndMs": 60990,
+        "recordStartMs": 65790,
+        "recordEndMs": 126900
       }
     }
   },

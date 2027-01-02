@@ -1,0 +1,340 @@
+name: Step 4 · Build Windows EXE & Portable
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  build-windows-exe:
+    name: 4. Build Windows EXE
+    runs-on: windows-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-windows-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch external binary resources (OpenCELST-resources)
+        shell: pwsh
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: |
+          if (Get-Command python -ErrorAction SilentlyContinue) {
+            python tools/fetch_resources.py --groups app
+          } else {
+            py -3 tools/fetch_resources.py --groups app
+          }
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Windows platform files
+        shell: pwsh
+        run: |
+          flutter create --platforms=windows --org cv.opencelst --project-name opencelst .
+          Remove-Item -ErrorAction SilentlyContinue test/widget_test.dart
+          Copy-Item -Force "assets\brand\app_icon.ico" "windows\runner\resources\app_icon.ico"
+          if (Get-Command python -ErrorAction SilentlyContinue) {
+            python tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          } else {
+            py -3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          }
+          if ($LASTEXITCODE -ne 0) { throw "configure_app_id.py failed with exit code $LASTEXITCODE" }
+      - run: flutter pub get
+      - name: Build Windows Release EXE
+        run: |
+          flutter build windows --release `
+            --obfuscate `
+            --split-debug-info=build/symbols/windows `
+            --build-name="${{ steps.meta.outputs.app_version }}" `
+            --build-number="${{ steps.meta.outputs.build_number }}" `
+            --dart-define=APP_VERSION="${{ steps.meta.outputs.app_version }}" `
+            --dart-define=APP_BUILD_NUMBER="${{ steps.meta.outputs.build_number }}" `
+            --dart-define=APP_RELEASE_CHANNEL="${{ steps.meta.outputs.channel }}" `
+            --dart-define=APP_BUILD_ID="${{ steps.meta.outputs.build_id }}" `
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" `
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+      - name: Build single-file Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            foreach ($p in @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )) {
+              if ($p -and (Test-Path $p)) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            foreach ($p in @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )) {
+              if ($p -and (Test-Path $p)) { $iscc = $p; break }
+            }
+          }
+          if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
+          New-Item -ItemType Directory -Force -Path build/windows/installer | Out-Null
+          $src = (Resolve-Path "build/windows/x64/runner/Release").Path
+          Get-ChildItem -Path $src -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue | Remove-Item -Force
+          $leftPdb = @(Get-ChildItem -Path $src -Recurse -Filter "*.pdb" -ErrorAction SilentlyContinue)
+          if ($leftPdb.Count -gt 0) { throw "PDB files still present in Windows release dir: $($leftPdb.FullName -join ', ')" }
+          $out = (Resolve-Path "build/windows/installer").Path
+          & $iscc "/DSourceDir=$src" "/DOutputDir=$out" "/DAppVersion=${{ steps.meta.outputs.app_version }}" "/DAppNumericVersion=${{ steps.meta.outputs.numeric_version }}" "/DBuildNumber=${{ steps.meta.outputs.build_number }}" "tools\OpenCELST.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
+          Get-Item "build/windows/installer/OpenCELST-Setup-x64.exe" | Select-Object Name, Length
+      - name: Verify Windows PE version & real silent overwrite upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $buildNum = [int]$env:BUILD_NUMBER
+          $appVer = "${{ steps.meta.outputs.app_version }}"
+          $numVer = "${{ steps.meta.outputs.numeric_version }}"
+          $prevTag = "${{ steps.meta.outputs.prev_release_tag }}"
+          $parts = $numVer.Split('.')
+          $expMajor = [int]$parts[0]
+          $expMinor = [int]$parts[1]
+          $expPatch = [int]$parts[2]
+          $exePath = (Resolve-Path "build/windows/x64/runner/Release/opencelst.exe").Path
+          $setupPath = (Resolve-Path "build/windows/installer/OpenCELST-Setup-x64.exe").Path
+
+          $exeVi = (Get-Item $exePath).VersionInfo
+          Write-Host "opencelst.exe PE version: $($exeVi.FileMajorPart).$($exeVi.FileMinorPart).$($exeVi.FileBuildPart).$($exeVi.FilePrivatePart) (ProductVersion='$($exeVi.ProductVersion)')"
+          if ($exeVi.FileMajorPart -ne $expMajor -or $exeVi.FileMinorPart -ne $expMinor -or $exeVi.FileBuildPart -ne $expPatch -or $exeVi.FilePrivatePart -ne $buildNum) {
+            throw "Unexpected opencelst.exe PE version: $($exeVi.FileVersion), expected $numVer.$buildNum"
+          }
+
+          $setupVi = (Get-Item $setupPath).VersionInfo
+          Write-Host "Setup PE version: $($setupVi.FileMajorPart).$($setupVi.FileMinorPart).$($setupVi.FileBuildPart).$($setupVi.FilePrivatePart) (ProductVersion='$($setupVi.ProductVersion)')"
+          if ($setupVi.FileMajorPart -ne $expMajor -or $setupVi.FileMinorPart -ne $expMinor -or $setupVi.FileBuildPart -ne $expPatch -or $setupVi.FilePrivatePart -ne $buildNum) {
+            throw "Unexpected Setup PE version: $($setupVi.FileVersion), expected $numVer.$buildNum"
+          }
+          if ($setupVi.ProductVersion.Trim() -ne $appVer) {
+            throw "Unexpected Setup ProductVersion: '$($setupVi.ProductVersion)', expected '$appVer'"
+          }
+
+          $prevDir = Join-Path $env:RUNNER_TEMP "opencelst-prev-win"
+          $testDir = Join-Path $env:RUNNER_TEMP "opencelst-upgrade-test"
+          $sentinelDir = Join-Path $env:APPDATA "cv.opencelst\opencelst"
+          $sentinelFile = Join-Path $sentinelDir "upgrade_sentinel.txt"
+          New-Item -ItemType Directory -Force -Path $prevDir | Out-Null
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $testDir
+
+          $prevSetup = Join-Path $prevDir "OpenCELST-Setup-x64.exe"
+          if (-not [string]::IsNullOrWhiteSpace($prevTag)) {
+            gh release download $prevTag --repo "${{ github.repository }}" --pattern "OpenCELST-Setup-x64.exe" -D $prevDir --clobber 2>$null
+          }
+          if (-not (Test-Path $prevSetup)) {
+            Write-Host "Previous Windows installer not found (prev_release_tag='$prevTag'); compiling baseline /DBuildNumber=1 installer."
+            $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+            if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+            $src = (Resolve-Path "build/windows/x64/runner/Release").Path
+            & $iscc "/DSourceDir=$src" "/DOutputDir=$prevDir" "/DAppVersion=$appVer" "/DAppNumericVersion=$numVer" "/DBuildNumber=1" "tools\OpenCELST.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Baseline Inno Setup compilation failed" }
+          }
+
+          $regKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7D4E5A9B-3C21-4F8A-9B0E-6F4A2D1C8E3F}_is1"
+          try {
+            $p1 = Start-Process -FilePath $prevSetup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=`"$testDir`"" -Wait -PassThru
+            if ($p1.ExitCode -ne 0) { throw "Previous installer failed with exit code $($p1.ExitCode)" }
+            if (-not (Test-Path $regKey)) { throw "Missing Uninstall registry key after initial install: $regKey" }
+            $oldReg = Get-ItemProperty $regKey
+            if ([string]::IsNullOrWhiteSpace($oldReg.DisplayVersion)) { throw "Initial DisplayVersion is empty" }
+
+            $installedExe = Join-Path $testDir "opencelst.exe"
+            $oldBuild = (Get-Item $installedExe).VersionInfo.FilePrivatePart
+            Write-Host "Baseline installed at $testDir (FilePrivatePart=$oldBuild, DisplayVersion=$($oldReg.DisplayVersion))"
+
+            New-Item -ItemType Directory -Force -Path $sentinelDir | Out-Null
+            Set-Content -Path $sentinelFile -Value "preserve-me" -NoNewline -Encoding UTF8
+
+            # Overwrite upgrade WITHOUT /DIR= and WITHOUT uninstalling
+            $p2 = Start-Process -FilePath $setupPath -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait -PassThru
+            if ($p2.ExitCode -ne 0) { throw "Upgrade installer failed with exit code $($p2.ExitCode)" }
+
+            $newInstalledVi = (Get-Item $installedExe).VersionInfo
+            Write-Host "After upgrade at $testDir (FilePrivatePart=$($newInstalledVi.FilePrivatePart))"
+            if ($newInstalledVi.FilePrivatePart -ne $buildNum) {
+              throw "Upgrade did not update opencelst.exe! Expected FilePrivatePart=$buildNum, got $($newInstalledVi.FilePrivatePart)"
+            }
+            if ($buildNum -lt $oldBuild -and $oldBuild -ne 0) {
+              throw "Build number did not increase across upgrade: $oldBuild -> $buildNum"
+            }
+
+            $entries = @(Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -eq "OpenCELST" })
+            if ($entries.Count -ne 1) {
+              throw "Expected exactly 1 OpenCELST Uninstall entry after overwrite upgrade, found $($entries.Count)"
+            }
+            if ($entries[0].DisplayVersion -ne $appVer) {
+              throw "Post-upgrade DisplayVersion mismatch: $($entries[0].DisplayVersion)"
+            }
+            $regLoc = ($entries[0].InstallLocation).TrimEnd('\')
+            if ($regLoc -ne $testDir.TrimEnd('\')) {
+              throw "Post-upgrade InstallLocation mismatch: '$regLoc' vs '$testDir'"
+            }
+
+            $sentinelAfter = Get-Content -Path $sentinelFile -Raw -Encoding UTF8
+            if ($sentinelAfter -ne "preserve-me") {
+              throw "User data sentinel was corrupted or deleted across upgrade: '$sentinelAfter'"
+            }
+            Write-Host "[windows upgrade OK] AppId={7D4E5A9B-3C21-4F8A-9B0E-6F4A2D1C8E3F} DisplayVersion=$appVer FilePrivatePart $oldBuild -> $buildNum (single registry entry, sentinel intact)"
+          } finally {
+            $unins = Join-Path $testDir "unins000.exe"
+            if (Test-Path $unins) {
+              Start-Process -FilePath $unins -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait | Out-Null
+            }
+            Remove-Item -Force -ErrorAction SilentlyContinue $sentinelFile
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $prevDir, $testDir
+          }
+      - name: Build single-file Windows Portable EXE (USB-ready)
+        shell: pwsh
+        run: |
+          if (Get-Command makensis -ErrorAction SilentlyContinue) {
+            python tools/build_windows_portable.py `
+              --release-dir build/windows/x64/runner/Release `
+              --out build/windows/installer/OpenCELST-Portable-x64.exe `
+              --tag "${{ steps.meta.outputs.build_number }}"
+          } else {
+            Write-Host "makensis not found; skipping portable EXE"
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenCELST-Windows-Installer
+          path: build/windows/installer/OpenCELST-*.exe

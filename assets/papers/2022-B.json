@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2022-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 63.59,
-    "recStartSec": 63.59,
-    "recEndSec": 125.03,
+    "listenStartSec": 0.3,
+    "listenEndSec": 59.89,
+    "recStartSec": 64.69,
+    "recEndSec": 124.33,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 63.59,
-      "recStartSec": 63.59,
-      "recEndSec": 125.03
+      "listenStartSec": 0.3,
+      "listenEndSec": 59.89,
+      "recStartSec": 64.69,
+      "recEndSec": 124.33
     },
     "text": "A week has passed. The elephants are still searching for water. They've survived so far by draining the last drops from dried-up water holes. The oldest member of the herd must lead them to water soon. With a mental map formed over decades, she's brought the family to an ancient seep. It's a hidden lifeline in times of drought. The elephants can smell the water through the earth, and they know that to get to it, they must dig. For the adults, it's easy. But for calves, it's more of a challenge. They won't have tusks to dig with until they're two years old.",
     "highlightSentence": "The elephants can smell the water through the earth, and they know that to get to it, they must dig.",
     "speakerHint": "原真题视频 · 111 词",
     "prepareSec": 60,
-    "recordSec": 61,
+    "recordSec": 60,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2022-B_partA",
       "durationMs": 125030,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 63590,
-        "recordStartMs": 63590,
-        "recordEndMs": 125030
+        "listenStartMs": 300,
+        "listenEndMs": 59890,
+        "recordStartMs": 64690,
+        "recordEndMs": 124330
       }
     }
   },

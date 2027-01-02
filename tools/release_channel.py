@@ -45,6 +45,46 @@ def format_build_id(*, is_preview: bool, now: datetime | None = None) -> str:
     return f"{prefix}{dt.strftime('%Y%m%d%H%M%S')}"
 
 
+def next_patch_version(base_version: str) -> str:
+    """Increment X.Y.Z by +0.0.1 with base-10 carry (1.0.9 -> 1.1.0, 1.9.9 -> 2.0.0)."""
+    m = SEMVER_RE.match((base_version or "").strip())
+    if not m:
+        raise ValueError(f"Invalid semantic version for increment: {base_version!r}")
+    major, minor, patch = (int(x) for x in m.group(1).split("."))
+    patch += 1
+    if patch >= 10:
+        patch = 0
+        minor += 1
+    if minor >= 10:
+        minor = 0
+        major += 1
+    return f"{major}.{minor}.{patch}"
+
+
+def read_repo_base_version(repo_root: Path) -> str:
+    """Read base stable version from latest `vX.Y.Z` git tag, falling back to `pubspec.yaml`."""
+    import subprocess
+
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(repo_root), "tag", "--list", "v*.*.*", "--sort=-v:refname"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        for line in out.splitlines():
+            m = re.fullmatch(r"v(\d+\.\d+\.\d+)", line.strip())
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    pub = repo_root / "pubspec.yaml"
+    if pub.is_file():
+        m = re.search(r"^version:\s*(\d+\.\d+\.\d+)", pub.read_text(encoding="utf-8"), re.M)
+        if m:
+            return m.group(1)
+    return DEFAULT_VERSION
+
+
 def resolve_release_target(
     version: str = "",
     channel: str = "",
@@ -52,6 +92,8 @@ def resolve_release_target(
     event_name: str = "",
     ref: str = "",
     build_id: str = "",
+    auto_next_from_repo: bool = False,
+    repo_root: Path | None = None,
     now: datetime | None = None,
 ) -> dict[str, object]:
     """Return normalized release metadata for CI builds and GitHub Releases."""
@@ -65,11 +107,17 @@ def resolve_release_target(
         raw_ver = ref_str[len("refs/tags/"):].strip() or DEFAULT_VERSION
         raw_ch = "stable"
     elif ev == "push" and not explicit_ch:
-        raw_ver = (version or "").strip() or DEFAULT_VERSION
+        raw_ver = (version or "").strip()
         raw_ch = "preview"
     else:
-        raw_ver = (version or "").strip() or DEFAULT_VERSION
+        raw_ver = (version or "").strip()
         raw_ch = explicit_ch or DEFAULT_CHANNEL
+
+    if not raw_ver and raw_ch == "preview" and auto_next_from_repo:
+        base = read_repo_base_version(repo_root or Path.cwd())
+        raw_ver = f"{next_patch_version(base)}-alpha"
+    elif not raw_ver:
+        raw_ver = DEFAULT_VERSION
 
     if raw_ch not in ("stable", "preview"):
         raise ValueError(f"Unsupported release channel: {channel!r} (expected 'stable' or 'preview')")
@@ -152,6 +200,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--event-name", default="", help="GitHub Actions event name (e.g. push, workflow_dispatch)")
     ap.add_argument("--ref", default="", help="GitHub Actions git ref (e.g. refs/heads/main, refs/tags/v1.0.0)")
     ap.add_argument("--build-id", default="", help="Optional explicit P/R UTC Build-ID override")
+    ap.add_argument(
+        "--auto-next-from-repo",
+        action="store_true",
+        help="When version is omitted on preview/alpha, auto-compute latest_stable + 0.0.1 (base-10 carry)",
+    )
+    ap.add_argument("--repo-root", default="", help="Optional repo root for --auto-next-from-repo")
     ap.add_argument("--github-output", default=None, help="Optional path to append GITHUB_OUTPUT key=value pairs")
     return ap.parse_args(argv)
 
@@ -164,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         event_name=args.event_name,
         ref=args.ref,
         build_id=args.build_id,
+        auto_next_from_repo=bool(args.auto_next_from_repo),
+        repo_root=Path(args.repo_root) if args.repo_root else None,
     )
     if args.github_output:
         write_github_output(Path(args.github_output), target)

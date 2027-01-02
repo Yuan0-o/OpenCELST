@@ -1752,6 +1752,10 @@ void main() {
           tester.getSize(nav).width,
           closeTo(DesktopSidebarNav.expandedWidth, 0.5),
         );
+        final navRect = tester.getRect(nav);
+        final toggleRect =
+            tester.getRect(find.byKey(DesktopSidebarNav.toggleButtonKey));
+        expect(toggleRect.center.dx, greaterThan(navRect.center.dx));
       }
       for (final label in const ['首页', '历史成绩', 'Aure', '账号']) {
         expect(
@@ -3566,7 +3570,7 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull, reason: 'history-${spec.label}');
       expect(find.text('成绩趋势曲线'), findsOneWidget);
-      expect(find.text('成绩分布饼图'), findsOneWidget);
+      expect(find.text('分布饼图'), findsOneWidget);
       expect(find.text('板块能力诊断'), findsOneWidget);
 
       await tester.pumpWidget(

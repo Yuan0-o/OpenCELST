@@ -1,0 +1,223 @@
+name: Step 6a · Build iOS IPA
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  build-ios:
+    name: 6a. Build iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ci-ios-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: python3 tools/fetch_resources.py --groups app
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Cache CocoaPods
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            cocoapods-ios-${{ runner.os }}-${{ runner.arch }}-
+      - name: Generate iOS platform files, Bundle ID, entitlements & brand icons
+        run: |
+          flutter create --platforms=ios --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms ios --verify
+      - run: flutter pub get
+      - name: Ensure Podfile targets iOS 13.0
+        run: |
+          flutter build ios --config-only --release --no-codesign \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}"
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          grep -nE "platform :ios|IPHONEOS_DEPLOYMENT_TARGET" ios/Podfile || true
+      - name: Build iOS Release (--no-codesign)
+        run: |
+          flutter build ios --release --no-codesign \
+            --obfuscate \
+            --split-debug-info=build/symbols/ios \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ steps.meta.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ steps.meta.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ steps.meta.outputs.build_id }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+      - name: Package & verify OpenCELST-iOS-unsigned.ipa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rm -rf build/ios/ipa /tmp/prev-ios
+          mkdir -p build/ios/ipa/Payload /tmp/prev-ios
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+          find build/ios/ipa/Payload/Runner.app -name "*.dSYM" -prune -exec rm -rf {} +
+          DSYM_COUNT=$(find build/ios/ipa/Payload/Runner.app -name "*.dSYM" | wc -l | tr -d ' ')
+          if [ "$DSYM_COUNT" != "0" ]; then echo "ERROR: Found .dSYM inside Runner.app"; exit 1; fi
+          (cd build/ios/ipa && zip -r -y OpenCELST-iOS-unsigned.ipa Payload >/dev/null)
+          ls -lh build/ios/ipa/OpenCELST-iOS-unsigned.ipa
+          PREV_ARGS=()
+          PREV_TAG="${{ steps.meta.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "OpenCELST-iOS-unsigned.ipa" -D /tmp/prev-ios --clobber || true
+          fi
+          if [ -f /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa ]; then
+            PREV_ARGS=(--prev-ipa /tmp/prev-ios/OpenCELST-iOS-unsigned.ipa)
+          fi
+          python3 tools/verify_upgrade_compat.py ios \
+            --ipa build/ios/ipa/OpenCELST-iOS-unsigned.ipa \
+            ${PREV_ARGS[@]+"${PREV_ARGS[@]}"} \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ steps.meta.outputs.app_version }}" \
+            --expected-build-number "${{ steps.meta.outputs.build_number }}"
+          rm -rf /tmp/prev-ios
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenCELST-iOS-IPA
+          path: build/ios/ipa/OpenCELST-iOS-unsigned.ipa

@@ -272,9 +272,11 @@ void main() {
 
     expect(find.text('12'), findsOneWidget);
     expect(find.textContaining('2027'), findsWidgets);
-    expect(find.textContaining('除特殊说明外，会员天数可自动叠加'), findsOneWidget);
+    expect(find.textContaining('除特别说明外，会员天数可自动叠加'), findsOneWidget);
+    expect(find.text('致每一位备考的前行者'), findsOneWidget);
+    expect(find.text('祝备考顺利，开口从容。'), findsOneWidget);
     expect(find.text('Evander Y. Zhao & Kevin Lin'), findsOneWidget);
-    expect(find.text('OpenCELST 创始人'), findsOneWidget);
+    expect(find.text('OpenCELST 创始人'), findsNothing);
     expect(find.text('support@opencelst.cv'), findsOneWidget);
     expect(find.textContaining('13417147621'), findsOneWidget);
     expect(find.textContaining('13417093336'), findsOneWidget);
@@ -1730,13 +1732,13 @@ void main() {
                 'version': 10,
                 'headline': 'OpenCELST Premium',
                 'expired_subtitle': '原权益已到期，欢迎继续同行',
-                'letter_title': '致每一位并肩前行的备考者',
+                'letter_title': '致每一位备考的前行者',
                 'letter_paragraphs': [
-                  'OpenCELST 由开发者持续打磨与维护。',
-                  '欢迎按需选择套餐，或继续安心免费练习。',
+                  '做 OpenCELST，是出于一个简单的想法。',
+                  '祝备考顺利，开口从容。',
                 ],
                 'letter_signature': 'Evander Y. Zhao & Kevin Lin',
-                'letter_role': 'OpenCELST 创始人',
+                'letter_role': '',
                 'redeem_notice': '',
                 'selection_mode': spec.selectionMode,
                 'selection_action': 'redeem',
@@ -1791,7 +1793,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('致每一位并肩前行的备考者'), findsOneWidget);
+      expect(find.text('致每一位备考的前行者'), findsOneWidget);
       expect(find.byKey(const ValueKey('pro-letter-card')), findsOneWidget);
 
       final letterRect =

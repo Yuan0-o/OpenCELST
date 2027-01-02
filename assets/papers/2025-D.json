@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2025-D/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 67.48,
-    "recStartSec": 67.48,
-    "recEndSec": 134.2,
+    "listenEndSec": 63.98,
+    "recStartSec": 67.68,
+    "recEndSec": 131.2,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 67.48,
-      "recStartSec": 67.48,
-      "recEndSec": 134.2
+      "listenEndSec": 63.98,
+      "recStartSec": 67.68,
+      "recEndSec": 131.2
     },
     "text": "The Earth is bathed in a flood of energy from the sun. A tiny part of that energy is the sunlight we see. All light, and therefore all color, carries energy. This is a star that's glowing red. This color tells us its temperature is about 3,000 degrees Celsius. From this, we know we're looking at an aging star coming to the end of its life. And this is a star that's glowing blue. This color indicates a temperature of nearly 10,000 degrees. So we know it's a younger and hotter star. So color isn't just energy. It's also information.",
     "highlightSentence": "From this, we know we're looking at an aging star coming to the end of its life.",
     "speakerHint": "原真题视频 · 108 词",
     "prepareSec": 60,
-    "recordSec": 67,
+    "recordSec": 64,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 134200,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 67480,
-        "recordStartMs": 67480,
-        "recordEndMs": 134200
+        "listenEndMs": 63980,
+        "recordStartMs": 67680,
+        "recordEndMs": 131200
       }
     }
   },

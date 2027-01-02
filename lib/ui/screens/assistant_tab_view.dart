@@ -56,6 +56,8 @@ class AssistantTabView extends StatefulWidget {
   /// Called for `[[goto:home|training|history|account|settings]]` replies after user confirmation.
   final ValueChanged<String>? onNavigate;
   final AssistantService? service;
+  final bool isActive;
+  final int activationSeq;
 
   const AssistantTabView({
     super.key,
@@ -67,6 +69,8 @@ class AssistantTabView extends StatefulWidget {
     this.onConversationChanged,
     this.onNavigate,
     this.service,
+    this.isActive = false,
+    this.activationSeq = 0,
   });
 
   @override
@@ -144,6 +148,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     AssistantCustomLlm.changes.addListener(_onCustomLlmChanged);
     BaseModelSettings.changes.addListener(_onBaseModelsChanged);
     _controller.addListener(_onControllerChanged);
+    _store.addListener(_onStoreChanged);
     _controller.onReplyCompleted = _handleReplyCompleted;
     _controller.attachView();
     unawaited(_loadCustom());
@@ -182,6 +187,16 @@ class _AssistantTabViewState extends State<AssistantTabView> {
         historyStore: widget.historyStore,
       );
     }
+    if (oldWidget.store != widget.store) {
+      (oldWidget.store ?? _localStore)?.removeListener(_onStoreChanged);
+      _store.addListener(_onStoreChanged);
+    }
+    if ((widget.isActive && !oldWidget.isActive) ||
+        widget.activationSeq != oldWidget.activationSeq) {
+      if (_auth?.user != null) {
+        unawaited(_store.syncFromServer());
+      }
+    }
     if (oldWidget.historyStore != widget.historyStore) {
       oldWidget.historyStore?.removeListener(_onHistoryChanged);
       widget.historyStore?.addListener(_onHistoryChanged);
@@ -193,6 +208,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     AssistantCustomLlm.changes.removeListener(_onCustomLlmChanged);
     BaseModelSettings.changes.removeListener(_onBaseModelsChanged);
     _auth?.removeListener(_onAuthChanged);
+    _store.removeListener(_onStoreChanged);
     widget.historyStore?.removeListener(_onHistoryChanged);
     final ctl = widget.controller ?? _localController;
     if (ctl != null) {
@@ -215,6 +231,26 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     if (!mounted) return;
     setState(() {});
     _scheduleScroll();
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) return;
+    final cur = _current;
+    if (cur != null && !_controller.isStreaming(cur.id)) {
+      AssistantConversation? remote;
+      for (final c in _store.conversations) {
+        if (c.id == cur.id) {
+          remote = c;
+          break;
+        }
+      }
+      if (remote != null && remote.updatedAt.isAfter(cur.updatedAt)) {
+        _current = remote;
+        _controller.setCurrentConversation(remote);
+        widget.onConversationChanged?.call(remote);
+      }
+    }
+    setState(() {});
   }
 
   void _handleReplyCompleted(String conversationId, String fullText) {
@@ -1029,7 +1065,10 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   Widget _buildComposer(BuildContext context, CelstPalette p) {
-    final bottom = floatingNavBottomClearance(context);
+    final desktop = isDesktopLandscape(context);
+    final bottom = desktop
+        ? MediaQuery.paddingOf(context).bottom + 14.0
+        : floatingNavBottomClearance(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 4, 16, bottom),
       child: Center(
@@ -1269,12 +1308,17 @@ class _AssistantTabViewState extends State<AssistantTabView> {
   }
 
   void _showConversations() {
+    if (_auth?.user != null) {
+      unawaited(_store.syncFromServer());
+    }
     showCelstSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
         final p = CelstColors.of(ctx);
-        return StatefulBuilder(
+        return AnimatedBuilder(
+          animation: _store,
+          builder: (ctx, _) => StatefulBuilder(
           builder: (ctx, setSheet) {
             final list = _store.conversations;
             return ConstrainedBox(
@@ -1404,6 +1448,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
               ),
             );
           },
+          ),
         );
       },
     );

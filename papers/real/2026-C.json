@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2026-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 65.57,
-    "recStartSec": 65.57,
-    "recEndSec": 130.3,
+    "listenStartSec": 0.1,
+    "listenEndSec": 61.17,
+    "recStartSec": 65.77,
+    "recEndSec": 126.9,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 65.57,
-      "recStartSec": 65.57,
-      "recEndSec": 130.3
+      "listenStartSec": 0.1,
+      "listenEndSec": 61.17,
+      "recStartSec": 65.77,
+      "recEndSec": 126.9
     },
     "text": "On the day of the traditional Dragon Boat Festival, contenders across the world race against time. Here, people are taking it slow. Speed isn't the top priority on this dragon boat tour. What's important is for the boats to paddle through every waterway and deliver blessings to villagers along the banks. In a fishing village by the sea, instead of a clock, the ebbing tide is the ocean's signal for stopping work, and the beginning of leisure time for locals. What makes life worth living if not enjoying every meal, feeling the sea breeze in your face and tending to your garden?",
     "highlightSentence": "In a fishing village by the sea, instead of a clock, the ebbing tide is the ocean's signal for stopping work, and the beginning of leisure time for locals.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 65,
+    "recordSec": 61,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2026-C_partA",
       "durationMs": 130300,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 65570,
-        "recordStartMs": 65570,
-        "recordEndMs": 130300
+        "listenStartMs": 100,
+        "listenEndMs": 61170,
+        "recordStartMs": 65770,
+        "recordEndMs": 126900
       }
     }
   },

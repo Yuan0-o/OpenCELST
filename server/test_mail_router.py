@@ -778,7 +778,7 @@ class MailRouterWiringContractTests(unittest.TestCase):
         self.assertIn('"SMTP2GO_"', vault_src)
         self.assertIn('"SMTP2GO_API_KEY"', vault_src)
 
-        wf_src = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        wf_src = (ROOT_DIR / ".github" / "workflows" / "job_deploy_vps.yml").read_text(encoding="utf-8")
         for key in ("BREVO_API_KEY", "SMTP2GO_API_KEY", "MAILJET_API_KEY", "MAILJET_API_SECRET"):
             self.assertIn(f"secrets.{key}", wf_src)
             self.assertNotIn(f"--dart-define={key}=", wf_src)

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'desktop_layout_mode.dart';
 import 'featured_theme.dart';
 import 'ios_tokens.dart';
 import 'squircle.dart';
@@ -46,6 +47,11 @@ const SystemUiOverlayStyle kCelstSystemUiOverlayStyle = SystemUiOverlayStyle(
 
 /// True when running on a desktop/landscape wide screen; false for portrait/mobile screens.
 bool isDesktopLandscape(BuildContext context) {
+  if (DesktopLayoutPreference.isAndroidPlatform) {
+    final mode = DesktopLayoutPreference.shared.mode;
+    if (mode == DesktopLayoutMode.desktop) return true;
+    if (mode == DesktopLayoutMode.mobile) return false;
+  }
   final size = MediaQuery.sizeOf(context);
   return size.width >= 720 && size.width > size.height;
 }

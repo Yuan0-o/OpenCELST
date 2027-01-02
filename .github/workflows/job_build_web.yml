@@ -1,0 +1,601 @@
+name: Step 2 · Build Web
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  build-web-and-deploy:
+    name: 2. Build Web & Deploy GitHub Pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: python3 tools/fetch_resources.py --groups app
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Web platform files
+        run: |
+          flutter create --platforms=web --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms web --verify
+          grep -q 'name="referrer"' web/index.html || sed -i 's|<head>|<head>\n  <meta name="referrer" content="no-referrer">|g' web/index.html
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "tools")
+          from stamp_web_bundle import ensure_web_shell_chrome
+
+          idx = Path("web/index.html")
+          html = ensure_web_shell_chrome(idx.read_text(encoding="utf-8"))
+          no_focus_style = '<style id="oc-no-focus-box">*,*::before,*::after{-webkit-tap-highlight-color:transparent !important;outline:none !important;}*:focus,*:focus-visible,*:focus-within,*:active{outline:none !important;}</style>'
+          if 'id="oc-no-focus-box"' not in html and "</head>" in html:
+              html = html.replace("</head>", f"  {no_focus_style}\n</head>", 1)
+          idx.write_text(html, encoding="utf-8")
+          PY
+      - name: Cache self-hosted CanvasKit fallback fonts
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/opencelst/fallback-fonts
+          key: fallback-fonts-v1-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            fallback-fonts-v1-
+      - run: flutter pub get
+      - name: Build Web for GitHub Pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons --no-source-maps \
+            --base-href="/" \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+          grep -q '<base href="/">' build/web/index.html
+          python3 tools/stamp_web_bundle.py \
+            --web-dir build/web \
+            --build-number "${{ steps.meta.outputs.build_number }}" \
+            --verify
+          python3 tools/mirror_fallback_fonts.py \
+            --web-dir build/web \
+            --cache-dir "$HOME/.cache/opencelst/fallback-fonts"
+          cat > build/web/_headers <<'EOF'
+          /
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_service_worker.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_bootstrap.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /version.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /manifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /papers/index.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /main.dart.js
+            Cache-Control: no-cache, must-revalidate
+            Cloudflare-CDN-Cache-Control: no-cache
+
+          /login
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/FontManifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/fonts/MaterialIcons-Regular.otf
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /fonts/fallback/*
+            Cache-Control: public, max-age=31536000, immutable
+
+          /assets/assets/fonts/*
+            Cache-Control: public, max-age=31536000, immutable
+          EOF
+          if [ -d papers ]; then cp -r papers build/web/papers; fi
+          if [ -d docs/intro ]; then
+            mkdir -p build/web/intro
+            cp -r docs/intro/. build/web/intro/
+            cp assets/brand/logo.png build/web/intro/logo.png
+            cp assets/brand/og-card.png build/web/intro/og-card.png
+          fi
+          mkdir -p build/web/papers/real
+          if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.zip" -D build/web/papers/real --clobber
+          fi
+          python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
+          python3 tools/verify_upgrade_compat.py web \
+            --web-dir build/web \
+            --expected-version "${{ steps.meta.outputs.app_version }}" \
+            --expected-build-number "${{ steps.meta.outputs.build_number }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenCELST-Web-Bundle
+          path: build/web
+      - name: Check GitHub Pages enabled
+        id: check_pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "GitHub Pages is disabled; skipping deploy-pages."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.check_pages.outputs.enabled == 'true' && steps.meta.outputs.deploy_production == 'true'
+        with:
+          path: build/web
+      - id: deployment
+        if: steps.check_pages.outputs.enabled == 'true' && steps.meta.outputs.deploy_production == 'true'
+        uses: actions/deploy-pages@v5
+      - name: Optional deploy to Cloudflare Pages (opencelst.cv)
+        if: ${{ env.HAS_CF == 'true' }}
+        env:
+          HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flutter build web --release --no-web-resources-cdn --no-tree-shake-icons --no-source-maps \
+            --base-href="/" \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+          python3 tools/stamp_web_bundle.py \
+            --web-dir build/web \
+            --build-number "${{ steps.meta.outputs.build_number }}" \
+            --verify
+          python3 tools/mirror_fallback_fonts.py \
+            --web-dir build/web \
+            --cache-dir "$HOME/.cache/opencelst/fallback-fonts"
+          cat > build/web/_headers <<'EOF'
+          /
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_service_worker.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter_bootstrap.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /flutter.js
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /version.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /manifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /papers/index.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /main.dart.js
+            Cache-Control: no-cache, must-revalidate
+            Cloudflare-CDN-Cache-Control: no-cache
+
+          /login
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /login/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /signup/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /issue/index.html
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/FontManifest.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/AssetManifest.bin.json
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /assets/fonts/MaterialIcons-Regular.otf
+            Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0
+            Cloudflare-CDN-Cache-Control: no-store
+            CDN-Cache-Control: no-store
+            Pragma: no-cache
+            Expires: 0
+
+          /fonts/fallback/*
+            Cache-Control: public, max-age=31536000, immutable
+
+          /assets/assets/fonts/*
+            Cache-Control: public, max-age=31536000, immutable
+          EOF
+          if [ -d papers ]; then cp -r papers build/web/papers; fi
+          if [ -d docs/intro ]; then
+            mkdir -p build/web/intro
+            cp -r docs/intro/. build/web/intro/
+            cp assets/brand/logo.png build/web/intro/logo.png
+            cp assets/brand/og-card.png build/web/intro/og-card.png
+          fi
+          mkdir -p build/web/papers/real
+          if gh release view papers-gaokao-v1 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download papers-gaokao-v1 --repo "${{ github.repository }}" --pattern "*.zip" -D build/web/papers/real --clobber
+          fi
+          python3 tools/apply_brand_icons.py --root . --verify-web-dir build/web
+      - name: Push to Cloudflare Pages
+        if: ${{ env.HAS_CF == 'true' && steps.meta.outputs.deploy_production == 'true' }}
+        env:
+          HAS_CF: ${{ secrets.CF_API_TOKEN != '' && secrets.CF_ACCOUNT_ID != '' }}
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
+          command: pages deploy build/web --project-name=opencelst

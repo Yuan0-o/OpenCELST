@@ -150,32 +150,39 @@ class RepoAndDartContractTests(unittest.TestCase):
         self.assertRegex(src, r"defaultValue:\s*'1.0.0'")
 
     def test_ci_workflow_has_7_release_builds_and_deploy_deps(self) -> None:
-        yml = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        wf_dir = ROOT_DIR / ".github" / "workflows"
+        self.assertFalse((wf_dir / "build_release.yml").exists(), "redundant build_release.yml must be removed")
+        self.assertTrue((wf_dir / "build_alpha.yml").is_file())
+        self.assertTrue((wf_dir / "build_stable.yml").is_file())
+        self.assertTrue((wf_dir / "sync_release_to_r2.yml").is_file())
+        all_yml = "\n".join(p.read_text(encoding="utf-8") for p in sorted(wf_dir.glob("*.yml")))
         build_lines = [
             line.strip()
-            for line in yml.splitlines()
+            for line in all_yml.splitlines()
             if "flutter build " in line and "--config-only" not in line
         ]
         self.assertEqual(len(build_lines), 7, msg=f"unexpected release build lines: {build_lines}")
 
-        m_needs = re.search(r"^\s{2}deploy-vps:[\s\S]*?^\s{4}needs:\s*\[([^\]]+)\]", yml, re.M)
-        self.assertIsNotNone(m_needs, "deploy-vps needs block not found")
-        assert m_needs is not None
-        deps = {d.strip() for d in m_needs.group(1).split(",") if d.strip()}
-        self.assertEqual(len(deps), 8, msg=f"deploy-vps needs mismatch: {deps}")
-        self.assertEqual(
-            deps,
-            {
-                "lint-and-test",
-                "build-web-and-deploy",
-                "build-android-apk",
-                "build-windows-exe",
-                "build-linux-appimage",
-                "build-ios",
-                "build-macos",
-                "publish-release",
-            },
-        )
+        for orchestrator in ("build_alpha.yml", "build_stable.yml"):
+            yml = (wf_dir / orchestrator).read_text(encoding="utf-8")
+            m_needs = re.search(r"^\s{2}deploy-vps:[\s\S]*?^\s{4}needs:\s*\[([^\]]+)\]", yml, re.M)
+            self.assertIsNotNone(m_needs, f"deploy-vps needs block not found in {orchestrator}")
+            assert m_needs is not None
+            deps = {d.strip() for d in m_needs.group(1).split(",") if d.strip()}
+            self.assertEqual(len(deps), 8, msg=f"deploy-vps needs mismatch in {orchestrator}: {deps}")
+            self.assertEqual(
+                deps,
+                {
+                    "lint-and-test",
+                    "build-web-and-deploy",
+                    "build-android-apk",
+                    "build-windows-exe",
+                    "build-linux-appimage",
+                    "build-ios",
+                    "build-macos",
+                    "publish-release",
+                },
+            )
 
     def test_all_14_dart_conditional_export_groups_expose_stub_api(self) -> None:
         stubs = sorted((ROOT_DIR / "lib").rglob("*_stub.dart"))

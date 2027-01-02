@@ -289,6 +289,28 @@ class ReleaseChannelTest(unittest.TestCase):
             self.assertIn("build_id=P20261229050607\n", content)
             self.assertIn("deploy_production=false\n", content)
 
+    def test_next_patch_version_base10_carry(self) -> None:
+        self.assertEqual(mod.next_patch_version("1.0.0"), "1.0.1")
+        self.assertEqual(mod.next_patch_version("1.0.9"), "1.1.0")
+        self.assertEqual(mod.next_patch_version("1.9.9"), "2.0.0")
+
+    def test_auto_next_from_repo_resolves_alpha_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pubspec.yaml").write_text("name: opencelst\nversion: 1.0.9+5\n", encoding="utf-8")
+            target = mod.resolve_release_target(
+                version="",
+                channel="preview",
+                event_name="push",
+                ref="refs/heads/main",
+                auto_next_from_repo=True,
+                repo_root=root,
+            )
+            self.assertEqual(target["channel"], "preview")
+            self.assertEqual(target["app_version"], "1.1.0-alpha")
+            self.assertEqual(target["numeric_version"], "1.1.0")
+            self.assertTrue(target["deploy_production"])
+
 
 if __name__ == "__main__":
     unittest.main()

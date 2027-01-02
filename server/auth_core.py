@@ -6424,6 +6424,25 @@ class AccountStore:
 
     # ---- Multi-platform Aure assistant conversation & attachment sync ----
 
+    @staticmethod
+    def _to_ms(value: Any, fallback_ms: int = 0) -> int:
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return fallback_ms
+        if n <= 0:
+            return fallback_ms
+        return n if n >= 1_000_000_000_000 else n * 1000
+
+    @staticmethod
+    def _msg_text_len(messages: list[Any]) -> int:
+        total = 0
+        for m in messages:
+            if isinstance(m, dict):
+                total += len(str(m.get("content") or ""))
+                total += len(str(m.get("text") or ""))
+        return total
+
     def list_assistant_conversations(self, user_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
         lim = max(1, min(int(limit), 200))
         with self._lock:
@@ -6443,15 +6462,21 @@ class AccountStore:
                 msgs = json.loads(r["messages_json"])
             except Exception:
                 msgs = []
+            raw_ts = int(r["updated_at"])
+            ts_ms = self._to_ms(raw_ts, raw_ts)
+            del_raw = int(r["deleted_at"]) if r["deleted_at"] is not None else None
             out.append(
                 {
                     "id": str(r["id"]),
                     "title": str(r["title"] or ""),
                     "messages": msgs if isinstance(msgs, list) else [],
-                    "updated_at": int(r["updated_at"]),
-                    "deleted_at": int(r["deleted_at"]) if r["deleted_at"] is not None else None,
+                    "updated_at": ts_ms // 1000,
+                    "updated_at_ms": ts_ms,
+                    "deleted_at": (self._to_ms(del_raw, del_raw) // 1000) if del_raw is not None else None,
+                    "deleted_at_ms": self._to_ms(del_raw, del_raw) if del_raw is not None else None,
                 }
             )
+        out.sort(key=lambda item: int(item["updated_at_ms"]), reverse=True)
         return out
 
     def upsert_assistant_conversation(self, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -6461,17 +6486,53 @@ class AccountStore:
         raw_msgs = json.dumps(messages, ensure_ascii=False)
         if len(raw_msgs) > 1048576:
             raise AuthError("对话记录过大", status_code=413)
-        ts = int(payload.get("updated_at") or now_ts())
+        now_ms = int(now_ts() * 1000)
+        if payload.get("updated_at_ms") is not None:
+            ts_ms = self._to_ms(payload.get("updated_at_ms"), now_ms)
+        elif payload.get("updated_at") is not None:
+            ts_ms = self._to_ms(payload.get("updated_at"), now_ms)
+        else:
+            ts_ms = now_ms
+        incoming_len = self._msg_text_len(messages)
         with self._lock:
             existing = self._conn.execute(
-                "SELECT user_id, updated_at FROM assistant_conversations WHERE id = ?",
+                "SELECT user_id, updated_at, deleted_at, messages_json FROM assistant_conversations WHERE id = ?",
                 (cid,),
             ).fetchone()
             if existing and str(existing["user_id"]) != str(user_id):
                 cid = f"{user_id}-{secrets.token_hex(8)}"
             if existing and str(existing["user_id"]) == str(user_id):
-                if int(existing["updated_at"]) > ts:
-                    return self.get_assistant_conversation(str(user_id), cid) or {"id": cid, "title": title, "updated_at": int(existing["updated_at"])}
+                ex_ms = self._to_ms(existing["updated_at"], 0)
+                if ex_ms > ts_ms:
+                    return self.get_assistant_conversation(str(user_id), cid) or {
+                        "id": cid,
+                        "title": title,
+                        "updated_at": ex_ms // 1000,
+                        "updated_at_ms": ex_ms,
+                    }
+                if ex_ms == ts_ms:
+                    if existing["deleted_at"] is not None:
+                        return self.get_assistant_conversation(str(user_id), cid) or {
+                            "id": cid,
+                            "title": title,
+                            "updated_at": ex_ms // 1000,
+                            "updated_at_ms": ex_ms,
+                        }
+                    try:
+                        ex_msgs = json.loads(existing["messages_json"])
+                        if not isinstance(ex_msgs, list):
+                            ex_msgs = []
+                    except Exception:
+                        ex_msgs = []
+                    if len(messages) < len(ex_msgs) or (
+                        len(messages) == len(ex_msgs) and incoming_len < self._msg_text_len(ex_msgs)
+                    ):
+                        return self.get_assistant_conversation(str(user_id), cid) or {
+                            "id": cid,
+                            "title": title,
+                            "updated_at": ex_ms // 1000,
+                            "updated_at_ms": ex_ms,
+                        }
             self._conn.execute(
                 """
                 INSERT INTO assistant_conversations (id, user_id, title, messages_json, updated_at, deleted_at)
@@ -6483,10 +6544,10 @@ class AccountStore:
                     deleted_at = NULL
                 WHERE assistant_conversations.user_id = excluded.user_id
                 """,
-                (cid, str(user_id), title, raw_msgs, ts),
+                (cid, str(user_id), title, raw_msgs, ts_ms),
             )
             self._conn.commit()
-        return {"id": cid, "title": title, "updated_at": ts, "deleted_at": None}
+        return {"id": cid, "title": title, "updated_at": ts_ms // 1000, "updated_at_ms": ts_ms, "deleted_at": None, "deleted_at_ms": None}
 
     def get_assistant_conversation(self, user_id: str, conv_id: str) -> Optional[dict[str, Any]]:
         with self._lock:
@@ -6500,19 +6561,24 @@ class AccountStore:
             msgs = json.loads(r["messages_json"])
         except Exception:
             msgs = []
+        raw_ts = int(r["updated_at"])
+        ts_ms = self._to_ms(raw_ts, raw_ts)
+        del_raw = int(r["deleted_at"]) if r["deleted_at"] is not None else None
         return {
             "id": str(r["id"]),
             "title": str(r["title"] or ""),
             "messages": msgs if isinstance(msgs, list) else [],
-            "updated_at": int(r["updated_at"]),
-            "deleted_at": int(r["deleted_at"]) if r["deleted_at"] is not None else None,
+            "updated_at": ts_ms // 1000,
+            "updated_at_ms": ts_ms,
+            "deleted_at": (self._to_ms(del_raw, del_raw) // 1000) if del_raw is not None else None,
+            "deleted_at_ms": self._to_ms(del_raw, del_raw) if del_raw is not None else None,
         }
 
     def delete_assistant_conversation(self, user_id: str, conv_id: str) -> bool:
         cid = str(conv_id or "").strip()
         if not cid:
             return False
-        ts = now_ts()
+        ts_ms = int(now_ts() * 1000)
         with self._lock:
             cur = self._conn.execute(
                 """
@@ -6520,7 +6586,7 @@ class AccountStore:
                 SET deleted_at = ?, updated_at = ?, messages_json = '[]'
                 WHERE id = ? AND user_id = ?
                 """,
-                (ts, ts, cid, str(user_id)),
+                (ts_ms, ts_ms, cid, str(user_id)),
             )
             self._conn.commit()
             return cur.rowcount > 0

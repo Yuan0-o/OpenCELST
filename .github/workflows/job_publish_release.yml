@@ -1,0 +1,233 @@
+name: Step 7 · Publish GitHub Release
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+      source_run_id:
+        description: 'Optional workflow run ID containing platform build artifacts'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  publish-release:
+    name: 7. Publish Native Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Download platform artifacts (current run)
+        if: ${{ inputs.source_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          path: dist/all
+      - name: Download platform artifacts (specified source_run_id)
+        if: ${{ inputs.source_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          path: dist/all
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Stage native release artifacts
+        run: |
+          mkdir -p dist/out
+          cp dist/all/OpenCELST-Android-APK/*.apk dist/out/
+          cp dist/all/OpenCELST-Windows-Installer/OpenCELST-Setup-x64.exe dist/out/
+          if [ -f dist/all/OpenCELST-Windows-Installer/OpenCELST-Portable-x64.exe ]; then
+            cp dist/all/OpenCELST-Windows-Installer/OpenCELST-Portable-x64.exe dist/out/
+          fi
+          cp dist/all/OpenCELST-Linux-AppImage/OpenCELST-x86_64.AppImage dist/out/
+          cp dist/all/OpenCELST-iOS-IPA/OpenCELST-iOS-unsigned.ipa dist/out/
+          cp dist/all/OpenCELST-MacOS-DMG/OpenCELST-MacOS-Universal.dmg dist/out/
+          ls -lh dist/out/
+      - name: Create or update target release (preview / vX.Y.Z)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
+        run: |
+          cleanup_stale_assets() {
+            local tag="$1"
+            local existing
+            existing=$(gh release view "$tag" --repo "$REPO" --json assets -q '.assets[].name' || true)
+            while IFS= read -r asset; do
+              [ -z "$asset" ] && continue
+              if [ ! -f "dist/out/$asset" ]; then
+                gh release delete-asset "$tag" "$asset" --yes --repo "$REPO" || true
+              fi
+            done <<< "$existing"
+          }
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            TITLE="OpenCELST Preview 预览版（测试通道）"
+            NOTES="OpenCELST 唯一测试预览版发布通道（所有 Alpha / Preview 测试版本统一在此发布，新构建自动覆盖替换旧包，已标记为 Pre-release；稳定版按版本号独立发布，每个正式版本对应一个独立 Release）。官网下载页仅拉取最新正式稳定版，不会拉取本通道版本。当前构建版本：v${APP_VERSION}。包含：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、MacOS Universal DMG（OpenCELST-MacOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-app-version:${APP_VERSION} -->"$'\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
+            if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/${REPO}/git/refs/tags/${RELEASE_TAG}" -f sha="${GITHUB_SHA}" -F force=true >/dev/null 2>&1 || true
+              cleanup_stale_assets "$RELEASE_TAG"
+              gh release upload "$RELEASE_TAG" dist/out/* --clobber --repo "$REPO"
+              gh release edit "$RELEASE_TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease --latest=false
+            else
+              gh release create "$RELEASE_TAG" dist/out/* \
+                --repo "$REPO" \
+                --target "$GITHUB_SHA" \
+                --title "$TITLE" \
+                --notes "$NOTES" \
+                --prerelease
+            fi
+          else
+            TITLE="OpenCELST v${APP_VERSION} 正式版全平台原生客户端 (Android / iOS / Windows / MacOS / Linux)"
+            NOTES="OpenCELST 正式稳定版 v${APP_VERSION}（独立版本发布，支持同包名/同签名无缝覆盖升级）：已正式签名 Android APK（cv.opencelst.app）、未签名 iOS IPA（OpenCELST-iOS-unsigned.ipa，需自签安装）、Windows x64 安装包（OpenCELST-Setup-x64.exe）、MacOS Universal DMG（OpenCELST-MacOS-Universal.dmg，Apple Silicon & Intel 通用包，未公证首次启动请右键打开或在「系统设置 → 隐私与安全性」点「仍要打开」，或执行 xattr -cr /Applications/OpenCELST.app）及单文件 Linux AppImage（OpenCELST-x86_64.AppImage，内置 libmpv/GStreamer/ffmpeg）。"
+            NOTES="${NOTES}"$'\n\n'"<!-- opencelst-app-version:${APP_VERSION} -->"$'\n'"<!-- opencelst-build-number:${BUILD_NUMBER} -->"$'\n'"<!-- opencelst-build-id:${BUILD_ID} -->"
+            if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+              cleanup_stale_assets "$RELEASE_TAG"
+              gh release upload "$RELEASE_TAG" dist/out/* --clobber --repo "$REPO"
+              gh release edit "$RELEASE_TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease=false --latest
+            else
+              gh release create "$RELEASE_TAG" dist/out/* \
+                --repo "$REPO" \
+                --target "$GITHUB_SHA" \
+                --title "$TITLE" \
+                --notes "$NOTES" \
+                --latest
+            fi
+          fi

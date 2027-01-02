@@ -183,6 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _tabletPromptChecked = false;
   bool _returnToAssistantOnRootBack = false;
   int _historyActivationSeq = 0;
+  int _assistantActivationSeq = 0;
   DateTime? _lastBackPressAt;
   final Map<ExamSection, List<OnlinePaperEntry>> _sectionAiEntries = {
     ExamSection.partA: <OnlinePaperEntry>[],
@@ -557,7 +558,10 @@ class _HomeScreenState extends State<HomeScreen> {
     _activeTab = widget.initialTab;
     if (_activeTab == HomeTab.history) {
       _historyActivationSeq = 1;
+    } else if (_activeTab == HomeTab.assistant) {
+      _assistantActivationSeq = 1;
     }
+    DesktopLayoutPreference.shared.addListener(_onDesktopLayoutModeChanged);
     widget.authController?.addListener(_onAuthChanged);
     widget.backgroundJobManager?.onPaperReady = _onBackgroundPaperReady;
     widget.notificationPayloadNotifier?.addListener(_onNotificationPayloadChanged);
@@ -654,6 +658,7 @@ class _HomeScreenState extends State<HomeScreen> {
       widget.backgroundJobManager?.onPaperReady = null;
     }
     OnlineAssessmentRouter.instance.removeListener(_onOnlineAssessmentReturn);
+    DesktopLayoutPreference.shared.removeListener(_onDesktopLayoutModeChanged);
     widget.authController?.removeListener(_onAuthChanged);
     _localHistoryStore?.dispose();
     _aiCancelToken?.cancel();
@@ -1836,12 +1841,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _onDesktopLayoutModeChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   void _switchTab(HomeTab next) {
     if (!mounted) return;
     setState(() {
       _activeTab = next;
       if (next == HomeTab.history) {
         _historyActivationSeq++;
+      } else if (next == HomeTab.assistant) {
+        _assistantActivationSeq++;
       }
     });
   }
@@ -2087,6 +2099,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   initialConversation: widget.initialAssistantConversation,
                   onConversationChanged: widget.onAssistantConversationChanged,
                   onNavigate: _handleAssistantNavigate,
+                  isActive: _activeTab == HomeTab.assistant,
+                  activationSeq: _assistantActivationSeq,
                 ),
                 (widget.authController != null &&
                         widget.authController!.user != null)

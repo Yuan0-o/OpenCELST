@@ -1,0 +1,302 @@
+name: Step 3 · Build Android APK
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        default: 'preview'
+      version:
+        type: string
+        default: ''
+      numeric_version:
+        type: string
+        default: ''
+      build_number:
+        type: string
+        default: ''
+      build_id:
+        type: string
+        default: ''
+      prev_release_tag:
+        type: string
+        default: ''
+      release_tag:
+        type: string
+        default: ''
+      is_prerelease:
+        type: string
+        default: ''
+      deploy_production:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (preview or stable)'
+        required: false
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version:
+        description: 'Optional version override (blank -> auto latest_stable + 0.0.1 for preview)'
+        required: false
+        default: ''
+        type: string
+      numeric_version:
+        description: 'Optional X.Y.Z numeric version (auto-derived if blank)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional monotonic build number (auto-resolved if blank)'
+        required: false
+        default: ''
+        type: string
+      build_id:
+        description: 'Optional P/R UTC Build-ID (auto-generated if blank)'
+        required: false
+        default: ''
+        type: string
+      prev_release_tag:
+        description: 'Optional previous release tag for upgrade check'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'Optional target release tag (preview or vX.Y.Z)'
+        required: false
+        default: ''
+        type: string
+      is_prerelease:
+        description: 'Optional prerelease flag (true/false)'
+        required: false
+        default: ''
+        type: string
+      deploy_production:
+        description: 'Deploy production Web/VPS (true/false)'
+        required: false
+        default: 'false'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  APP_ID: cv.opencelst.app
+  APP_VERSION: '1.0.0'
+
+jobs:
+  build-android-apk:
+    name: 3. Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: ci-android-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve build metadata (uses caller inputs or auto-resolves standalone)
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_NUMERIC_VERSION: ${{ inputs.numeric_version }}
+          IN_BUILD_NUMBER: ${{ inputs.build_number }}
+          IN_BUILD_ID: ${{ inputs.build_id }}
+          IN_PREV_RELEASE_TAG: ${{ inputs.prev_release_tag }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
+          IN_IS_PRERELEASE: ${{ inputs.is_prerelease }}
+          IN_DEPLOY_PROD: ${{ inputs.deploy_production }}
+        run: |
+          if [ -n "$IN_VERSION" ] && [ -n "$IN_BUILD_NUMBER" ] && [ -n "$IN_CHANNEL" ]; then
+            echo "channel=$IN_CHANNEL" >> "$GITHUB_OUTPUT"
+            echo "app_version=$IN_VERSION" >> "$GITHUB_OUTPUT"
+            echo "numeric_version=${IN_NUMERIC_VERSION:-${IN_VERSION%%-*}}" >> "$GITHUB_OUTPUT"
+            echo "build_number=$IN_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "build_id=$IN_BUILD_ID" >> "$GITHUB_OUTPUT"
+            echo "prev_release_tag=${IN_PREV_RELEASE_TAG:-latest}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${IN_RELEASE_TAG:-preview}" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=${IN_IS_PRERELEASE:-true}" >> "$GITHUB_OUTPUT"
+            echo "deploy_production=${IN_DEPLOY_PROD:-false}" >> "$GITHUB_OUTPUT"
+          else
+            CH="${IN_CHANNEL:-preview}"
+            git fetch --tags --quiet 2>/dev/null || true
+            python3 tools/release_channel.py \
+              --version "${IN_VERSION}" \
+              --channel "$CH" \
+              --auto-next-from-repo \
+              --event-name "${{ github.event_name }}" \
+              --ref "${{ github.ref }}" \
+              --github-output "$GITHUB_OUTPUT"
+            RESOLVED_CH="$(grep '^channel=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            RESOLVED_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)"
+            python3 tools/resolve_build_number.py \
+              --run-number "${{ github.run_number }}" \
+              --repo "${{ github.repository }}" \
+              --release-tag latest \
+              --release-tag preview \
+              --scan-recent \
+              --channel "$RESOLVED_CH" \
+              --target-tag "$RESOLVED_TAG" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch external binary resources (OpenCELST-resources)
+        env:
+          OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}
+        run: python3 tools/fetch_resources.py --groups app
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Gradle packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android files & inject permissions
+        run: |
+          flutter create --platforms=android --org cv.opencelst --project-name opencelst .
+          rm -f test/widget_test.dart
+          python3 tools/configure_app_id.py --id "${{ env.APP_ID }}"
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 tools/apply_brand_icons.py --root . --platforms android --verify
+      - name: Decode Android release keystore & configure signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, re, subprocess, sys
+          from pathlib import Path
+
+          required = [
+              "ANDROID_KEYSTORE_BASE64",
+              "ANDROID_KEYSTORE_PASSWORD",
+              "ANDROID_KEY_ALIAS",
+              "ANDROID_KEY_PASSWORD",
+          ]
+          missing = [k for k in required if not os.environ.get(k, "")]
+          if missing:
+              print(f"ERROR: Missing required Android signing secrets: {missing}", file=sys.stderr)
+              sys.exit(1)
+
+          raw_b64 = re.sub(r"\s+", "", os.environ["ANDROID_KEYSTORE_BASE64"])
+          ks_bytes = base64.b64decode(raw_b64, validate=True)
+          ks_path = Path("android/app/opencelst-release.jks")
+          ks_path.parent.mkdir(parents=True, exist_ok=True)
+          ks_path.write_bytes(ks_bytes)
+          print(f"Decoded keystore ({len(ks_bytes)} bytes) to {ks_path}")
+
+          alias = os.environ["ANDROID_KEY_ALIAS"].strip()
+          store_pw = os.environ["ANDROID_KEYSTORE_PASSWORD"]
+          key_pw = os.environ["ANDROID_KEY_PASSWORD"]
+
+          proc = subprocess.run(
+              [
+                  "keytool", "-list", "-v",
+                  "-keystore", str(ks_path),
+                  "-alias", alias,
+                  "-storepass", store_pw,
+              ],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          if proc.returncode != 0:
+              print("ERROR: keytool failed to read keystore/alias", file=sys.stderr)
+              print(proc.stderr or proc.stdout, file=sys.stderr)
+              sys.exit(proc.returncode)
+
+          m = re.search(r"SHA256:\s*([0-9A-Fa-f:]+)", proc.stdout)
+          if not m:
+              print("ERROR: Could not extract SHA256 fingerprint from keytool output", file=sys.stderr)
+              sys.exit(1)
+          sha256_hex = m.group(1).replace(":", "").lower()
+          print(f"Keystore alias '{alias}' SHA-256: {sha256_hex}")
+
+          owner = re.search(r"^Owner:\s*(.+)$", proc.stdout, flags=re.MULTILINE)
+          if owner:
+              print(f"Keystore Owner: {owner.group(1).strip()}")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+              ef.write(f"EXPECTED_CERT_SHA256={sha256_hex}\n")
+
+          def esc(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+          props_path = Path("android/key.properties")
+          props_path.write_text(
+              f"storePassword={esc(store_pw)}\n"
+              f"keyPassword={esc(key_pw)}\n"
+              f"keyAlias={esc(alias)}\n"
+              f"storeFile=app/opencelst-release.jks\n",
+              encoding="utf-8",
+          )
+          print(f"Wrote {props_path} (values redacted)")
+          PY
+          python3 tools/configure_android_signing.py --root .
+          python3 tools/configure_android_release.py --root .
+      - run: flutter pub get
+      - name: Build Release APK
+        run: |
+          flutter build apk --release --split-per-abi \
+            --obfuscate \
+            --split-debug-info=build/symbols/android \
+            --build-name="${{ steps.meta.outputs.app_version }}" \
+            --build-number="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=APP_VERSION="${{ steps.meta.outputs.app_version }}" \
+            --dart-define=APP_BUILD_NUMBER="${{ steps.meta.outputs.build_number }}" \
+            --dart-define=APP_RELEASE_CHANNEL="${{ steps.meta.outputs.channel }}" \
+            --dart-define=APP_BUILD_ID="${{ steps.meta.outputs.build_id }}" \
+            --dart-define=AI_API_BASE_URL="${{ secrets.AI_API_BASE_URL }}" \
+            --dart-define=AI_API_TOKEN="${{ secrets.AI_API_TOKEN }}"
+      - name: Verify APK package name, release certificate & overwrite upgrade
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          grep -E "namespace|applicationId|isMinifyEnabled|isShrinkResources|minifyEnabled|shrinkResources|proguard-rules.pro" android/app/build.gradle*
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1 || true)
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -z "$AAPT2" ]; then echo "ERROR: aapt2 not found"; exit 1; fi
+          if [ -z "$APKSIGNER" ]; then echo "ERROR: apksigner not found"; exit 1; fi
+          rm -rf /tmp/prev-apk
+          mkdir -p /tmp/prev-apk
+          PREV_TAG="${{ steps.meta.outputs.prev_release_tag }}"
+          if [ -n "$PREV_TAG" ] && gh release view "$PREV_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release download "$PREV_TAG" --repo "${{ github.repository }}" --pattern "*.apk" -D /tmp/prev-apk --clobber || true
+          fi
+          python3 tools/verify_upgrade_compat.py android \
+            --apk-dir build/app/outputs/flutter-apk \
+            --prev-apk-dir /tmp/prev-apk \
+            --expected-app-id "${{ env.APP_ID }}" \
+            --expected-version "${{ steps.meta.outputs.app_version }}" \
+            --expected-build-number "${{ steps.meta.outputs.build_number }}" \
+            --expected-cert-sha256 "$EXPECTED_CERT_SHA256" \
+            --aapt2 "$AAPT2" \
+            --apksigner "$APKSIGNER"
+          python3 tools/configure_android_release.py --root . --verify --apk-dir build/app/outputs/flutter-apk
+      - name: Cleanup keystore & key.properties
+        if: always()
+        run: |
+          rm -f android/app/opencelst-release.jks android/key.properties
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenCELST-Android-APK
+          path: build/app/outputs/flutter-apk/*.apk

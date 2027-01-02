@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2017-A/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 70.4,
-    "recStartSec": 70.4,
-    "recEndSec": 138.03,
+    "listenStartSec": 0.4,
+    "listenEndSec": 67.0,
+    "recStartSec": 71.4,
+    "recEndSec": 137.93,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 70.4,
-      "recStartSec": 70.4,
-      "recEndSec": 138.03
+      "listenStartSec": 0.4,
+      "listenEndSec": 67.0,
+      "recStartSec": 71.4,
+      "recEndSec": 137.93
     },
     "text": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls. But then everything changed, as richer farmland and gold were discovered in the west. And many of the settlers chased their fortunes elsewhere. Towns like Livermore disappeared as quickly as they had been formed. Slowly, the trees of New England grew around the ruins and reclaimed the land. This new forest was very different. By chopping down the old-growth trees, people had given fast-growing maples and oaks a chance to claim the land. They grew back in greater numbers than ever before.",
     "highlightSentence": "By 1850 <eighteen fifty>, almost all of New England's forest had been chopped down, and much of this was turned to farmland, surrounded by stone walls.",
     "speakerHint": "原真题视频 · 109 词",
     "prepareSec": 60,
-    "recordSec": 68,
+    "recordSec": 67,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2017-A_partA",
       "durationMs": 138030,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 70400,
-        "recordStartMs": 70400,
-        "recordEndMs": 138030
+        "listenStartMs": 400,
+        "listenEndMs": 67000,
+        "recordStartMs": 71400,
+        "recordEndMs": 137930
       }
     }
   },

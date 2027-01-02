@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2024-A/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 63.76,
-    "recStartSec": 63.76,
-    "recEndSec": 125.33,
+    "listenEndSec": 60.36,
+    "recStartSec": 63.86,
+    "recEndSec": 124.23,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 63.76,
-      "recStartSec": 63.76,
-      "recEndSec": 125.33
+      "listenEndSec": 60.36,
+      "recStartSec": 63.86,
+      "recEndSec": 124.23
     },
     "text": "China has introduced a new, eco-friendly train called the Intelligent Rail Transit or IRT. Unlike traditional trains, the IRT doesn't run on tracks. Instead, it moves on roads using electricity, making it pollution-free. It can speed up to 60 miles per hour and carry 100 passengers in each section, much more than a regular bus. The IRT communicates with traffic lights intelligently and uses sensors to follow road markers. This enables the vehicle to autonomously make its way through urban roads. Bringing IRT to cities in China helps reduce traffic and introduces a new way to travel in the future.",
     "highlightSentence": "It can speed up to 60 miles per hour and carry 100 passengers in each section, much more than a regular bus.",
     "speakerHint": "原真题视频 · 101 词",
     "prepareSec": 60,
-    "recordSec": 62,
+    "recordSec": 60,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 125330,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 63760,
-        "recordStartMs": 63760,
-        "recordEndMs": 125330
+        "listenEndMs": 60360,
+        "recordStartMs": 63860,
+        "recordEndMs": 124230
       }
     }
   },

@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2025-E/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 68.68,
-    "recStartSec": 68.68,
-    "recEndSec": 136.6,
+    "listenEndSec": 65.18,
+    "recStartSec": 68.88,
+    "recEndSec": 134.0,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 68.68,
-      "recStartSec": 68.68,
-      "recEndSec": 136.6
+      "listenEndSec": 65.18,
+      "recStartSec": 68.88,
+      "recEndSec": 134.0
     },
     "text": "Heroes come in all shapes and sizes. A red squirrel. He's collecting pine cone seeds to help feed him through the long winter ahead. He's been hard at work for two months. With all those savings in the bank, you might think he could rest easy. But life's not that simple. Morning brings a scene of carnage. All appears lost. But here's why this squirrel's a hero. Up in a treetop, he's been gathering a secret supply that the big guys didn't find. He didn't put all his eggs in one basket. Smart thinking. Just what you need to make it.",
     "highlightSentence": "Up in a treetop, he's been gathering a secret supply that the big guys didn't find.",
     "speakerHint": "原真题视频 · 109 词",
     "prepareSec": 60,
-    "recordSec": 68,
+    "recordSec": 65,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 136600,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 68680,
-        "recordStartMs": 68680,
-        "recordEndMs": 136600
+        "listenEndMs": 65180,
+        "recordStartMs": 68880,
+        "recordEndMs": 134000
       }
     }
   },

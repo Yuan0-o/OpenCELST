@@ -10,20 +10,20 @@
     "videoUrl": "https://api.opencelst.cv/media/papers/2026-B/partA.mp4",
     "burnedInSubtitles": true,
     "listenStartSec": 0.0,
-    "listenEndSec": 65.68,
-    "recStartSec": 65.68,
-    "recEndSec": 130.6,
+    "listenEndSec": 62.18,
+    "recStartSec": 65.88,
+    "recEndSec": 128.0,
     "videoTimeline": {
       "listenStartSec": 0.0,
-      "listenEndSec": 65.68,
-      "recStartSec": 65.68,
-      "recEndSec": 130.6
+      "listenEndSec": 62.18,
+      "recStartSec": 65.88,
+      "recEndSec": 128.0
     },
     "text": "The universe is not as supernatural or mysterious as it seems. In about three hundred B.C., a philosopher was fascinated by eclipses. He studied the heavens carefully. He realized the eclipse was actually the shadow of the Earth passing over the Moon. He was able to work out what was really going on above his head and draw diagrams that showed the true relationship of the Sun, the Earth and the Moon. It turns out that the universe is a machine governed by principles or laws, laws that can be understood by the human mind.",
     "highlightSentence": "He was able to work out what was really going on above his head and draw diagrams that showed the true relationship of the Sun, the Earth and the Moon.",
     "speakerHint": "原真题视频 · 95 词",
     "prepareSec": 60,
-    "recordSec": 65,
+    "recordSec": 62,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -36,9 +36,9 @@
       "durationMs": 130600,
       "window": {
         "listenStartMs": 0,
-        "listenEndMs": 65680,
-        "recordStartMs": 65680,
-        "recordEndMs": 130600
+        "listenEndMs": 62180,
+        "recordStartMs": 65880,
+        "recordEndMs": 128000
       }
     }
   },

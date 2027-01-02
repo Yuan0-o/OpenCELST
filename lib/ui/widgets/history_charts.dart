@@ -85,11 +85,15 @@ class _ScoreTrendChartState extends State<ScoreTrendChart> {
                         tooltip: '筛选日期范围',
                         padding: const EdgeInsets.all(6),
                         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        hoverColor: Colors.transparent,
+                        focusColor: Colors.transparent,
+                        highlightColor: Colors.transparent,
+                        splashColor: Colors.transparent,
                         onPressed: widget.onPickDateRange,
                         icon: Icon(
                           Icons.calendar_month_rounded,
                           size: 18,
-                          color: widget.hasDateFilter ? p.accent : p.secondaryLabel,
+                          color: p.isDark ? Colors.white : p.secondaryLabel,
                         ),
                       ),
                   ],
@@ -637,7 +641,7 @@ class _ScoreDistributionPieChartState extends State<ScoreDistributionPieChart> {
                   children: [
                     Flexible(
                       child: Text(
-                        '成绩分布饼图',
+                        '分布饼图',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: IosText.headline(color: p.label),
@@ -648,11 +652,15 @@ class _ScoreDistributionPieChartState extends State<ScoreDistributionPieChart> {
                         tooltip: '筛选日期范围',
                         padding: const EdgeInsets.all(6),
                         constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        hoverColor: Colors.transparent,
+                        focusColor: Colors.transparent,
+                        highlightColor: Colors.transparent,
+                        splashColor: Colors.transparent,
                         onPressed: widget.onPickDateRange,
                         icon: Icon(
                           Icons.calendar_month_rounded,
                           size: 18,
-                          color: widget.hasDateFilter ? p.accent : p.secondaryLabel,
+                          color: p.isDark ? Colors.white : p.secondaryLabel,
                         ),
                       ),
                   ],

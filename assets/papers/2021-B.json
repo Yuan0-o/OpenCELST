@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2021-B/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 64.19,
-    "recStartSec": 64.19,
-    "recEndSec": 126.23,
+    "listenStartSec": 0.3,
+    "listenEndSec": 60.49,
+    "recStartSec": 65.29,
+    "recEndSec": 125.53,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 64.19,
-      "recStartSec": 64.19,
-      "recEndSec": 126.23
+      "listenStartSec": 0.3,
+      "listenEndSec": 60.49,
+      "recStartSec": 65.29,
+      "recEndSec": 125.53
     },
     "text": "London has always been the centre of the British theatre world. It's home to the West End, a small area of Central London with some of the most famous theatres in the world. Not far away, there's the Royal Academy of Dramatic Art, arguably the most prestigious drama school in the world. Many of today's famous actors started their careers at this school. Before RADA and the West End, Shakespeare had made London his home. After he became a famous playwright , the shrewd Shakespeare opened his own theatre, the Globe. Today a recreated version of the Globe Theatre attracts thousands of visitors a year.",
     "highlightSentence": "Not far away, there's the Royal Academy of Dramatic Art, arguably the most prestigious drama school in the world.",
     "speakerHint": "原真题视频 · 107 词",
     "prepareSec": 60,
-    "recordSec": 62,
+    "recordSec": 60,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2021-B_partA",
       "durationMs": 126230,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 64190,
-        "recordStartMs": 64190,
-        "recordEndMs": 126230
+        "listenStartMs": 300,
+        "listenEndMs": 60490,
+        "recordStartMs": 65290,
+        "recordEndMs": 125530
       }
     }
   },

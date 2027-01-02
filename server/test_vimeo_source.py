@@ -536,13 +536,14 @@ class VimeoSecretAndClientIsolationTests(unittest.TestCase):
                     self.assertNotIn(token, text, msg=f"unexpected {token} in {p.relative_to(ROOT_DIR)}")
 
         # Client/flutter build jobs in CI workflow must never touch VIMEO_ or api.vimeo.com;
-        # only the server-side deploy-vps job may forward VPS secrets to /etc/opencelst/secrets.env.
-        yml = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
-        deploy_marker = "\n  deploy-vps:"
-        self.assertIn(deploy_marker, yml)
-        before_deploy = yml.split(deploy_marker, 1)[0]
-        for token in (*forbidden, "VIMEO_"):
-            self.assertNotIn(token, before_deploy, msg=f"unexpected {token} outside deploy-vps job")
+        # only the server-side job_deploy_vps.yml may forward VPS secrets to /etc/opencelst/secrets.env.
+        wf_dir = ROOT_DIR / ".github" / "workflows"
+        for p in sorted(wf_dir.glob("*.yml")):
+            if p.name == "job_deploy_vps.yml":
+                continue
+            yml = p.read_text(encoding="utf-8")
+            for token in (*forbidden, "VIMEO_"):
+                self.assertNotIn(token, yml, msg=f"unexpected {token} in {p.name}")
 
 
 if __name__ == "__main__":

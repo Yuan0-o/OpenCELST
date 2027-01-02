@@ -311,7 +311,7 @@ server {
             self.assertTrue(p.is_file(), f"Missing mail asset: {p}")
             self.assertGreater(p.stat().st_size, 0, f"Empty mail asset: {p}")
         deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
-        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        wf = (ROOT_DIR / ".github" / "workflows" / "job_deploy_vps.yml").read_text(encoding="utf-8")
         self.assertIn("landing/mail", deploy_sh)
         self.assertIn("landing/mail", wf)
         self.assertIn("landing/mail/copy.html", wf)
@@ -378,66 +378,73 @@ server {
         self.assertEqual(hits, [], f"Legacy {forbidden} extension found in: {hits}")
 
     def test_workflow_deploy_vps_contract(self) -> None:
-        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
-        self.assertIn("deploy-vps:", wf)
-        for upstream in (
-            "lint-and-test",
-            "build-web-and-deploy",
-            "build-android-apk",
-            "build-windows-exe",
-            "build-linux-appimage",
-            "build-ios",
-            "build-macos",
-            "publish-release",
-        ):
-            self.assertIn(upstream, wf)
-        self.assertIn("needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos, publish-release]", wf)
-        self.assertIn("secrets.VPS_HOST", wf)
-        self.assertIn("secrets.VPS_SSH_KEY", wf)
-        self.assertIn("name: OpenCELST-Web-Bundle", wf)
-        self.assertIn("deploy_remote.sh", wf)
+        wf_dir = ROOT_DIR / ".github" / "workflows"
+        wf_alpha = (wf_dir / "build_alpha.yml").read_text(encoding="utf-8")
+        wf_stable = (wf_dir / "build_stable.yml").read_text(encoding="utf-8")
+        wf_dep = (wf_dir / "job_deploy_vps.yml").read_text(encoding="utf-8")
+        wf_web = (wf_dir / "job_build_web.yml").read_text(encoding="utf-8")
+        wf_and = (wf_dir / "job_build_android.yml").read_text(encoding="utf-8")
+        for orchestrator in (wf_alpha, wf_stable):
+            self.assertIn("deploy-vps:", orchestrator)
+            for upstream in (
+                "lint-and-test",
+                "build-web-and-deploy",
+                "build-android-apk",
+                "build-windows-exe",
+                "build-linux-appimage",
+                "build-ios",
+                "build-macos",
+                "publish-release",
+            ):
+                self.assertIn(upstream, orchestrator)
+            self.assertIn("needs: [lint-and-test, build-web-and-deploy, build-android-apk, build-windows-exe, build-linux-appimage, build-ios, build-macos, publish-release]", orchestrator)
+        self.assertIn("secrets.VPS_HOST", wf_dep)
+        self.assertIn("secrets.VPS_SSH_KEY", wf_dep)
+        self.assertIn("name: OpenCELST-Web-Bundle", wf_dep)
+        self.assertIn("deploy_remote.sh", wf_dep)
         deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
         self.assertIn("/var/www/opencelst-media", deploy_sh)
         self.assertIn("media-2016-2026", deploy_sh)
         self.assertIn("e62f16bcc5d69f6bad13fd0315efc7c13a101071d59a931fbd93223ca2750280", deploy_sh)
-        self.assertIn("python3 tools/configure_android_release.py --root .", wf)
+        self.assertIn("python3 tools/configure_android_release.py --root .", wf_and)
         self.assertIn(
             "python3 tools/configure_android_release.py --root . --verify --apk-dir build/app/outputs/flutter-apk",
-            wf,
+            wf_and,
         )
-        self.assertIn("build/web/_headers", wf)
-        self.assertIn("flutter_service_worker.js", wf)
-        self.assertIn("cf-cache-status", wf)
-        self.assertIn("_verify=", wf)
+        self.assertIn("build/web/_headers", wf_web)
+        self.assertIn("flutter_service_worker.js", wf_web)
+        wf_all = "\n".join(p.read_text(encoding="utf-8") for p in sorted(wf_dir.glob("*.yml")))
+        self.assertIn("cf-cache-status", wf_dep)
+        self.assertIn("_verify=", wf_dep)
         # All 7 checkout jobs must fetch external binary resources from OpenCELST-resources
-        self.assertGreaterEqual(wf.count("tools/fetch_resources.py"), 7)
+        self.assertGreaterEqual(wf_all.count("tools/fetch_resources.py"), 7)
         self.assertGreaterEqual(
-            wf.count("OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}"), 7
+            wf_all.count("OPENCELST_RESOURCES_TOKEN: ${{ secrets.OPENCELST_RESOURCES_TOKEN }}"), 7
         )
-        self.assertNotIn("OpenCELST_resources", wf)
-        self.assertIn("server/assets/partA_bgm_default.mp3", wf)
+        self.assertNotIn("OpenCELST_resources", wf_all)
+        self.assertIn("server/assets/partA_bgm_default.mp3", wf_dep)
         self.assertIn("server/assets/partA_bgm_default.mp3", deploy_sh)
         # Graphic captcha 200 + PNG smoke checks in both local deploy and live CI verification
         self.assertIn("/api/auth/captcha?theme=", deploy_sh)
         self.assertIn("[captcha local OK]", deploy_sh)
-        self.assertIn("https://api.opencelst.cv/api/auth/config", wf)
-        self.assertIn("https://api.opencelst.cv/api/auth/captcha?theme=", wf)
-        self.assertIn("https://api.opencelst.cv/api/auth/captcha/?theme=light", wf)
-        self.assertIn("[captcha API OK]", wf)
+        self.assertIn("https://api.opencelst.cv/api/auth/config", wf_dep)
+        self.assertIn("https://api.opencelst.cv/api/auth/captcha?theme=", wf_dep)
+        self.assertIn("https://api.opencelst.cv/api/auth/captcha/?theme=light", wf_dep)
+        self.assertIn("[captcha API OK]", wf_dep)
         # Ensure we didn't disturb the 7 flutter build commands invariant
         build_count = len(
-            re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf)
+            re.findall(r"flutter build (?:web|apk|windows|linux|ios|macos)\b(?!.*--config-only)", wf_all)
         )
         self.assertEqual(build_count, 7)
         # Anti-reverse-engineering gates: web --no-source-maps + all 5 native --obfuscate
-        web_builds = re.findall(r"flutter build web[^\n]*(?:\n[ \t]+--[^\n]*)*", wf)
+        web_builds = re.findall(r"flutter build web[^\n]*(?:\n[ \t]+--[^\n]*)*", wf_all)
         self.assertEqual(len(web_builds), 2)
         for wb in web_builds:
             self.assertIn("--no-source-maps", wb)
         for plat in ("apk", "windows", "linux", "ios", "macos"):
             m_nat = re.search(
                 rf"flutter build {plat}(?!.*--config-only)[^\n]*(?:\n[ \t]+--[^\n]*)*",
-                wf,
+                wf_all,
             )
             self.assertIsNotNone(m_nat, f"Missing native release build for {plat}")
             block = m_nat.group(0)
@@ -447,27 +454,30 @@ server {
         self.assertIn("js\\.map", cwch.APP_NOCACHE_NGINX_SNIPPET)
         self.assertIn("return 404;", cwch.APP_NOCACHE_NGINX_SNIPPET)
         # Release channel separation invariants
-        self.assertIn("tools/release_channel.py", wf)
-        self.assertIn("'v*.*.*'", wf)
-        self.assertIn('--channel "${{ inputs.channel || \'preview\' }}"', wf)
-        self.assertIn('--event-name "${{ github.event_name }}"', wf)
-        self.assertIn('--ref "${{ github.ref }}"', wf)
-        self.assertIn("--scan-recent", wf)
-        self.assertIn("deploy_production == 'true'", wf)
-        self.assertIn("git/refs/tags/${RELEASE_TAG}", wf)
-        self.assertIn("gh release delete-asset", wf)
-        self.assertIn("opencelst-build-id:", wf)
-        self.assertIn("opencelst-app-version:${APP_VERSION}", wf)
-        self.assertIn('TITLE="OpenCELST Preview 预览版（测试通道）"', wf)
-        self.assertNotIn('TITLE="OpenCELST v${APP_VERSION} 预览版（Alpha 通道）"', wf)
-        self.assertIn("--prerelease", wf)
-        self.assertIn("--release-tag preview", wf)
-        self.assertIn("--scope r2_mirror --optional", wf)
-        self.assertIn("--also-sync-other-channel", wf)
-        self.assertIn("--prune-stale", wf)
+        wf_test = (wf_dir / "job_test.yml").read_text(encoding="utf-8")
+        wf_pub = (wf_dir / "job_publish_release.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/release_channel.py", wf_test)
+        self.assertIn("'v*.*.*'", wf_stable)
+        self.assertIn('--channel "${{ inputs.channel || \'preview\' }}"', wf_test)
+        self.assertIn('--event-name "${{ github.event_name }}"', wf_test)
+        self.assertIn('--ref "${{ github.ref }}"', wf_test)
+        self.assertIn("--scan-recent", wf_test)
+        self.assertIn("deploy_production == 'true'", wf_dep)
+        self.assertIn("git/refs/tags/${RELEASE_TAG}", wf_pub)
+        self.assertIn("gh release delete-asset", wf_pub)
+        self.assertIn("opencelst-build-id:", wf_pub)
+        wf_r2 = (wf_dir / "sync_release_to_r2.yml").read_text(encoding="utf-8")
+        self.assertIn("opencelst-app-version:${APP_VERSION}", wf_pub)
+        self.assertIn('TITLE="OpenCELST Preview 预览版（测试通道）"', wf_pub)
+        self.assertNotIn('TITLE="OpenCELST v${APP_VERSION} 预览版（Alpha 通道）"', wf_pub)
+        self.assertIn("--prerelease", wf_pub)
+        self.assertIn("--release-tag preview", wf_test)
+        self.assertIn("--scope r2_mirror --optional", wf_r2)
+        self.assertIn("--sync-latest-both", wf_r2)
+        self.assertIn("--prune-stale", wf_r2)
         self.assertIn("--sync-latest-both", deploy_sh)
         self.assertIn("release retention OK", deploy_sh)
-        self.assertNotIn("if ($oldReg.DisplayVersion -ne $appVer)", wf)
+        self.assertNotIn("if ($oldReg.DisplayVersion -ne $appVer)", wf_all)
         iss = (ROOT_DIR / "tools" / "OpenCELST.iss").read_text(encoding="utf-8")
         self.assertIn("AppNumericVersion", iss)
         self.assertIn("VersionInfoVersion={#AppNumericVersion}.{#BuildNumber}", iss)
@@ -872,7 +882,7 @@ server {{
 
     def test_deploy_remote_secrets_file_contract_and_env_preservation(self) -> None:
         deploy_sh = (SERVER_DIR / "deploy_remote.sh").read_text(encoding="utf-8")
-        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        wf = (ROOT_DIR / ".github" / "workflows" / "job_deploy_vps.yml").read_text(encoding="utf-8")
         self.assertIn("--secrets-file", deploy_sh)
         self.assertIn("FEEDBACK_KEY_PEPPER", deploy_sh)
         self.assertIn("feedback_sync_ready", deploy_sh)
@@ -1374,7 +1384,7 @@ server {{
             else_block.index("seed_online_bank.py"),
         )
         # Ensure VPS deploy job has extended timeout and SSH keepalive
-        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
+        wf = (ROOT_DIR / ".github" / "workflows" / "job_deploy_vps.yml").read_text(encoding="utf-8")
         deploy_job_block = wf[wf.index("name: 8. Auto-Deploy to VPS"):]
         self.assertIn("timeout-minutes: 45", deploy_job_block)
         self.assertIn("ServerAliveInterval=30", deploy_job_block)
@@ -1406,8 +1416,8 @@ server {{
         dl_snippet = deploy_sh[dl_idx:dl_idx + 220]
         self.assertIn("OpenCELST-Deploy-Verify/1.0", dl_snippet)
 
-        wf = (ROOT_DIR / ".github" / "workflows" / "build_release.yml").read_text(encoding="utf-8")
-        dart_define_lines = [ln for ln in wf.splitlines() if "--dart-define=" in ln]
+        wf_all = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT_DIR / ".github" / "workflows").glob("*.yml")))
+        dart_define_lines = [ln for ln in wf_all.splitlines() if "--dart-define=" in ln]
         self.assertTrue(dart_define_lines)
         for ln in dart_define_lines:
             for secret_name in ("XF_KEY_POOL_B64", "SPARK_API_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID"):

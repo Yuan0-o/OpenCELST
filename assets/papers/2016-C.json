@@ -9,21 +9,21 @@
     "modelAudio": "audio/partA.mp3",
     "videoUrl": "https://api.opencelst.cv/media/papers/2016-C/partA.mp4",
     "burnedInSubtitles": true,
-    "listenStartSec": 0.0,
-    "listenEndSec": 58.39,
-    "recStartSec": 58.39,
-    "recEndSec": 114.03,
+    "listenStartSec": 0.4,
+    "listenEndSec": 54.99,
+    "recStartSec": 59.39,
+    "recEndSec": 113.93,
     "videoTimeline": {
-      "listenStartSec": 0.0,
-      "listenEndSec": 58.39,
-      "recStartSec": 58.39,
-      "recEndSec": 114.03
+      "listenStartSec": 0.4,
+      "listenEndSec": 54.99,
+      "recStartSec": 59.39,
+      "recEndSec": 113.93
     },
     "text": "I bet you can'tguess what this is.It looks strange. It could be a piece of art or, perhaps, a dead tree that's fallen over,but this used to be underground. It might be hard to imagine, but this used to be a rabbits'home,a warren.And these are tunnels and rooms which we call chambers.We poured concrete into an old warren. Then we waited until the concrete went hard and then we dug around the soil so we could see the shape of the warren.So what you're looking at now is a warren from the outside.And it's amazing.",
     "highlightSentence": "Then we waited until the concrete went hard and then we dug around the soil so we could see the shape of the warren.So what you're looking at now is a warren from the outside.And it's amazing.",
     "speakerHint": "原真题视频 · 102 词",
     "prepareSec": 60,
-    "recordSec": 56,
+    "recordSec": 55,
     "videoSource": {
       "provider": "direct_url",
       "mode": "single_stream",
@@ -35,10 +35,10 @@
       "cacheKey": "vps_720p_v2_2016-C_partA",
       "durationMs": 114030,
       "window": {
-        "listenStartMs": 0,
-        "listenEndMs": 58390,
-        "recordStartMs": 58390,
-        "recordEndMs": 114030
+        "listenStartMs": 400,
+        "listenEndMs": 54990,
+        "recordStartMs": 59390,
+        "recordEndMs": 113930
       }
     }
   },
