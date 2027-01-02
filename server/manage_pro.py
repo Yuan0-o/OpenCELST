@@ -870,6 +870,21 @@ def _parse_effects_arg(raw: str) -> list[str]:
     return [part.strip().lower() for part in text.split(",") if part.strip()]
 
 
+def _load_json_or_at_file(raw: str, flag_name: str):
+    import json
+
+    s = str(raw or "").strip()
+    if s.startswith("@"):
+        p = Path(s[1:].strip())
+        if not p.is_file():
+            raise ValueError(f"{flag_name} 指定的文件不存在：{p}")
+        s = p.read_text(encoding="utf-8")
+    try:
+        return json.loads(s)
+    except ValueError as exc:
+        raise ValueError(f"{flag_name} 不是有效的 JSON：{exc}") from exc
+
+
 def _cmd_set_theme(args: argparse.Namespace) -> int:
     import json
 
@@ -888,6 +903,78 @@ def _cmd_set_theme(args: argparse.Namespace) -> int:
             print("主题配置 JSON 必须为对象", file=sys.stderr)
             return 1
         patch.update(loaded)
+
+    has_draw_flags = False
+    try:
+        if getattr(args, "particle_spec", None) is not None:
+            has_draw_flags = True
+            raw_ps = args.particle_spec.strip()
+            if raw_ps.lower() in ("none", "null", ""):
+                patch["particleSpec"] = None
+            else:
+                obj = _load_json_or_at_file(raw_ps, "--particle-spec")
+                if not isinstance(obj, dict):
+                    raise ValueError("--particle-spec 必须为 JSON 对象")
+                patch["particleSpec"] = obj
+
+        if getattr(args, "particle_layers", None) is not None:
+            has_draw_flags = True
+            raw_pl = args.particle_layers.strip()
+            if raw_pl.lower() in ("none", "null", ""):
+                patch["particleLayers"] = None
+            else:
+                obj = _load_json_or_at_file(raw_pl, "--particle-layers")
+                if not isinstance(obj, list):
+                    raise ValueError("--particle-layers 必须为 JSON 数组")
+                patch["particleLayers"] = obj
+
+        if getattr(args, "custom_canvas", None) is not None:
+            has_draw_flags = True
+            raw_cc = args.custom_canvas.strip()
+            if raw_cc.lower() in ("none", "null", ""):
+                patch["customCanvas"] = None
+            else:
+                obj = _load_json_or_at_file(raw_cc, "--custom-canvas")
+                if not isinstance(obj, list):
+                    raise ValueError("--custom-canvas 必须为 JSON 数组")
+                patch["customCanvas"] = obj
+
+        if getattr(args, "draw_svg", None):
+            has_draw_flags = True
+            svg_d = args.draw_svg.strip()
+            vb_raw = (getattr(args, "draw_viewbox", None) or "-1 -1 2 2").strip()
+            vb_parts = [p for p in vb_raw.replace(",", " ").split() if p]
+            if len(vb_parts) != 4:
+                raise ValueError("--draw-viewbox 需要 4 个数字，如 '0 0 24 24'")
+            vb = [float(p) for p in vb_parts]
+            colors_raw = (getattr(args, "draw_colors", None) or "#10B981,#34D399").strip()
+            colors = [c.strip() for c in colors_raw.split(",") if c.strip()] or ["#10B981", "#34D399"]
+            min_s, max_s = 12.0, 22.0
+            if getattr(args, "draw_size", None):
+                sp = [p.strip() for p in args.draw_size.split(",") if p.strip()]
+                if len(sp) == 1:
+                    min_s = max_s = float(sp[0])
+                elif len(sp) >= 2:
+                    min_s, max_s = float(sp[0]), float(sp[1])
+                else:
+                    raise ValueError("--draw-size 格式为 'min,max'，如 '12,22'")
+            spec_obj = dict(patch["particleSpec"]) if isinstance(patch.get("particleSpec"), dict) else {}
+            spec_obj.update(
+                {
+                    "shape": "custom",
+                    "colors": colors,
+                    "minSize": min_s,
+                    "maxSize": max_s,
+                    "customDraw": {
+                        "viewBox": vb,
+                        "commands": [{"type": "path", "d": svg_d, "fill": "$particle"}],
+                    },
+                }
+            )
+            patch["particleSpec"] = spec_obj
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
 
     if getattr(args, "preset", None):
         patch["preset"] = args.preset.strip()
@@ -923,12 +1010,12 @@ def _cmd_set_theme(args: argparse.Namespace) -> int:
 
     if not patch:
         print(
-            "请提供 --file、--preset，或至少指定 --name / --label / --badge / --id / --motif / --effects / --bg-image-* / --disable 之一",
+            "请提供 --file、--preset、--draw-svg / --particle-spec / --particle-layers / --custom-canvas，或至少指定 --name / --label / --badge / --id / --motif / --effects / --bg-image-* / --disable 之一",
             file=sys.stderr,
         )
         return 1
 
-    if args.file and not any(
+    if args.file and not has_draw_flags and not any(
         [
             getattr(args, "preset", None),
             args.name is not None,
@@ -954,6 +1041,15 @@ def _cmd_set_theme(args: argparse.Namespace) -> int:
     saved_path = featured_theme_core.featured_theme_file_path()
     label = (updated.get("name") if isinstance(updated, dict) else "已下线")
     print(f"已更新限定主题配置（{label}）：{saved_path}")
+    return 0
+
+
+def _cmd_show_draw_schema() -> int:
+    import json
+
+    from server import featured_theme_core
+
+    print(json.dumps(featured_theme_core.CUSTOM_DRAW_SCHEMA, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -1150,9 +1246,9 @@ def _cmd_clear_theme() -> int:
     _apply_theme_runtime_env()
     cleared, target = featured_theme_core.clear_featured_theme_file()
     if cleared:
-        print(f"已清除限定主题覆盖文件：{target}")
+        print(f"已清除限定主题覆盖文件（客户端将回落为默认深浅色）：{target}")
     else:
-        print("当前无限定主题覆盖文件")
+        print("当前无限定主题覆盖文件（客户端为默认深浅色）")
     return 0
 
 
@@ -1368,10 +1464,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_set_theme.add_argument("--effects", default=None, help="逗号分隔的背景特效列表（如 snow,stars；传 none 清空）")
     p_set_theme.add_argument("--bg-image-light", default=None, help="浅色模式 HTTPS 背景图 URL（传空字符串清除）")
     p_set_theme.add_argument("--bg-image-dark", default=None, help="深色模式 HTTPS 背景图 URL（传空字符串清除）")
+    p_set_theme.add_argument("--particle-spec", default=None, help="粒子配置 JSON 或 @path.json（传 none 清空）")
+    p_set_theme.add_argument("--particle-layers", default=None, help="多图层粒子配置 JSON 数组或 @path.json（传 none 清空）")
+    p_set_theme.add_argument("--custom-canvas", default=None, help="任意背景矢量场景 JSON 数组或 @path.json（传 none 清空）")
+    p_set_theme.add_argument("--draw-svg", default=None, help="快速下发 SVG path d 字符串作为自定义粒子图形")
+    p_set_theme.add_argument("--draw-viewbox", default=None, help="--draw-svg 的 viewBox（如 '0 0 24 24'，默认 '-1 -1 2 2'）")
+    p_set_theme.add_argument("--draw-colors", default=None, help="--draw-svg 逗号分隔十六进制颜色（默认 '#10B981,#34D399'）")
+    p_set_theme.add_argument("--draw-size", default=None, help="--draw-svg 粒子大小 'min,max'（默认 '12,22'）")
     p_set_theme.add_argument("--disable", action="store_true", help="下线当前特色主题（active=false）")
 
     sub.add_parser("list-themes", help="列出内置可热切换主题预设与当前生效主题")
     sub.add_parser("show-theme", help="查看当前生效的限定主题配置")
+    sub.add_parser("show-draw-schema", help="打印后端任意矢量绘制 JSON 协议与内置形状")
     sub.add_parser("clear-theme", help="移除服务端限定主题覆盖文件")
 
     p_show_plans = sub.add_parser("show-plans", help="查看当前生效的 Pro 会员套餐配置")
@@ -1478,6 +1582,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         return _cmd_show_theme()
     if args.command == "clear-theme":
         return _cmd_clear_theme()
+    if args.command == "show-draw-schema":
+        return _cmd_show_draw_schema()
     if args.command == "show-plans":
         return _cmd_show_plans(args)
     if args.command == "list-plan-presets":

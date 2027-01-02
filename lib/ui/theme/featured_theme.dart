@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../ios/universal_particle_layer.dart';
+import '../ios/vector_draw_engine.dart';
+
 class FeaturedThemeColors {
   final Color accent;
   final Color accentDark;
@@ -294,6 +297,8 @@ class FeaturedThemeConfig {
   final FeaturedBackgroundConfig? background;
   final FeaturedParticlesConfig? particles;
   final Map<String, dynamic>? particleSpec;
+  final List<Map<String, dynamic>> particleLayers;
+  final List<Map<String, dynamic>> customCanvas;
   final FeaturedThemeColors light;
   final FeaturedThemeColors dark;
 
@@ -311,9 +316,40 @@ class FeaturedThemeConfig {
     this.background,
     this.particles,
     this.particleSpec,
+    this.particleLayers = const [],
+    this.customCanvas = const [],
     required this.light,
     required this.dark,
   });
+
+  /// Resolves active particle specifications across `particleLayers` and single
+  /// `particleSpec`, deduplicating identical entries.
+  List<ParticleSpec> resolveParticleSpecs({required bool isDark}) {
+    final specs = <ParticleSpec>[];
+    for (final raw in particleLayers) {
+      final parsed = ParticleSpec.fromJson(raw, isDark: isDark);
+      if (parsed != null && !specs.contains(parsed)) {
+        specs.add(parsed);
+      }
+    }
+    if (particleSpec != null) {
+      final parsed = ParticleSpec.fromJson(particleSpec, isDark: isDark);
+      if (parsed != null && !specs.contains(parsed)) {
+        specs.add(parsed);
+      }
+    }
+    return specs;
+  }
+
+  /// Resolves arbitrary background vector scene items from `customCanvas`.
+  List<CustomCanvasItem> resolveCustomCanvas() {
+    final items = <CustomCanvasItem>[];
+    for (final raw in customCanvas) {
+      final parsed = CustomCanvasItem.fromJson(raw);
+      if (parsed != null) items.add(parsed);
+    }
+    return items;
+  }
 
   /// Short display label appended after "特色主题•" in Settings.
   /// Prefers explicit backend `label` when non-empty, otherwise falls back to `name`.
@@ -393,9 +429,33 @@ class FeaturedThemeConfig {
     final rawSpec = json['particleSpec'];
     final parsedParticleSpec = rawSpec is Map<String, dynamic>
         ? Map<String, dynamic>.from(rawSpec)
-        : (rawParticles is Map<String, dynamic> && rawParticles['shape'] != null
+        : (rawParticles is Map<String, dynamic> &&
+                (rawParticles['shape'] != null ||
+                    rawParticles['customDraw'] != null)
             ? Map<String, dynamic>.from(rawParticles)
             : null);
+    final rawLayers = json['particleLayers'];
+    final parsedParticleLayers = <Map<String, dynamic>>[];
+    if (rawLayers is List) {
+      for (final item in rawLayers) {
+        if (item is Map<String, dynamic>) {
+          parsedParticleLayers.add(Map<String, dynamic>.from(item));
+        } else if (item is Map) {
+          parsedParticleLayers.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+    final rawCanvas = json['customCanvas'];
+    final parsedCustomCanvas = <Map<String, dynamic>>[];
+    if (rawCanvas is List) {
+      for (final item in rawCanvas) {
+        if (item is Map<String, dynamic>) {
+          parsedCustomCanvas.add(Map<String, dynamic>.from(item));
+        } else if (item is Map) {
+          parsedCustomCanvas.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
     final rawLabel = (json['label'] ?? json['short_name'] ?? json['shortName'])
         ?.toString()
         .trim();
@@ -415,6 +475,8 @@ class FeaturedThemeConfig {
       background: effectiveBg,
       particles: parsedParticles,
       particleSpec: parsedParticleSpec,
+      particleLayers: List.unmodifiable(parsedParticleLayers),
+      customCanvas: List.unmodifiable(parsedCustomCanvas),
       light: lightMap is Map<String, dynamic>
           ? FeaturedThemeColors.fromJson(lightMap, newYear2027.light)
           : newYear2027.light,
@@ -438,6 +500,8 @@ class FeaturedThemeConfig {
           'background': background!.toJson(),
         if (particles != null) 'particles': particles!.toJson(),
         if (particleSpec != null) 'particleSpec': particleSpec,
+        if (particleLayers.isNotEmpty) 'particleLayers': particleLayers,
+        if (customCanvas.isNotEmpty) 'customCanvas': customCanvas,
         'light': light.toJson(),
         'dark': dark.toJson(),
       };

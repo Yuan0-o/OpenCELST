@@ -33,11 +33,16 @@ class FeaturedThemeBackendTests(unittest.TestCase):
         env["FEATURED_THEME_FILE"] = str(theme_file)
         return env
 
-    def test_default_theme_and_env_overrides_do_not_mutate_default(self) -> None:
+    def test_default_theme_is_none_and_env_overrides_do_not_mutate_default(self) -> None:
         baseline = copy.deepcopy(core.DEFAULT_FEATURED_THEME)
         with tempfile.TemporaryDirectory() as td:
             theme_file = Path(td) / "featured_theme.json"
             with mock.patch.dict(os.environ, self._clean_env(theme_file), clear=True):
+                # Without file or env override, featured theme is completely off (None).
+                self.assertIsNone(core.load_featured_theme())
+
+                # Explicit env JSON enables featured theme and applies name/label overrides.
+                os.environ["FEATURED_THEME_JSON"] = json.dumps(core.DEFAULT_FEATURED_THEME, ensure_ascii=False)
                 theme = core.load_featured_theme()
                 self.assertIsNotNone(theme)
                 self.assertEqual(theme["name"], "元旦限定")
@@ -52,42 +57,51 @@ class FeaturedThemeBackendTests(unittest.TestCase):
         self.assertEqual(core.DEFAULT_FEATURED_THEME, baseline)
 
     def test_upsert_disable_clear_and_label_reset(self) -> None:
-        default_ver = core.DEFAULT_FEATURED_THEME["version"]
         with tempfile.TemporaryDirectory() as td:
             theme_file = Path(td) / "featured_theme.json"
             with mock.patch.dict(os.environ, self._clean_env(theme_file), clear=True):
-                # Set explicit label first
+                # Creating custom theme when inactive uses clean neutral base (no fireworks)
                 res = core.upsert_featured_theme({"name": "旧主题名", "label": "旧标签"})
                 self.assertIsNotNone(res)
                 self.assertEqual(res["name"], "旧主题名")
                 self.assertEqual(res["label"], "旧标签")
-                self.assertEqual(res["version"], default_ver + 1)
+                self.assertEqual(res["version"], 1)
+                self.assertNotIn("fireworks", res)
+                self.assertEqual(res["effects"], [])
 
                 # Updating name without label clears stale label and bumps version
                 updated = core.upsert_featured_theme({"name": "春节限定"})
                 self.assertIsNotNone(updated)
                 self.assertEqual(updated["name"], "春节限定")
                 self.assertNotIn("label", updated)
-                self.assertEqual(updated["version"], default_ver + 2)
+                self.assertEqual(updated["version"], 2)
                 self.assertEqual(core.load_featured_theme()["name"], "春节限定")
 
-                # Disable theme
+                # Disable theme bumps version and returns None
                 self.assertIsNone(core.upsert_featured_theme({"active": False}))
                 self.assertIsNone(core.load_featured_theme())
+                raw_disabled = json.loads(theme_file.read_text(encoding="utf-8"))
+                self.assertFalse(raw_disabled["active"])
+                self.assertEqual(raw_disabled["version"], 3)
 
-                # Clear override restores default 元旦限定
+                # Re-enabling preserves monotonic version
+                re_enabled = core.upsert_featured_theme({"preset": "dragon_boat"})
+                self.assertIsNotNone(re_enabled)
+                self.assertEqual(re_enabled["id"], "dragon_boat")
+                self.assertEqual(re_enabled["version"], 4)
+                self.assertEqual(re_enabled["particleSpec"]["shape"], "zongzi")
+
+                # Clear override returns None (falls back to default light/dark, NOT 元旦限定)
                 cleared, path = core.clear_featured_theme_file()
                 self.assertTrue(cleared)
                 self.assertEqual(path, theme_file)
-                self.assertEqual(core.load_featured_theme()["name"], "元旦限定")
+                self.assertIsNone(core.load_featured_theme())
 
                 # Second clear is a no-op
                 cleared2, _ = core.clear_featured_theme_file()
                 self.assertFalse(cleared2)
 
     def test_manage_pro_cli_theme_patch_show_and_clear(self) -> None:
-        default_ver = core.DEFAULT_FEATURED_THEME["version"]
-
         def run_cli(*argv: str) -> tuple[int, str, str]:
             out = io.StringIO()
             err = io.StringIO()
@@ -109,7 +123,7 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 saved = json.loads(theme_file.read_text(encoding="utf-8"))
                 self.assertEqual(saved["name"], "中秋限定主题")
                 self.assertEqual(saved["label"], "中秋限定")
-                self.assertEqual(saved["version"], default_ver + 1)
+                self.assertEqual(saved["version"], 1)
 
                 # Patching --name alone clears stale label
                 rc, _, _ = run_cli("set-theme", "--name", "中秋限定")
@@ -117,7 +131,7 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 saved2 = json.loads(theme_file.read_text(encoding="utf-8"))
                 self.assertEqual(saved2["name"], "中秋限定")
                 self.assertNotIn("label", saved2)
-                self.assertEqual(saved2["version"], default_ver + 2)
+                self.assertEqual(saved2["version"], 2)
 
                 # show-theme prints effective theme
                 rc, out, _ = run_cli("show-theme")
@@ -131,14 +145,15 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertIsNone(json.loads(out))
 
-                # clear-theme restores default
-                rc, _, _ = run_cli("clear-theme")
+                # clear-theme leaves theme off (None -> default light/dark)
+                rc, clear_out, _ = run_cli("clear-theme")
                 self.assertEqual(rc, 0)
+                self.assertIn("默认深浅色", clear_out)
                 self.assertFalse(theme_file.exists())
 
                 rc, out, _ = run_cli("show-theme")
                 self.assertEqual(rc, 0)
-                self.assertEqual(json.loads(out)["name"], "元旦限定")
+                self.assertIsNone(json.loads(out))
 
     def test_public_and_admin_featured_theme_endpoints(self) -> None:
         try:
@@ -151,13 +166,13 @@ class FeaturedThemeBackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             theme_file = Path(td) / "featured_theme.json"
             with mock.patch.dict(os.environ, self._clean_env(theme_file), clear=True):
-                # Default public endpoint returns 元旦限定
+                # Default public endpoint returns None (default light/dark)
                 r_pub = client.get("/api/theme/featured")
                 self.assertEqual(r_pub.status_code, 200)
                 pub_body = r_pub.json()
                 self.assertTrue(pub_body["ok"])
-                self.assertEqual(pub_body["theme"]["name"], "元旦限定")
-                default_ver = pub_body["theme"]["version"]
+                self.assertIsNone(pub_body["theme"])
+                default_ver = 0
 
                 # Fail closed (503) when no admin token is configured
                 self.assertEqual(client.get("/api/admin/theme/featured").status_code, 503)
@@ -214,11 +229,11 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 self.assertIsNone(r_off.json()["theme"])
                 self.assertIsNone(client.get("/api/theme/featured").json()["theme"])
 
-                # Clear override restores default 元旦限定
+                # Clear override returns None (falls back to default light/dark)
                 r_del = client.delete("/api/admin/theme/featured", headers=headers)
                 self.assertEqual(r_del.status_code, 200)
                 self.assertTrue(r_del.json()["cleared"])
-                self.assertEqual(r_del.json()["theme"]["name"], "元旦限定")
+                self.assertIsNone(r_del.json()["theme"])
 
                 # Reject invalid non-dict body
                 r_bad = client.put(
@@ -228,13 +243,16 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 )
                 self.assertEqual(r_bad.status_code, 400)
 
-                # Admin GET exposes built-in hot-switch presets
+                # Admin GET exposes built-in hot-switch presets + draw capabilities
                 r_admin2 = client.get("/api/admin/theme/featured", headers=headers)
                 self.assertEqual(r_admin2.status_code, 200)
                 preset_ids = {p["id"] for p in r_admin2.json()["presets"]}
                 self.assertIn("winter_snow", preset_ids)
                 self.assertIn("sakura_spring", preset_ids)
                 self.assertIn("aurora_night", preset_ids)
+                self.assertIn("dragon_boat", preset_ids)
+                self.assertIn("zongzi", r_admin2.json()["builtin_shapes"])
+                self.assertIn("commandTypes", r_admin2.json()["draw_capabilities"])
 
                 # Hot-switch preset + deep-merge light override + HTTPS background sanitization
                 r_preset = client.put(
@@ -298,8 +316,104 @@ class FeaturedThemeBackendTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(json.loads(out2)["effects"], [])
 
-                rc, _, _ = run_cli("set-theme", "--preset", "nonexistent")
-                self.assertEqual(rc, 1)
+    def test_dragon_boat_zongzi_and_custom_draw_sanitization(self) -> None:
+        preset = core.get_featured_theme_preset("dragon_boat")
+        self.assertIsNotNone(preset)
+        self.assertEqual(preset["particleSpec"]["shape"], "zongzi")
+        self.assertEqual(preset["particles"]["shape"], "zongzi")
+        self.assertIn("zongzi", core.BUILTIN_PARTICLE_SHAPES)
+
+        with tempfile.TemporaryDirectory() as td:
+            theme_file = Path(td) / "featured_theme.json"
+            with mock.patch.dict(os.environ, self._clean_env(theme_file), clear=True):
+                res = core.upsert_featured_theme(
+                    {
+                        "name": "自由绘图主题",
+                        "particleSpec": {
+                            "direction": "up",
+                            "wind": 12.5,
+                            "scalePulse": 0.2,
+                            "customDraw": {
+                                "viewBox": [0, 0, 24, 24],
+                                "commands": [
+                                    {"type": "path", "d": "M12 2L22 20H2Z", "fill": "$particle"},
+                                    {"type": "bogus_invalid", "x": 1},
+                                    {"type": "text", "text": "福", "x": 12, "y": 14, "fontSize": 6},
+                                ],
+                            },
+                        },
+                        "particleLayers": [
+                            {"shape": "zongzi", "colors": ["#15803D"]},
+                            {"shape": "custom", "customDraw": {"svgPath": "M0 0L1 1"}},
+                        ]
+                        + [{"shape": "star"} for _ in range(10)],
+                        "customCanvas": [
+                            {
+                                "x": 0.2,
+                                "y": 0.3,
+                                "size": 0.15,
+                                "draw": {
+                                    "viewBox": [-1, -1, 2, 2],
+                                    "commands": [{"type": "circle", "cx": 0, "cy": 0, "r": 0.8, "fill": "#FFD60A"}],
+                                },
+                            }
+                        ]
+                        * 60,
+                    }
+                )
+                self.assertIsNotNone(res)
+                self.assertEqual(res["particleSpec"]["shape"], "custom")
+                self.assertEqual(res["particleSpec"]["direction"], "up")
+                self.assertEqual(len(res["particleSpec"]["customDraw"]["commands"]), 2)
+                self.assertEqual(len(res["particleLayers"]), 6)
+                self.assertEqual(len(res["customCanvas"]), 48)
+
+                # Test CLI --draw-svg and show-draw-schema
+                out = io.StringIO()
+                err = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = mp.main(["show-draw-schema"])
+                self.assertEqual(rc, 0)
+                schema = json.loads(out.getvalue())
+                self.assertIn("zongzi", schema["builtinShapes"])
+
+                out2 = io.StringIO()
+                err2 = io.StringIO()
+                with redirect_stdout(out2), redirect_stderr(err2):
+                    rc2 = mp.main(
+                        [
+                            "set-theme",
+                            "--name",
+                            "SVG测试",
+                            "--draw-svg",
+                            "M12 2L22 20H2Z",
+                            "--draw-viewbox",
+                            "0 0 24 24",
+                            "--draw-colors",
+                            "#FF453A,#FFD60A",
+                            "--draw-size",
+                            "10,20",
+                        ]
+                    )
+                self.assertEqual(rc2, 0)
+                loaded = core.load_featured_theme()
+                self.assertEqual(loaded["particleSpec"]["customDraw"]["viewBox"], [0.0, 0.0, 24.0, 24.0])
+                self.assertEqual(loaded["particleSpec"]["minSize"], 10.0)
+                self.assertEqual(loaded["particleSpec"]["maxSize"], 20.0)
+                self.assertEqual(loaded["particleSpec"]["colors"], ["#FF453A", "#FFD60A"])
+
+                # Clearing customCanvas/particleLayers via None removes them cleanly
+                cleared_draw = core.upsert_featured_theme(
+                    {"particleLayers": None, "customCanvas": []}
+                )
+                self.assertNotIn("particleLayers", cleared_draw)
+                self.assertNotIn("customCanvas", cleared_draw)
+
+                out3 = io.StringIO()
+                err3 = io.StringIO()
+                with redirect_stdout(out3), redirect_stderr(err3):
+                    rc3 = mp.main(["set-theme", "--preset", "nonexistent"])
+                self.assertEqual(rc3, 1)
 
 
 if __name__ == "__main__":

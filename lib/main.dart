@@ -999,8 +999,7 @@ class _OpenCelstAppState extends State<OpenCelstApp>
         _assistantStore.clearInMemory();
       }
     }
-    if (_themeController.featuredTheme == null &&
-        _authController.apiBaseUrl.isNotEmpty) {
+    if (_authController.apiBaseUrl.isNotEmpty) {
       unawaited(
         _themeController.refreshFeaturedThemeIfStale(
           _authController.apiBaseUrl,

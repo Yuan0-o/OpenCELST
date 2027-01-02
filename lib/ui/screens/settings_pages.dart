@@ -100,41 +100,48 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (tc != null) ...[
+                      if (tc != null)
                         AnimatedBuilder(
                           animation: tc,
                           builder: (context, _) {
-                            final themeLabel =
-                                tc.featuredTheme?.displayLabel ?? '';
+                            final currentFeatured = tc.featuredTheme;
+                            if (currentFeatured == null) {
+                              return const SizedBox.shrink();
+                            }
+                            final themeLabel = currentFeatured.displayLabel;
                             final rowTitle = themeLabel.isNotEmpty
                                 ? '特色主题•$themeLabel'
                                 : '特色主题';
-                            return CelstGroupedList(
-                              header: '外观',
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                CelstGroupedRow(
-                                  icon: Icons.palette_rounded,
-                                  iconBg: p.accent,
-                                  title: rowTitle,
-                                  titleMaxLines: 1,
-                                  titleOverflow: TextOverflow.ellipsis,
-                                  showChevron: false,
-                                  trailing: Switch.adaptive(
-                                    key: SettingsPage.featuredThemeSwitchKey,
-                                    value: tc.featuredThemeEnabled,
-                                    onChanged: (val) =>
-                                        tc.setFeaturedThemeEnabled(val),
-                                  ),
-                                  onTap: () => tc.setFeaturedThemeEnabled(
-                                    !tc.featuredThemeEnabled,
-                                  ),
+                                CelstGroupedList(
+                                  header: '外观',
+                                  children: [
+                                    CelstGroupedRow(
+                                      icon: Icons.palette_rounded,
+                                      iconBg: p.accent,
+                                      title: rowTitle,
+                                      titleMaxLines: 1,
+                                      titleOverflow: TextOverflow.ellipsis,
+                                      showChevron: false,
+                                      trailing: Switch.adaptive(
+                                        key: SettingsPage.featuredThemeSwitchKey,
+                                        value: tc.featuredThemeEnabled,
+                                        onChanged: (val) =>
+                                            tc.setFeaturedThemeEnabled(val),
+                                      ),
+                                      onTap: () => tc.setFeaturedThemeEnabled(
+                                        !tc.featuredThemeEnabled,
+                                      ),
+                                    ),
+                                  ],
                                 ),
+                                const SizedBox(height: 18),
                               ],
                             );
                           },
                         ),
-                        const SizedBox(height: 18),
-                      ],
                       if (widget.historyStore != null) ...[
                         CelstGroupedList(
                           header: '数据',

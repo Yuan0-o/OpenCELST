@@ -8,6 +8,7 @@ import '../theme/desktop_perf.dart';
 import '../theme/featured_theme.dart';
 import '../theme/theme_controller.dart';
 import 'universal_particle_layer.dart';
+import 'vector_draw_engine.dart';
 import '../theme/ios_tokens.dart';
 
 /// Determines whether ambient fireworks should render for the active [palette].
@@ -260,19 +261,57 @@ class _CelstAmbientBackgroundState extends State<CelstAmbientBackground>
           ),
         Builder(builder: (ctx) {
           final ft = ThemeControllerScope.maybeOf(ctx)?.activeFeaturedTheme;
-          final specMap = ft?.particleSpec;
-          final spec = ParticleSpec.fromJson(specMap, isDark: p.isDark);
-          if (spec == null) return const SizedBox.shrink();
+          final rawCanvas = ft != null && ft.customCanvas.isNotEmpty
+              ? ft.customCanvas
+              : p.featuredCustomCanvas;
+          final canvasItems = <CustomCanvasItem>[];
+          for (final raw in rawCanvas) {
+            final item = CustomCanvasItem.fromJson(raw);
+            if (item != null) canvasItems.add(item);
+          }
+
+          final specs = <ParticleSpec>[];
+          final rawLayers = ft != null && ft.particleLayers.isNotEmpty
+              ? ft.particleLayers
+              : p.featuredParticleLayers;
+          for (final raw in rawLayers) {
+            final s = ParticleSpec.fromJson(raw, isDark: p.isDark);
+            if (s != null && !specs.contains(s)) specs.add(s);
+          }
+          final singleMap = ft?.particleSpec ?? p.featuredParticleSpec;
+          if (singleMap != null) {
+            final s = ParticleSpec.fromJson(singleMap, isDark: p.isDark);
+            if (s != null && !specs.contains(s)) specs.add(s);
+          }
+
+          if (canvasItems.isEmpty && specs.isEmpty) {
+            return const SizedBox.shrink();
+          }
+
           return Positioned.fill(
             child: IgnorePointer(
               child: RepaintBoundary(
                 child: ValueListenableBuilder<double>(
                   valueListenable: _elapsed,
-                  builder: (_, elapsed, __) => CustomPaint(
-                    painter: UniversalParticlePainter(
-                      spec: spec,
-                      elapsedSec: elapsed,
-                    ),
+                  builder: (_, elapsed, __) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (canvasItems.isNotEmpty)
+                        CustomPaint(
+                          painter: CustomScenePainter(
+                            items: canvasItems,
+                            elapsedSec: elapsed,
+                            isDark: p.isDark,
+                          ),
+                        ),
+                      for (final spec in specs)
+                        CustomPaint(
+                          painter: UniversalParticlePainter(
+                            spec: spec,
+                            elapsedSec: elapsed,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),

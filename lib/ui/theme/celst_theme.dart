@@ -202,6 +202,9 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
   final FeaturedFireworksConfig? featuredFireworks;
   final FeaturedBackgroundConfig? featuredBackground;
   final FeaturedParticlesConfig? featuredParticles;
+  final Map<String, dynamic>? featuredParticleSpec;
+  final List<Map<String, dynamic>> featuredParticleLayers;
+  final List<Map<String, dynamic>> featuredCustomCanvas;
 
   const CelstPalette({
     required this.isDark,
@@ -277,6 +280,9 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     this.featuredFireworks,
     this.featuredBackground,
     this.featuredParticles,
+    this.featuredParticleSpec,
+    this.featuredParticleLayers = const [],
+    this.featuredCustomCanvas = const [],
   });
 
   static const CelstPalette light = CelstPalette(
@@ -484,6 +490,9 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
     FeaturedFireworksConfig? featuredFireworks,
     FeaturedBackgroundConfig? featuredBackground,
     FeaturedParticlesConfig? featuredParticles,
+    Map<String, dynamic>? featuredParticleSpec,
+    List<Map<String, dynamic>>? featuredParticleLayers,
+    List<Map<String, dynamic>>? featuredCustomCanvas,
   }) {
     return CelstPalette(
       isDark: isDark ?? this.isDark,
@@ -560,6 +569,10 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       featuredFireworks: featuredFireworks ?? this.featuredFireworks,
       featuredBackground: featuredBackground ?? this.featuredBackground,
       featuredParticles: featuredParticles ?? this.featuredParticles,
+      featuredParticleSpec: featuredParticleSpec ?? this.featuredParticleSpec,
+      featuredParticleLayers:
+          featuredParticleLayers ?? this.featuredParticleLayers,
+      featuredCustomCanvas: featuredCustomCanvas ?? this.featuredCustomCanvas,
     );
   }
 
@@ -668,6 +681,12 @@ class CelstPalette extends ThemeExtension<CelstPalette> {
       featuredBackground:
           t < 0.5 ? featuredBackground : other.featuredBackground,
       featuredParticles: t < 0.5 ? featuredParticles : other.featuredParticles,
+      featuredParticleSpec:
+          t < 0.5 ? featuredParticleSpec : other.featuredParticleSpec,
+      featuredParticleLayers:
+          t < 0.5 ? featuredParticleLayers : other.featuredParticleLayers,
+      featuredCustomCanvas:
+          t < 0.5 ? featuredCustomCanvas : other.featuredCustomCanvas,
     );
   }
 }
@@ -1050,6 +1069,9 @@ class CelstColors {
       featuredFireworks: featured.fireworks,
       featuredBackground: featured.background,
       featuredParticles: featured.particles,
+      featuredParticleSpec: featured.particleSpec,
+      featuredParticleLayers: featured.particleLayers,
+      featuredCustomCanvas: featured.customCanvas,
     );
   }
 

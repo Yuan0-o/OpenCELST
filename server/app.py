@@ -1414,6 +1414,8 @@ def get_admin_featured_theme(request: Request):
             "ok": True,
             "theme": _load_featured_theme(),
             "presets": featured_theme_core.list_featured_theme_presets(),
+            "builtin_shapes": list(featured_theme_core.BUILTIN_PARTICLE_SHAPES),
+            "draw_capabilities": featured_theme_core.CUSTOM_DRAW_SCHEMA,
             "override_file": str(path),
             "has_override_file": path.is_file(),
         },
