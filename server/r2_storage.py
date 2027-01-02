@@ -569,6 +569,112 @@ class R2StorageClient:
             log.warning("R2 delete error: %s", exc)
             return False
 
+    def put_bucket_cors(
+        self,
+        allowed_origins: Optional[list[str]] = None,
+        *,
+        timeout: float = 20.0,
+    ) -> dict[str, Any]:
+        """Configure S3 CORS rules on the R2 bucket so Web clients can fetch redirected ZIPs/media."""
+        if not self.is_configured():
+            return {"ok": False, "error": "r2_not_configured"}
+        import base64
+        import httpx  # type: ignore
+
+        origins = allowed_origins or [
+            "https://app.opencelst.cv",
+            "https://opencelst.cv",
+            "https://exercise.opencelst.cv",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+        ]
+        origin_xml = "".join(
+            f"<AllowedOrigin>{o.strip()}</AllowedOrigin>" for o in origins if o.strip()
+        )
+        cors_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            "<CORSConfiguration>"
+            "<CORSRule>"
+            f"{origin_xml}"
+            "<AllowedMethod>GET</AllowedMethod>"
+            "<AllowedMethod>HEAD</AllowedMethod>"
+            "<AllowedHeader>*</AllowedHeader>"
+            "<ExposeHeader>Content-Length</ExposeHeader>"
+            "<ExposeHeader>Content-Range</ExposeHeader>"
+            "<ExposeHeader>Accept-Ranges</ExposeHeader>"
+            "<ExposeHeader>ETag</ExposeHeader>"
+            "<ExposeHeader>Content-Disposition</ExposeHeader>"
+            "<MaxAgeSeconds>86400</MaxAgeSeconds>"
+            "</CORSRule>"
+            "</CORSConfiguration>"
+        ).encode("utf-8")
+        content_md5 = base64.b64encode(hashlib.md5(cors_xml).digest()).decode("ascii")
+        url, headers = self._signed_headers(
+            "PUT",
+            "",
+            cors_xml,
+            content_type="application/xml",
+            query_params={"cors": ""},
+        )
+        headers["Content-MD5"] = content_md5
+        # Re-sign including content-md5 header
+        t = _dt.datetime.now(_dt.timezone.utc)
+        amz_date = t.strftime("%Y%m%dT%H%M%SZ")
+        date_stamp = t.strftime("%Y%m%d")
+        region = "auto"
+        service = "s3"
+        payload_hash = _sha256_hex(cors_xml)
+        sign_headers = {
+            "host": self._host,
+            "content-md5": content_md5,
+            "content-type": "application/xml",
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+        }
+        sorted_keys = sorted(sign_headers.keys())
+        canonical_headers = "".join(f"{k}:{sign_headers[k]}\n" for k in sorted_keys)
+        signed_headers_str = ";".join(sorted_keys)
+        canonical_request = "\n".join(
+            [
+                "PUT",
+                f"/{quote(self.bucket, safe='-_.~')}/",
+                "cors=",
+                canonical_headers,
+                signed_headers_str,
+                payload_hash,
+            ]
+        )
+        scope = f"{date_stamp}/{region}/{service}/aws4_request"
+        string_to_sign = "\n".join(
+            ["AWS4-HMAC-SHA256", amz_date, scope, _sha256_hex(canonical_request.encode("utf-8"))]
+        )
+        sk = _signing_key(self.secret_access_key, date_stamp, region, service)
+        sig = hmac.new(sk, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+        req_headers = {
+            "Host": self._host,
+            "Content-MD5": content_md5,
+            "Content-Type": "application/xml",
+            "x-amz-content-sha256": payload_hash,
+            "x-amz-date": amz_date,
+            "Authorization": (
+                f"AWS4-HMAC-SHA256 Credential={self.access_key_id}/{scope}, "
+                f"SignedHeaders={signed_headers_str}, Signature={sig}"
+            ),
+        }
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.put(url, content=cors_xml, headers=req_headers)
+            if 200 <= resp.status_code < 300:
+                return {"ok": True, "status": resp.status_code, "origins": origins}
+            return {
+                "ok": False,
+                "status": resp.status_code,
+                "error": resp.text[:300],
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.warning("R2 put_bucket_cors error: %s", exc)
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
 
 def get_r2_client() -> R2StorageClient:
     return R2StorageClient.from_env()

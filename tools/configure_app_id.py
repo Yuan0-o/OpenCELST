@@ -142,6 +142,7 @@ def _configure_android(root: Path, app_id: str) -> None:
                         or "runShizukuInstallCmd" not in new_content
                         or "cv.opencelst.app/wakelock" not in new_content
                         or "decorView.keepScreenOn" not in new_content
+                        or "requestMediaPermissions" not in new_content
                     )
                 ):
                     new_content = (
@@ -191,11 +192,13 @@ def _configure_android(root: Path, app_id: str) -> None:
                         '    private val notifyPayloadExtra = "opencelst_notify_payload"\n'
                         '    private val shizukuPackage = "moe.shizuku.privileged.api"\n'
                         "    private val shizukuRequestCode = 1043\n"
+                        "    private val mediaPermRequestCode = 1044\n"
                         "    private val ioExecutor = Executors.newSingleThreadExecutor()\n"
                         "    private var nextNotifyId = 2001\n"
                         "    private var pendingNotifyPayload: String? = null\n"
                         "    private var notifyChannel: MethodChannel? = null\n"
                         "    private var pendingShizukuResult: MethodChannel.Result? = null\n"
+                        "    private var pendingMediaPermResult: MethodChannel.Result? = null\n"
                         "    private var screenKeepAwakeEnabled = false\n\n"
                         "    private val shizukuPermissionListener =\n"
                         "        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->\n"
@@ -329,6 +332,11 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "                    }\n"
                         '                    "openDownloadsFolder" -> {\n'
                         "                        result.success(openDownloadsFolder())\n"
+                        "                    }\n"
+                        '                    "requestMediaPermissions" -> {\n'
+                        '                        val wantAudio = call.argument<Boolean>("audio") == true\n'
+                        '                        val wantVideo = call.argument<Boolean>("video") == true\n'
+                        "                        requestMediaPermissions(wantAudio, wantVideo, result)\n"
                         "                    }\n"
                         "                    else -> result.notImplemented()\n"
                         "                }\n"
@@ -1092,6 +1100,52 @@ def _configure_android(root: Path, app_id: str) -> None:
                         "            }\n"
                         "        } catch (_: Exception) {\n"
                         "            false\n"
+                        "        }\n"
+                        "    }\n\n"
+                        "    private fun requestMediaPermissions(\n"
+                        "        wantAudio: Boolean,\n"
+                        "        wantVideo: Boolean,\n"
+                        "        result: MethodChannel.Result\n"
+                        "    ) {\n"
+                        "        val missing = mutableListOf<String>()\n"
+                        "        val hasAudioNow = ContextCompat.checkSelfPermission(\n"
+                        "            this,\n"
+                        "            Manifest.permission.RECORD_AUDIO\n"
+                        "        ) == PackageManager.PERMISSION_GRANTED\n"
+                        "        val hasVideoNow = ContextCompat.checkSelfPermission(\n"
+                        "            this,\n"
+                        "            Manifest.permission.CAMERA\n"
+                        "        ) == PackageManager.PERMISSION_GRANTED\n"
+                        "        if (wantAudio && !hasAudioNow) missing.add(Manifest.permission.RECORD_AUDIO)\n"
+                        "        if (wantVideo && !hasVideoNow) missing.add(Manifest.permission.CAMERA)\n"
+                        "        if (missing.isEmpty()) {\n"
+                        '            result.success(mapOf("audio" to hasAudioNow, "video" to hasVideoNow))\n'
+                        "            return\n"
+                        "        }\n"
+                        "        pendingMediaPermResult?.success(\n"
+                        '            mapOf("audio" to hasAudioNow, "video" to hasVideoNow)\n'
+                        "        )\n"
+                        "        pendingMediaPermResult = result\n"
+                        "        ActivityCompat.requestPermissions(this, missing.toTypedArray(), mediaPermRequestCode)\n"
+                        "    }\n\n"
+                        "    override fun onRequestPermissionsResult(\n"
+                        "        requestCode: Int,\n"
+                        "        permissions: Array<out String>,\n"
+                        "        grantResults: IntArray\n"
+                        "    ) {\n"
+                        "        super.onRequestPermissionsResult(requestCode, permissions, grantResults)\n"
+                        "        if (requestCode == mediaPermRequestCode) {\n"
+                        "            val hasAudio = ContextCompat.checkSelfPermission(\n"
+                        "                this,\n"
+                        "                Manifest.permission.RECORD_AUDIO\n"
+                        "            ) == PackageManager.PERMISSION_GRANTED\n"
+                        "            val hasVideo = ContextCompat.checkSelfPermission(\n"
+                        "                this,\n"
+                        "                Manifest.permission.CAMERA\n"
+                        "            ) == PackageManager.PERMISSION_GRANTED\n"
+                        "            val cb = pendingMediaPermResult\n"
+                        "            pendingMediaPermResult = null\n"
+                        '            cb?.success(mapOf("audio" to hasAudio, "video" to hasVideo))\n'
                         "        }\n"
                         "    }\n\n"
                         "    private fun openDownloadsFolder(): Boolean {\n"
@@ -2090,6 +2144,47 @@ def _configure_macos(root: Path, app_id: str) -> None:
                 win_swift.write_text(stxt, encoding="utf-8")
                 print(f"[MacOS] {win_swift.relative_to(root)} updated (1200x780, min 900x640, centered)")
 
+    # 6b. Patch macos/Runner/AppDelegate.swift (single-instance guard + Dock reopen)
+    app_delegate = macos_dir / "Runner" / "AppDelegate.swift"
+    if app_delegate.exists():
+        ad_txt = app_delegate.read_text(encoding="utf-8")
+        if "OpenCELST_SingleInstance" not in ad_txt:
+            single_instance_methods = (
+                "\n  // OpenCELST_SingleInstance\n"
+                "  override func applicationWillFinishLaunching(_ notification: Notification) {\n"
+                "    super.applicationWillFinishLaunching(notification)\n"
+                "    if let bundleId = Bundle.main.bundleIdentifier {\n"
+                "      let myPid = ProcessInfo.processInfo.processIdentifier\n"
+                "      let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)\n"
+                "        .filter { $0.processIdentifier != myPid }\n"
+                "      if let existing = others.first {\n"
+                "        existing.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])\n"
+                "        NSApp.terminate(nil)\n"
+                "        return\n"
+                "      }\n"
+                "    }\n"
+                "  }\n\n"
+                "  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {\n"
+                "    if !flag {\n"
+                "      if let win = mainFlutterWindow ?? sender.windows.first {\n"
+                "        win.deminiaturize(nil)\n"
+                "        win.makeKeyAndOrderFront(nil)\n"
+                "      }\n"
+                "      sender.activate(ignoringOtherApps: true)\n"
+                "    }\n"
+                "    return true\n"
+                "  }\n"
+            )
+            anchor_close = "  override func applicationShouldTerminateAfterLastWindowClosed"
+            if anchor_close in ad_txt:
+                ad_txt = ad_txt.replace(anchor_close, single_instance_methods + "\n" + anchor_close, 1)
+            else:
+                last_brace = ad_txt.rfind("}")
+                if last_brace != -1:
+                    ad_txt = ad_txt[:last_brace] + single_instance_methods + "}\n"
+            app_delegate.write_text(ad_txt, encoding="utf-8")
+            print(f"[MacOS] {app_delegate.relative_to(root)} updated (single-instance + Dock reopen)")
+
     # 7. Patch macos/Runner/Base.lproj/MainMenu.xib menu titles
     main_menu = macos_dir / "Runner" / "Base.lproj" / "MainMenu.xib"
     if main_menu.exists():
@@ -2187,6 +2282,7 @@ def _configure_windows(root: Path, app_id: str) -> None:
             "cv.opencelst.app/notifications" not in cpp_existing
             or "BringToForeground" not in cpp_existing
             or "cv.opencelst.app/wakelock" not in cpp_existing
+            or "case WM_SETFOCUS:" not in cpp_existing
         ):
             header_src = (
                 "#ifndef RUNNER_FLUTTER_WINDOW_H_\n"
@@ -2525,6 +2621,12 @@ def _configure_windows(root: Path, app_id: str) -> None:
                 "    }\n"
                 "  }\n\n"
                 "  switch (message) {\n"
+                "    case WM_SETFOCUS:\n"
+                "      // Keep Win32 IMM32 focus on the Flutter child view so CJK IME commits Hanzi reliably.\n"
+                "      if (flutter_controller_ && flutter_controller_->view()) {\n"
+                "        ::SetFocus(flutter_controller_->view()->GetNativeWindow());\n"
+                "      }\n"
+                "      return 0;\n"
                 "    case WM_FONTCHANGE:\n"
                 "      flutter_controller_->engine()->ReloadSystemFonts();\n"
                 "      break;\n"

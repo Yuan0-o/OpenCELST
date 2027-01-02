@@ -153,6 +153,7 @@ class IosText {
     'Noto Color Emoji',
     'Noto Emoji',
     'PingFang SC',
+    'Microsoft YaHei UI',
     'Microsoft YaHei',
     'Noto Sans SC',
     'sans-serif',

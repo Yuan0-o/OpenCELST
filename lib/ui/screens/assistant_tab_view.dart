@@ -138,12 +138,16 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     super.initState();
     _inputFocus.onKeyEvent = _onKey;
     _input.addListener(() {
-      final comp = _input.value.composing;
+      final value = _input.value;
+      final comp = value.composing;
       final isComposing = comp.isValid && !comp.isCollapsed;
       if (_wasComposing && !isComposing) {
         _lastComposingEndAt = DateTime.now();
       }
       _wasComposing = isComposing;
+      if (!isComposing && value.text.isNotEmpty) {
+        unawaited(GlyphGuard.ensure(value.text));
+      }
     });
     _auth?.addListener(_onAuthChanged);
     widget.historyStore?.addListener(_onHistoryChanged);
@@ -658,7 +662,11 @@ class _AssistantTabViewState extends State<AssistantTabView> {
         .map((d) => d.uploaded!)
         .toList(growable: false);
     if (text.isEmpty && readyAttachments.isEmpty) return;
-    _input.clear();
+    _input.value = const TextEditingValue(
+      text: '',
+      selection: TextSelection.collapsed(offset: 0),
+      composing: TextRange.empty,
+    );
     setState(() {
       _draftAttachments.clear();
       _follow = true;
@@ -1242,6 +1250,9 @@ class _AssistantTabViewState extends State<AssistantTabView> {
                         focusNode: _inputFocus,
                         minLines: 1,
                         maxLines: 5,
+                        autocorrect: true,
+                        enableSuggestions: true,
+                        enableIMEPersonalizedLearning: true,
                         textInputAction: TextInputAction.newline,
                         keyboardType: TextInputType.multiline,
                         cursorColor: p.accent,
@@ -1299,6 +1310,10 @@ class _AssistantTabViewState extends State<AssistantTabView> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     if (_isMobileEnterPlatform) return KeyEventResult.ignored;
+    // Never hijack Windows/desktop IME process keys or synthetic commit events.
+    if (e.logicalKey == LogicalKeyboardKey.process || e.synthesized) {
+      return KeyEventResult.ignored;
+    }
     if (e.logicalKey != LogicalKeyboardKey.enter &&
         e.logicalKey != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
@@ -1312,7 +1327,7 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     }
     final endedAt = _lastComposingEndAt;
     if (endedAt != null &&
-        DateTime.now().difference(endedAt).inMilliseconds < 120) {
+        DateTime.now().difference(endedAt).inMilliseconds < 300) {
       return KeyEventResult.ignored;
     }
     if (e is KeyRepeatEvent) {
@@ -1321,7 +1336,13 @@ class _AssistantTabViewState extends State<AssistantTabView> {
     if (e is! KeyDownEvent) {
       return KeyEventResult.ignored;
     }
-    unawaited(_send(_input.text));
+    final textToSend = _input.text;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final latestComp = _input.value.composing;
+      if (latestComp.isValid && !latestComp.isCollapsed) return;
+      unawaited(_send(textToSend));
+    });
     return KeyEventResult.handled;
   }
 

@@ -1561,7 +1561,10 @@ def _append_r2_cache_buster(r2_url: str, raw: dict) -> str:
 
 @app.get("/api/exercises/{paper_id}/download")
 @app.get("/api/exercises/{paper_id}/download.zip")
-def download_exercise_zip(paper_id: str):
+def download_exercise_zip(
+    paper_id: str,
+    proxy: int = Query(0, ge=0, le=1),
+):
     from fastapi.responses import RedirectResponse
 
     raw = EXERCISE_CATALOG.get_item_raw(paper_id)
@@ -1574,26 +1577,57 @@ def download_exercise_zip(paper_id: str):
     if raw is None:
         raise HTTPException(status_code=404, detail="试卷资源不存在")
     r2_url = str(raw.get("r2Url") or "").strip()
-    if r2_url:
-        return RedirectResponse(url=_append_r2_cache_buster(r2_url, raw), status_code=302)
     r2_key = str(raw.get("r2Key") or "").strip()
     filename = str(raw.get("filename") or f"{paper_id}.zip")
-    if r2_key:
-        r2 = r2_storage.get_r2_client()
-        presigned = r2.presigned_get_url(
-            r2_key,
-            expires=300,
-            content_disposition=f'attachment; filename="{filename}"',
-        )
-        if presigned:
-            return RedirectResponse(url=presigned, status_code=302)
-        data = r2.download_bytes(r2_key)
-        if data:
-            return Response(
-                content=data,
-                media_type="application/zip",
-                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    if proxy == 1:
+        if r2_key:
+            r2 = r2_storage.get_r2_client()
+            data = r2.download_bytes(r2_key)
+            if data:
+                return Response(
+                    content=data,
+                    media_type="application/zip",
+                    headers={
+                        "Content-Disposition": f'attachment; filename="{filename}"',
+                        "Cache-Control": "public, max-age=3600",
+                    },
+                )
+        if r2_url:
+            import httpx  # type: ignore
+
+            try:
+                with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+                    rr = client.get(_append_r2_cache_buster(r2_url, raw))
+                if rr.status_code == 200 and rr.content:
+                    return Response(
+                        content=rr.content,
+                        media_type="application/zip",
+                        headers={
+                            "Content-Disposition": f'attachment; filename="{filename}"',
+                            "Cache-Control": "public, max-age=3600",
+                        },
+                    )
+            except Exception as exc:
+                log.warning("proxy download_exercise_zip fallback failed for %s: %s", paper_id, exc)
+    else:
+        if r2_url:
+            return RedirectResponse(url=_append_r2_cache_buster(r2_url, raw), status_code=302)
+        if r2_key:
+            r2 = r2_storage.get_r2_client()
+            presigned = r2.presigned_get_url(
+                r2_key,
+                expires=300,
+                content_disposition=f'attachment; filename="{filename}"',
             )
+            if presigned:
+                return RedirectResponse(url=presigned, status_code=302)
+            data = r2.download_bytes(r2_key)
+            if data:
+                return Response(
+                    content=data,
+                    media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+                )
     local_path = str(raw.get("localPath") or "").strip()
     candidates = [
         Path(local_path) if local_path else None,
@@ -1878,11 +1912,33 @@ def _r2_redirect_for_filename(filename: str) -> Optional[Response]:
 
 
 @app.get("/api/papers/online-bank/download/{kind}/{filename}")
-def download_online_bank_file(kind: str, filename: str):
+def download_online_bank_file(
+    kind: str,
+    filename: str,
+    proxy: int = Query(0, ge=0, le=1),
+):
     if "/" not in filename and "\\" not in filename and ".." not in filename and filename.endswith(".zip"):
-        redirect = _r2_redirect_for_filename(filename)
-        if redirect is not None:
-            return redirect
+        if proxy == 1:
+            stem = Path(filename).stem
+            raw = EXERCISE_CATALOG.get_item_raw(stem) if stem else None
+            if isinstance(raw, dict):
+                r2_key = str(raw.get("r2Key") or "").strip()
+                if r2_key:
+                    r2 = r2_storage.get_r2_client()
+                    data = r2.download_bytes(r2_key)
+                    if data:
+                        return Response(
+                            content=data,
+                            media_type="application/zip",
+                            headers={
+                                "Content-Disposition": f'attachment; filename="{filename}"',
+                                "Cache-Control": "public, max-age=3600",
+                            },
+                        )
+        else:
+            redirect = _r2_redirect_for_filename(filename)
+            if redirect is not None:
+                return redirect
     target = BANK_MANAGER.zip_path_for(kind, filename)
     if target is None:
         raise HTTPException(status_code=404, detail="在线题库资源不存在")

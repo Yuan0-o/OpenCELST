@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -942,6 +943,28 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     _maybeIntercept(trimmed);
   }
 
+  Future<({bool audio, bool video})> _requestAndroidWebMediaPermissions({
+    required bool audio,
+    required bool video,
+  }) async {
+    try {
+      const channel = MethodChannel('cv.opencelst.app/browser');
+      final res = await channel.invokeMethod<Map<Object?, Object?>>(
+        'requestMediaPermissions',
+        <String, Object?>{'audio': audio, 'video': video},
+      );
+      if (res == null) return (audio: false, video: false);
+      return (
+        audio: res['audio'] == true,
+        video: res['video'] == true,
+      );
+    } on PlatformException {
+      return (audio: false, video: false);
+    } on MissingPluginException {
+      return (audio: false, video: false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -959,8 +982,27 @@ class _NativeWebViewHostState extends State<_NativeWebViewHost> {
     if (platformCtrl is AndroidWebViewController) {
       platformCtrl.setMediaPlaybackRequiresUserGesture(false);
       platformCtrl.setOnPlatformPermissionRequest(
-        (PlatformWebViewPermissionRequest request) {
-          request.grant();
+        (PlatformWebViewPermissionRequest request) async {
+          final wantsAudio = request.types.contains(
+            WebViewPermissionResourceType.microphone,
+          );
+          final wantsVideo = request.types.contains(
+            WebViewPermissionResourceType.camera,
+          );
+          if (!wantsAudio && !wantsVideo) {
+            await request.grant();
+            return;
+          }
+          final granted = await _requestAndroidWebMediaPermissions(
+            audio: wantsAudio,
+            video: wantsVideo,
+          );
+          if ((!wantsAudio || granted.audio) &&
+              (!wantsVideo || granted.video)) {
+            await request.grant();
+          } else {
+            await request.deny();
+          }
         },
       );
     }

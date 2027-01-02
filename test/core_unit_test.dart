@@ -6019,5 +6019,93 @@ Welcome to CELST.
       );
       expect(cues, isNotEmpty);
     });
+
+    test('PaperRepository.withProxyQuery and downloadOnlinePaper prefer proxy=1 on Web and fallback on native', () async {
+      final exUri = Uri.parse('https://api.opencelst.cv/api/exercises/bank-001/download');
+      expect(
+        PaperRepository.withProxyQuery(exUri).toString(),
+        'https://api.opencelst.cv/api/exercises/bank-001/download?proxy=1',
+      );
+      final bankUri = Uri.parse('https://api.opencelst.cv/api/papers/online-bank/download/full/bank-001.zip');
+      expect(
+        PaperRepository.withProxyQuery(bankUri).queryParameters['proxy'],
+        '1',
+      );
+      final otherUri = Uri.parse('https://cdn.example.com/static/paper.zip');
+      expect(PaperRepository.withProxyQuery(otherUri), otherUri);
+
+      final samplePaper = CelstPaper.fromJson({
+        'id': 'proxy-test-1',
+        'title': 'Proxy Test Paper',
+        'section': 'part_c',
+        'partC': {
+          'title': 'Part C',
+          'storyHintZh': '提示',
+          'keywords': const ['a'],
+          'storyAudio': 'media/partC/story.mp3',
+          'storyTranscript': 'Once upon a time there was a test story.',
+          'sampleAnswer': 'This is a sample retelling.',
+          'keyPoints': const ['k1'],
+        },
+      }, audioAssets: {
+        'media/partC/story.mp3': Uint8List.fromList(const [1, 2, 3, 4]),
+      });
+      final zipBytes = PaperRepository.exportToZipBytes(samplePaper);
+      final entry = const OnlinePaperEntry(
+        id: 'bank-001',
+        title: 'Proxy Test Paper',
+        url: 'https://api.opencelst.cv/api/exercises/bank-001/download',
+        category: 'online_bank',
+      );
+      final repo = PaperRepository();
+
+      // Web uses ?proxy=1 first (no failed R2 CORS redirect)
+      final webUrls = <String>[];
+      final webClient = MockClient((req) async {
+        webUrls.add(req.url.toString());
+        return http.Response.bytes(
+          zipBytes,
+          200,
+          headers: const {
+            'content-type': 'application/zip',
+            'content-disposition': 'attachment; filename="bank-001.zip"',
+          },
+        );
+      });
+      final loadedWeb = await repo.downloadOnlinePaperWithOptions(
+        entry,
+        client: webClient,
+        isWebOverride: true,
+      );
+      expect(loadedWeb.id, 'proxy-test-1');
+      expect(webUrls, ['https://api.opencelst.cv/api/exercises/bank-001/download?proxy=1']);
+
+      // Native tries direct URL first and falls back to ?proxy=1 on failure
+      final nativeUrls = <String>[];
+      final nativeClient = MockClient((req) async {
+        nativeUrls.add(req.url.toString());
+        if (req.url.queryParameters['proxy'] == '1') {
+          return http.Response.bytes(
+            zipBytes,
+            200,
+            headers: const {
+              'content-type': 'application/zip',
+              'content-disposition': 'attachment; filename="bank-001.zip"',
+            },
+          );
+        }
+        return http.Response('transient failure', 502);
+      });
+      final loadedNative = await repo.downloadOnlinePaperWithOptions(
+        entry,
+        client: nativeClient,
+        isWebOverride: false,
+      );
+      expect(loadedNative.id, 'proxy-test-1');
+      expect(nativeUrls, [
+        'https://api.opencelst.cv/api/exercises/bank-001/download',
+        'https://api.opencelst.cv/api/exercises/bank-001/download?proxy=1',
+      ]);
+    });
   });
 }

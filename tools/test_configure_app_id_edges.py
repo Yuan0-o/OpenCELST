@@ -161,6 +161,11 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
 
             mtxt = manifest.read_text(encoding="utf-8")
             self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", mtxt)
+            self.assertIn("android.permission.MODIFY_AUDIO_SETTINGS", mtxt)
+            self.assertIn("android.permission.RECORD_AUDIO", mtxt)
+            self.assertIn("android.permission.CAMERA", mtxt)
+            self.assertIn("requestMediaPermissions", upgraded_shizuku_txt)
+            self.assertIn("onRequestPermissionsResult", upgraded_shizuku_txt)
             self.assertIn("android.permission.FOREGROUND_SERVICE", mtxt)
             self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", mtxt)
             self.assertIn("android.permission.WAKE_LOCK", mtxt)
@@ -214,6 +219,14 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             )
             podfile = root / "macos" / "Podfile"
             podfile.write_text("# platform :osx, '10.14'\n", encoding="utf-8")
+            app_delegate = root / "macos" / "Runner" / "AppDelegate.swift"
+            app_delegate.parent.mkdir(parents=True, exist_ok=True)
+            app_delegate.write_text(
+                "import Cocoa\nimport FlutterMacOS\n\n@main\nclass AppDelegate: FlutterAppDelegate {\n"
+                "  override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {\n"
+                "    return true\n  }\n}\n",
+                encoding="utf-8",
+            )
 
             cai._configure_macos(root, "cv.opencelst.app")
             cai._configure_macos(root, "cv.opencelst.app")
@@ -221,6 +234,20 @@ class ConfigureAppIdEdgeTests(unittest.TestCase):
             self.assertIn("PRODUCT_BUNDLE_IDENTIFIER = cv.opencelst.app", appinfo.read_text(encoding="utf-8"))
             self.assertIn("MACOSX_DEPLOYMENT_TARGET = 11.0;", mpbx.read_text(encoding="utf-8"))
             self.assertIn("platform :osx, '11.0'", podfile.read_text(encoding="utf-8"))
+            ad_txt = app_delegate.read_text(encoding="utf-8")
+            self.assertIn("runningApplications(withBundleIdentifier:", ad_txt)
+            self.assertIn("applicationShouldHandleReopen", ad_txt)
+            self.assertEqual(ad_txt.count("OpenCELST_SingleInstance"), 1)
+
+            # Windows WM_SETFOCUS IME focus forwarding
+            win_h = root / "windows" / "runner" / "flutter_window.h"
+            win_cpp = root / "windows" / "runner" / "flutter_window.cpp"
+            win_h.parent.mkdir(parents=True)
+            win_h.write_text("// stub header\n", encoding="utf-8")
+            win_cpp.write_text("// stub cpp\n", encoding="utf-8")
+            cai._configure_windows(root, "cv.opencelst.app")
+            cai._configure_windows(root, "cv.opencelst.app")
+            self.assertIn("case WM_SETFOCUS:", win_cpp.read_text(encoding="utf-8"))
 
             # Linux
             cmake = root / "linux" / "CMakeLists.txt"

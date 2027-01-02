@@ -804,8 +804,30 @@ class PaperRepository {
     return const [];
   }
 
-  Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) async {
+  /// Appends `?proxy=1` for backend exercise/bank download routes so Web
+  /// clients (and retry fallbacks) stream ZIP bytes directly from `api.opencelst.cv`
+  /// with full CORS headers even if an R2 redirect lacks CORS headers.
+  static Uri withProxyQuery(Uri uri) {
+    final p = uri.path;
+    final isProxyable = p.contains('/api/exercises/') ||
+        p.contains('/api/papers/online-bank/download/');
+    if (!isProxyable) return uri;
+    final qp = Map<String, String>.from(uri.queryParameters);
+    qp['proxy'] = '1';
+    return uri.replace(queryParameters: qp);
+  }
+
+  Future<CelstPaper> downloadOnlinePaper(OnlinePaperEntry entry) =>
+      downloadOnlinePaperWithOptions(entry);
+
+  @visibleForTesting
+  Future<CelstPaper> downloadOnlinePaperWithOptions(
+    OnlinePaperEntry entry, {
+    http.Client? client,
+    bool? isWebOverride,
+  }) async {
     final CelstPaper paper;
+    final effectiveIsWeb = isWebOverride ?? kIsWeb;
     final isJsonPaper = entry.url.toLowerCase().endsWith('.json') ||
         (entry.assetPath?.trim().isNotEmpty ?? false);
     if (isJsonPaper) {
@@ -823,7 +845,8 @@ class PaperRepository {
       if (loaded != null) {
         paper = loaded;
       } else {
-        final resp = await http
+        final httpClient = client ?? _sharedClient;
+        final resp = await httpClient
             .get(resolvePaperUri(entry.url))
             .timeout(const Duration(seconds: 20));
         if (resp.statusCode != 200) {
@@ -834,11 +857,75 @@ class PaperRepository {
         );
       }
     } else {
-      final resp = await http
-          .get(resolvePaperUri(entry.url))
-          .timeout(const Duration(seconds: 60));
-      if (resp.statusCode != 200) {
-        throw StateError('下载试卷失败 (${resp.statusCode})');
+      final baseUri = resolvePaperUri(entry.url);
+      final proxyUri = withProxyQuery(baseUri);
+      final hasProxyFallback = proxyUri != baseUri;
+      final httpClient = client ?? _sharedClient;
+      http.Response? resp;
+      Object? lastError;
+
+      // On Web, R2 direct redirects do not carry CORS headers, so use ?proxy=1
+      // as primary (zero browser CORS errors) and fall back to baseUri only if needed.
+      final primaryUri =
+          (effectiveIsWeb && hasProxyFallback) ? proxyUri : baseUri;
+      final secondaryUri =
+          (effectiveIsWeb && hasProxyFallback) ? baseUri : proxyUri;
+      final hasSecondary = hasProxyFallback && secondaryUri != primaryUri;
+
+      try {
+        final r = await httpClient
+            .get(primaryUri)
+            .timeout(const Duration(seconds: 60));
+        if (r.statusCode == 200 && isZipBytes(r.bodyBytes)) {
+          resp = r;
+        } else {
+          lastError = StateError('下载试卷失败 (${r.statusCode})');
+          if (!effectiveIsWeb &&
+              r.statusCode != 403 &&
+              r.statusCode != 408 &&
+              r.statusCode != 429 &&
+              r.statusCode < 500) {
+            throw lastError;
+          }
+        }
+      } catch (e) {
+        lastError = e;
+        if (!effectiveIsWeb && !hasSecondary) {
+          final freshClient = client ?? http.Client();
+          try {
+            final r = await freshClient
+                .get(primaryUri)
+                .timeout(const Duration(seconds: 60));
+            if (r.statusCode == 200 && isZipBytes(r.bodyBytes)) {
+              resp = r;
+            } else {
+              lastError = StateError('下载试卷失败 (${r.statusCode})');
+            }
+          } finally {
+            if (client == null) freshClient.close();
+          }
+        }
+      }
+
+      if (resp == null && hasSecondary) {
+        final fallbackClient =
+            client ?? (effectiveIsWeb ? httpClient : http.Client());
+        try {
+          final r = await fallbackClient
+              .get(secondaryUri)
+              .timeout(const Duration(seconds: 60));
+          if (r.statusCode == 200 && isZipBytes(r.bodyBytes)) {
+            resp = r;
+          } else {
+            lastError = StateError('下载试卷失败 (${r.statusCode})');
+          }
+        } finally {
+          if (client == null && !effectiveIsWeb) fallbackClient.close();
+        }
+      }
+
+      if (resp == null) {
+        throw lastError ?? StateError('下载试卷失败');
       }
       paper = importDownloadedPaperBytes(
         resp.bodyBytes,

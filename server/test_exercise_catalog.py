@@ -358,6 +358,29 @@ class ExerciseCatalogTests(unittest.TestCase):
                     self.assertEqual(resp.headers.get("content-type"), "application/zip", path)
                     self.assertEqual(resp.content, payload, path)
 
+            # With R2 configured: default returns 302 redirect, ?proxy=1 streams ZIP directly
+            r2_on = _FakeR2(configured=True, public_base_url="https://download.example.com")
+            r2_on.objects["exercises/2027-01-02/ai-dl-proxy-1.zip"] = payload
+            cat.register_paper(
+                paper_id="ai-dl-proxy-1",
+                title="AI Proxy Download Test",
+                section="all",
+                source_label="AI 模拟卷",
+                zip_bytes=payload,
+                r2_client=r2_on,
+            )
+            with (
+                mock.patch.object(server_app, "EXERCISE_CATALOG", cat),
+                mock.patch.object(server_app.r2_storage, "get_r2_client", return_value=r2_on),
+            ):
+                r_redir = client.get("/api/exercises/ai-dl-proxy-1/download", follow_redirects=False)
+                self.assertEqual(r_redir.status_code, 302)
+                self.assertIn("download.example.com", r_redir.headers.get("location", ""))
+                r_proxy = client.get("/api/exercises/ai-dl-proxy-1/download?proxy=1", follow_redirects=False)
+                self.assertEqual(r_proxy.status_code, 200)
+                self.assertEqual(r_proxy.headers.get("content-type"), "application/zip")
+                self.assertEqual(r_proxy.content, payload)
+
     def test_video_metadata_r2_auto_upgrade_and_old_key_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             bank = ob.OnlineBankManager(Path(td) / "bank")

@@ -1052,5 +1052,86 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
+
+    testWidgets('Windows desktop ignores IME process key and active composing Enter without sending', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        var chatCalls = 0;
+        final client = MockClient.streaming((req, body) async {
+          if (req.url.path == '/api/auth/me') {
+            return _json({
+              'ok': true,
+              'user': {
+                'user_id': '87654321',
+                'username': 'WinTester',
+                'avatar_initial': 'W',
+                'is_pro': true,
+                'pro_permanent': false,
+                'created_at': 1760000000,
+              },
+            });
+          }
+          if (req.url.path == '/api/assistant/chat') {
+            chatCalls++;
+            return _sse(['收到']);
+          }
+          return _json({'ok': true});
+        });
+        final auth = AuthController(
+          apiBaseUrlProvider: () => 'https://api.opencelst.cv',
+          client: client,
+        );
+        addTearDown(auth.dispose);
+        await tester.runAsync(() => auth.refreshMe());
+
+        final history = ExamHistoryStore();
+        addTearDown(history.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CelstColors.theme(),
+            home: Scaffold(
+              body: AssistantTabView(
+                authController: auth,
+                historyStore: history,
+                service: AssistantService(auth, clientFactory: () => client),
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        final fieldFinder = find.byType(TextField);
+        await tester.tap(fieldFinder);
+        await tester.pump();
+        final ctrl = tester.widget<TextField>(fieldFinder).controller!;
+        ctrl.value = const TextEditingValue(
+          text: 'nihao',
+          selection: TextSelection.collapsed(offset: 5),
+          composing: TextRange(start: 0, end: 5),
+        );
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(chatCalls, 0);
+        expect(ctrl.text, 'nihao');
+
+        // Commit Hanzi and immediately hit Enter within 300ms guard window -> must NOT send
+        ctrl.value = const TextEditingValue(
+          text: '你好世界',
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange.empty,
+        );
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(chatCalls, 0);
+        expect(ctrl.text, '你好世界');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
   });
 }
