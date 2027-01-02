@@ -23,6 +23,9 @@ class AboutScreen extends StatefulWidget {
   static const Key checkUpdateRowKey = ValueKey('about-check-update-row');
   static const Key versionBadgeKey = ValueKey('about-version-badge');
   static const Key autoUpdateSwitchKey = ValueKey('about-auto-update-switch');
+  static const Key updateChannelRowKey = ValueKey('about-update-channel-row');
+  static const Key updateChannelControlKey =
+      ValueKey('about-update-channel-control');
 
   final AuthController authController;
   final AppUpdateManager? updateManager;
@@ -77,9 +80,54 @@ class _AboutScreenState extends State<AboutScreen> {
   @override
   void initState() {
     super.initState();
-    if (!_isWeb && !_manager.initialized) {
-      _manager.initialize();
+    if (!_isWeb) {
+      if (!_manager.initialized) {
+        _manager.initialize();
+      }
+      if (widget.updateManager == null && widget.initialUpdateChannel != null) {
+        _manager.setUpdateChannel(widget.initialUpdateChannel!);
+      }
     }
+  }
+
+  Future<void> _onSelectUpdateChannel(String nextChannel) async {
+    final target = normalizeReleaseChannel(nextChannel);
+    if (target == _manager.updateChannel) return;
+    if (target == kReleaseChannelPreview) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => CelstAlertDialog(
+          title: const Text('切换至预览版通道'),
+          content: const Text(
+            '预览版通道可抢先体验最新功能与问题修复，但可能存在少量未完善细节或轻微问题。我们承诺不会推送破坏性更新，你的本地记录与设置都会完整保留，你也可以随时切回正式版通道。',
+          ),
+          actions: [
+            CelstAlertAction(
+              label: const Text('取消'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            CelstAlertAction(
+              label: const Text('切换至预览版'),
+              isDefault: true,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    await _manager.setUpdateChannel(target);
+    if (!mounted) return;
+    setState(() {
+      _checkedOnce = false;
+      _updateAvailable = false;
+      _latest = null;
+      _errorMessage = null;
+    });
+    CelstToast.show(
+      context,
+      target == kReleaseChannelPreview ? '已切换至预览版通道' : '已切换至正式版通道',
+    );
   }
 
   Future<void> _toggleAutoUpdate(bool enabled) async {
@@ -145,7 +193,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<void> _checkForUpdates() async {
     if (_checking || _isWeb) return;
-    final targetChannel = normalizeReleaseChannel(kAppReleaseChannel);
+    final targetChannel = normalizeReleaseChannel(_manager.updateChannel);
     setState(() {
       _checking = true;
       _errorMessage = null;
@@ -360,25 +408,6 @@ class _AboutScreenState extends State<AboutScreen> {
                         builder: (context, _) => CelstGroupedList(
                           children: [
                             CelstGroupedRow(
-                              icon: Icons.verified_rounded,
-                              iconBg: p.accent,
-                              title: '当前版本',
-                              trailing: Text(
-                                _currentLabel,
-                                style: IosText.footnote(color: p.secondaryLabel)
-                                    .copyWith(fontFeatures: IosText.tabular),
-                              ),
-                            ),
-                            CelstGroupedRow(
-                              key: AboutScreen.checkUpdateRowKey,
-                              icon: Icons.system_update_alt_rounded,
-                              iconBg: p.green,
-                              title: '检查新版本',
-                              trailing: _updateRowTrailing(p),
-                              showChevron: showChevron,
-                              onTap: _checking ? null : _checkForUpdates,
-                            ),
-                            CelstGroupedRow(
                               icon: Icons.autorenew_rounded,
                               iconBg: p.teal,
                               title: '自动检测更新',
@@ -391,6 +420,51 @@ class _AboutScreenState extends State<AboutScreen> {
                               onTap: () => _toggleAutoUpdate(
                                 !_manager.autoUpdateEnabled,
                               ),
+                            ),
+                            CelstGroupedRow(
+                              icon: Icons.verified_rounded,
+                              iconBg: p.accent,
+                              title: '当前版本',
+                              trailing: Text(
+                                _currentLabel,
+                                style: IosText.footnote(color: p.secondaryLabel)
+                                    .copyWith(fontFeatures: IosText.tabular),
+                              ),
+                            ),
+                            CelstGroupedRow(
+                              key: AboutScreen.updateChannelRowKey,
+                              icon: Icons.alt_route_rounded,
+                              iconBg: p.indigo,
+                              title: '更新通道',
+                              showChevron: false,
+                              trailing: SizedBox(
+                                width: 140,
+                                child: CelstSegmentedControl<String>(
+                                  key: AboutScreen.updateChannelControlKey,
+                                  height: 32,
+                                  value: _manager.updateChannel,
+                                  segments: const [
+                                    CelstSegment(
+                                      value: kReleaseChannelStable,
+                                      label: '正式版',
+                                    ),
+                                    CelstSegment(
+                                      value: kReleaseChannelPreview,
+                                      label: '预览版',
+                                    ),
+                                  ],
+                                  onChanged: _onSelectUpdateChannel,
+                                ),
+                              ),
+                            ),
+                            CelstGroupedRow(
+                              key: AboutScreen.checkUpdateRowKey,
+                              icon: Icons.system_update_alt_rounded,
+                              iconBg: p.green,
+                              title: '检查新版本',
+                              trailing: _updateRowTrailing(p),
+                              showChevron: showChevron,
+                              onTap: _checking ? null : _checkForUpdates,
                             ),
                           ],
                         ),

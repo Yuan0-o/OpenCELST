@@ -13,6 +13,7 @@ class DesktopSidebarNav extends StatelessWidget {
   static const double collapsedWidth = 64.0;
   static const double expandedWidth = 212.0;
   static const Key toggleButtonKey = Key('desktop-sidebar-toggle');
+  static const Key brandTitleKey = Key('desktop-sidebar-brand-title');
 
   final List<FloatingNavItem> items;
   final int currentIndex;
@@ -54,46 +55,67 @@ class DesktopSidebarNav extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final showExpanded = expanded && constraints.maxWidth >= 120;
+                final toggleButton = MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      key: toggleButtonKey,
+                      mouseCursor: SystemMouseCursors.click,
+                      onTap: onToggleExpanded,
+                      borderRadius: BorderRadius.circular(IosRadius.sm),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: CelstShape.squircleDecoration(
+                          radius: IosRadius.sm,
+                          color: p.fill.withValues(alpha: 0.45),
+                        ),
+                        child: Icon(
+                          expanded
+                              ? Icons.menu_open_rounded
+                              : Icons.menu_rounded,
+                          size: 20,
+                          color: p.label,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const SizedBox(height: 10),
                     Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: showExpanded ? 12 : 10,
-                      ),
-                      child: Align(
-                        alignment: showExpanded
-                            ? Alignment.centerRight
-                            : Alignment.center,
-                        child: MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              key: toggleButtonKey,
-                              mouseCursor: SystemMouseCursors.click,
-                              onTap: onToggleExpanded,
-                              borderRadius: BorderRadius.circular(IosRadius.sm),
-                              child: Container(
-                                width: 44,
-                                height: 44,
-                                decoration: CelstShape.squircleDecoration(
-                                  radius: IosRadius.sm,
-                                  color: p.fill.withValues(alpha: 0.45),
+                      padding: showExpanded
+                          ? const EdgeInsets.fromLTRB(16, 0, 12, 0)
+                          : const EdgeInsets.symmetric(horizontal: 10),
+                      child: showExpanded
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'OpenCELST',
+                                    key: brandTitleKey,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.fade,
+                                    softWrap: false,
+                                    style: IosText.headline(color: p.label)
+                                        .copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.3,
+                                    ),
+                                  ),
                                 ),
-                                child: Icon(
-                                  expanded
-                                      ? Icons.menu_open_rounded
-                                      : Icons.menu_rounded,
-                                  size: 20,
-                                  color: p.label,
-                                ),
-                              ),
+                                const SizedBox(width: 8),
+                                toggleButton,
+                              ],
+                            )
+                          : Align(
+                              alignment: Alignment.center,
+                              child: toggleButton,
                             ),
-                          ),
-                        ),
-                      ),
                     ),
                     const SizedBox(height: 12),
                     for (var i = 0; i < items.length; i++)

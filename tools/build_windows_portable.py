@@ -14,12 +14,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 NSIS_TEMPLATE = r'''
 Unicode true
 Name "OpenCELST Portable"
 OutFile "{out_exe}"
-RequestExecutionLevel user
+{icon_line}RequestExecutionLevel user
 SilentInstall silent
 AutoCloseWindow true
 SetCompressor /SOLID lzma
@@ -46,23 +47,51 @@ SectionEnd
 '''
 
 
-def build_portable_exe(release_dir: Path, out_exe: Path, tag: str = "app") -> Path:
-    makensis = shutil.which("makensis")
-    if not makensis:
-        raise RuntimeError("makensis (NSIS) not found in PATH")
+def _resolve_makensis(explicit: str = "") -> str:
+    candidates: list[str] = []
+    if explicit.strip():
+        candidates.append(explicit.strip())
+    found = shutil.which("makensis")
+    if found:
+        candidates.append(found)
+    candidates.extend([
+        r"C:\Program Files (x86)\NSIS\makensis.exe",
+        r"C:\Program Files\NSIS\makensis.exe",
+    ])
+    for cand in candidates:
+        if cand and Path(cand).is_file():
+            return cand
+    return ""
+
+
+def build_portable_exe(
+    release_dir: Path,
+    out_exe: Path,
+    tag: str = "app",
+    *,
+    makensis: str = "",
+    icon: Optional[Path] = None,
+) -> Path:
+    makensis_bin = _resolve_makensis(makensis)
+    if not makensis_bin:
+        raise RuntimeError("makensis (NSIS) not found in PATH or standard Program Files directories")
     if not release_dir.is_dir():
         raise FileNotFoundError(f"Release directory not found: {release_dir}")
     out_exe.parent.mkdir(parents=True, exist_ok=True)
+    icon_line = ""
+    if icon is not None and icon.is_file():
+        icon_line = f'Icon "{icon.resolve()}"\n'
     script = NSIS_TEMPLATE.format(
         out_exe=str(out_exe.resolve()),
         release_dir=str(release_dir.resolve()),
         tag=tag.replace("-", "_").replace(".", "_"),
+        icon_line=icon_line,
     )
     with tempfile.NamedTemporaryFile("w", suffix=".nsi", encoding="utf-8", delete=False) as tf:
         tf.write(script)
         nsi_path = Path(tf.name)
     try:
-        subprocess.run([makensis, str(nsi_path)], check=True)
+        subprocess.run([makensis_bin, str(nsi_path)], check=True)
     finally:
         nsi_path.unlink(missing_ok=True)
     if not out_exe.is_file():
@@ -75,8 +104,17 @@ def main() -> int:
     ap.add_argument("--release-dir", default="build/windows/x64/runner/Release")
     ap.add_argument("--out", required=True, help="Output .exe path")
     ap.add_argument("--tag", default="v1")
+    ap.add_argument("--makensis", default="", help="Optional explicit path to makensis.exe")
+    ap.add_argument("--icon", default="", help="Optional .ico file path for the portable executable")
     args = ap.parse_args()
-    out = build_portable_exe(Path(args.release_dir), Path(args.out), tag=args.tag)
+    icon_path = Path(args.icon) if args.icon.strip() else None
+    out = build_portable_exe(
+        Path(args.release_dir),
+        Path(args.out),
+        tag=args.tag,
+        makensis=args.makensis,
+        icon=icon_path,
+    )
     print(f"[portable] Built {out} ({out.stat().st_size:,} bytes)")
     return 0
 

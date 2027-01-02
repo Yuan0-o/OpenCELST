@@ -333,6 +333,7 @@ def pick_platform_download_urls(release: Optional[Mapping[str, Any]]) -> dict[st
         return {}
     urls: dict[str, str] = {}
     fallback_apk = ""
+    fallback_windows_exe = ""
     for asset in assets:
         if not isinstance(asset, Mapping):
             continue
@@ -349,13 +350,20 @@ def pick_platform_download_urls(release: Optional[Mapping[str, Any]]) -> dict[st
         elif low.endswith(".ipa"):
             urls.setdefault("ios", url)
         elif low.endswith(".exe") or low.endswith(".msi"):
-            urls.setdefault("windows", url)
+            if "portable" in low:
+                urls.setdefault("windows_portable", url)
+                if not fallback_windows_exe:
+                    fallback_windows_exe = url
+            else:
+                urls.setdefault("windows", url)
         elif low.endswith(".dmg"):
             urls.setdefault("macos", url)
         elif name.endswith(".AppImage") or low.endswith(".appimage"):
             urls.setdefault("linux", url)
     if "android" not in urls and fallback_apk:
         urls["android"] = fallback_apk
+    if "windows" not in urls and fallback_windows_exe:
+        urls["windows"] = fallback_windows_exe
     return urls
 
 
@@ -380,6 +388,8 @@ def pick_release_asset_metadata(release: Optional[Mapping[str, Any]]) -> dict[st
 
     fallback_apk_meta: Optional[tuple[str, int, str]] = None
     primary_apk_meta: Optional[tuple[str, int, str]] = None
+    primary_win_meta: Optional[tuple[str, int, str]] = None
+    fallback_win_meta: Optional[tuple[str, int, str]] = None
 
     def _record_meta(key: str, name: str, size: int, sha: str) -> None:
         if key not in asset_names and name:
@@ -424,7 +434,14 @@ def pick_release_asset_metadata(release: Optional[Mapping[str, Any]]) -> dict[st
         elif low.endswith(".ipa"):
             _record_meta("ios", name, size, sha)
         elif low.endswith(".exe") or low.endswith(".msi"):
-            _record_meta("windows", name, size, sha)
+            if "portable" in low:
+                _record_meta("windows_portable", name, size, sha)
+                if fallback_win_meta is None:
+                    fallback_win_meta = (name, size, sha)
+            else:
+                _record_meta("windows", name, size, sha)
+                if primary_win_meta is None:
+                    primary_win_meta = (name, size, sha)
         elif low.endswith(".dmg"):
             _record_meta("macos", name, size, sha)
         elif name.endswith(".AppImage") or low.endswith(".appimage"):
@@ -433,6 +450,8 @@ def pick_release_asset_metadata(release: Optional[Mapping[str, Any]]) -> dict[st
     chosen_apk = primary_apk_meta or fallback_apk_meta
     if chosen_apk is not None:
         _record_meta("android", chosen_apk[0], chosen_apk[1], chosen_apk[2])
+    if primary_win_meta is None and fallback_win_meta is not None:
+        _record_meta("windows", fallback_win_meta[0], fallback_win_meta[1], fallback_win_meta[2])
 
     return {
         "android_abis": android_abis,

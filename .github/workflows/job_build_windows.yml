@@ -326,14 +326,47 @@ jobs:
       - name: Build single-file Windows Portable EXE (USB-ready)
         shell: pwsh
         run: |
-          if (Get-Command makensis -ErrorAction SilentlyContinue) {
+          $ErrorActionPreference = "Stop"
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            foreach ($p in @(
+              "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+              "${env:ProgramFiles}\NSIS\makensis.exe"
+            )) {
+              if ($p -and (Test-Path $p)) { $makensis = $p; break }
+            }
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            foreach ($p in @(
+              "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+              "${env:ProgramFiles}\NSIS\makensis.exe"
+            )) {
+              if ($p -and (Test-Path $p)) { $makensis = $p; break }
+            }
+          }
+          if (-not $makensis) { throw "makensis.exe (NSIS) not found" }
+          $outPortable = "build/windows/installer/OpenCELST-Portable-x64.exe"
+          if (Get-Command python -ErrorAction SilentlyContinue) {
             python tools/build_windows_portable.py `
+              --makensis "$makensis" `
               --release-dir build/windows/x64/runner/Release `
-              --out build/windows/installer/OpenCELST-Portable-x64.exe `
+              --out "$outPortable" `
+              --icon assets/brand/app_icon.ico `
               --tag "${{ steps.meta.outputs.build_number }}"
           } else {
-            Write-Host "makensis not found; skipping portable EXE"
+            py -3 tools/build_windows_portable.py `
+              --makensis "$makensis" `
+              --release-dir build/windows/x64/runner/Release `
+              --out "$outPortable" `
+              --icon assets/brand/app_icon.ico `
+              --tag "${{ steps.meta.outputs.build_number }}"
           }
+          if ($LASTEXITCODE -ne 0) { throw "build_windows_portable.py failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path $outPortable)) { throw "Portable EXE missing after build: $outPortable" }
+          $portableInfo = Get-Item $outPortable
+          if ($portableInfo.Length -le 1048576) { throw "Portable EXE unexpectedly small: $($portableInfo.Length) bytes" }
+          $portableInfo | Select-Object Name, Length
       - uses: actions/upload-artifact@v7
         with:
           name: OpenCELST-Windows-Installer

@@ -427,18 +427,22 @@ var PLATFORMS = [
     ]},
   { id:'ios', name:'iOS', ext:/\.ipa$/i, tag:'IPA', meta:'未签名 IPA · 需自签安装', alwaysDialog:true,
     variants:[{ key:'ipa', re:/\.ipa$/i, label:'未签名 IPA', desc:'需要用 AltStore / SideStore / 爱思助手等工具自签后安装', rec:true }]},
-  { id:'windows', name:'Windows', ext:/\.(exe|msi|msix)$/i, tag:'EXE', meta:'Windows 10 / 11 · x64 安装程序',
-    variants:[{ key:'x64', re:/x64|x86_64|amd64/i, label:'x64 安装程序', desc:'适用于 Windows 10 / 11（64 位）', rec:true }]},
+  { id:'windows', name:'Windows', ext:/\.(exe|msi|msix)$/i, tag:'EXE', meta:'Windows 10 / 11 · 安装版 / 便携版',
+    variants:[
+      { key:'setup', re:/setup|installer/i, label:'x64 安装版', desc:'适用于 Windows 10 / 11（64 位），支持系统集成与覆盖升级', rec:true },
+      { key:'portable', re:/portable/i, label:'x64 便携版（可携带）', desc:'单文件免安装，所有数据保存在同目录文件夹内，适合装进 U 盘随身使用' },
+      { key:'x64', re:/x64|x86_64|amd64/i, label:'x64 安装程序', desc:'适用于 Windows 10 / 11（64 位）', rec:true }
+    ]},
   { id:'macos', name:'MacOS', ext:/\.(dmg|pkg)$/i, tag:'DMG', meta:'Universal · Apple 芯片与 Intel 通用',
     variants:[{ key:'universal', re:/universal/i, label:'Universal DMG', desc:'Apple 芯片和 Intel Mac 通用', rec:true }]},
   { id:'linux', name:'Linux', ext:/\.(AppImage|deb|rpm|tar\.gz)$/i, tag:'AppImage', meta:'AppImage · x86_64',
     variants:[{ key:'appimage', re:/\.AppImage$/i, label:'AppImage（x86_64）', desc:'单文件，下载后 chmod +x 即可运行', rec:true }]},
   { id:'web', name:'Web', kind:'link', href:'https://app.opencelst.cv', tag:'在线', meta:'浏览器直接使用 · 无需安装' }
 ];
-var KNOWN = ['app-arm64-v8a-release.apk','app-armeabi-v7a-release.apk','app-x86_64-release.apk','OpenCELST-Setup-x64.exe','OpenCELST-x86_64.AppImage','OpenCELST-MacOS-Universal.dmg','OpenCELST-iOS-unsigned.ipa'];
+var KNOWN = ['app-arm64-v8a-release.apk','app-armeabi-v7a-release.apk','app-x86_64-release.apk','OpenCELST-Setup-x64.exe','OpenCELST-Portable-x64.exe','OpenCELST-x86_64.AppImage','OpenCELST-MacOS-Universal.dmg','OpenCELST-iOS-unsigned.ipa'];
 var TIPS = {
   android:'下载后点开 APK；如果系统拦截，请在设置中允许浏览器「安装未知应用」。若提示“解析包错误”，换 ARMv7 版本再试。',
-  windows:'运行安装程序；若出现 SmartScreen「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。',
+  windows:'安装版请运行安装程序，便携版双击即可直接运行；若出现 SmartScreen「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。',
   macos:'打开 DMG，把 OpenCELST 拖进「应用程序」。首次启动时右键 → 打开，或在「系统设置 → 隐私与安全性」中点「仍要打开」。',
   ios:'这是<b>未签名</b> IPA，不能直接安装，需要用 AltStore / SideStore / TrollStore 等工具自签。不想折腾的话，可以直接在 Safari 里用 Web 版 → <a href="https://app.opencelst.cv" target="_blank" rel="noopener" style="text-decoration:underline">app.opencelst.cv</a>。'
 };

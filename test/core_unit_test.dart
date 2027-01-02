@@ -5387,12 +5387,12 @@ Welcome to CELST.
       await AppUpdateChannelStore.save('alpha');
       expect(
         await AppUpdateChannelStore.load(defaultChannel: 'stable'),
-        kReleaseChannelStable,
+        kReleaseChannelPreview,
       );
       await AppUpdateChannelStore.save('stable');
       expect(
         await AppUpdateChannelStore.load(defaultChannel: 'preview'),
-        kReleaseChannelPreview,
+        kReleaseChannelStable,
       );
     });
 

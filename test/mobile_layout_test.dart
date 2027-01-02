@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:opencelst/core/ai/ai_paper_service.dart';
+import 'package:opencelst/core/app_version.dart';
 import 'package:opencelst/core/audio/boosted_audio_player.dart';
 import 'package:opencelst/core/audio/dual_track_recorder.dart';
 import 'package:opencelst/core/audio/pcm_wav_utils.dart';
@@ -19,6 +20,7 @@ import 'package:opencelst/core/history/exam_history_store.dart';
 import 'package:opencelst/core/models/celst_paper.dart';
 import 'package:opencelst/core/models/exam_result.dart';
 import 'package:opencelst/core/papers/paper_repository.dart';
+import 'package:opencelst/core/update/app_update_manager.dart';
 import 'package:opencelst/core/xfyun/celst_evaluator.dart';
 import 'package:opencelst/core/xfyun/xf_ise_client.dart';
 import 'package:opencelst/main.dart' show OpenCelstApp;
@@ -1746,6 +1748,7 @@ void main() {
           tester.getSize(nav).width,
           closeTo(DesktopSidebarNav.collapsedWidth, 0.5),
         );
+        expect(find.byKey(DesktopSidebarNav.brandTitleKey), findsNothing);
         await tester.tap(find.byKey(DesktopSidebarNav.toggleButtonKey));
         await tester.pumpAndSettle();
         expect(
@@ -1755,6 +1758,10 @@ void main() {
         final navRect = tester.getRect(nav);
         final toggleRect =
             tester.getRect(find.byKey(DesktopSidebarNav.toggleButtonKey));
+        final titleFinder = find.byKey(DesktopSidebarNav.brandTitleKey);
+        expect(titleFinder, findsOneWidget);
+        final titleRect = tester.getRect(titleFinder);
+        expect(titleRect.right, lessThanOrEqualTo(toggleRect.left));
         expect(toggleRect.center.dx, greaterThan(navRect.center.dx));
       }
       for (final label in const ['首页', '历史成绩', 'Aure', '账号']) {
@@ -4144,12 +4151,23 @@ void main() {
     addTearDown(auth.dispose);
     await auth.refreshMe();
 
+    final stableMgr = AppUpdateManager(
+      currentVersion: '1.0.0',
+      currentBuildNumber: 200,
+      currentBuildId: stableBuildId,
+      releaseChannel: 'stable',
+      isWebOverride: false,
+      initialUpdateChannel: 'stable',
+    );
+    addTearDown(stableMgr.dispose);
+
     await setViewport(tester, const Size(390, 844));
     await tester.pumpWidget(
       MaterialApp(
         theme: CelstColors.theme(),
         home: AboutScreen(
           authController: auth,
+          updateManager: stableMgr,
           isWebOverride: false,
           currentVersion: '1.0.0',
           currentBuildNumber: 200,
@@ -4160,11 +4178,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Internal build IDs, build numbers, channel switcher, and Alpha badge must never be visible.
+    // Internal build IDs, build numbers, and Alpha badge must never be visible.
     expect(find.textContaining('R20261229100000'), findsNothing);
     expect(find.textContaining('Build 200'), findsNothing);
-    expect(find.text('更新通道'), findsNothing);
     expect(find.text('Alpha 版'), findsNothing);
+    expect(find.byKey(AboutScreen.updateChannelRowKey), findsOneWidget);
     expect(find.byKey(AboutScreen.versionBadgeKey), findsOneWidget);
     expect(
       (tester.getCenter(find.byKey(AboutScreen.versionBadgeKey)).dx -
@@ -4173,7 +4191,43 @@ void main() {
       lessThan(1.0),
     );
 
-    // Check update always queries preview; older remote preview offers no update dialog.
+    // Exact row order: 自动检测更新 -> 当前版本 -> 更新通道 -> 检查新版本.
+    final autoY = tester.getCenter(find.text('自动检测更新')).dy;
+    final curY = tester.getCenter(find.text('当前版本')).dy;
+    final chY = tester.getCenter(find.text('更新通道')).dy;
+    final chkY = tester.getCenter(find.text('检查新版本')).dy;
+    expect(autoY, lessThan(curY));
+    expect(curY, lessThan(chY));
+    expect(chY, lessThan(chkY));
+
+    // Defaults to stable channel and never pulls preview updates while on stable.
+    await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
+    await tester.pumpAndSettle();
+    expect(requestedChannels.last, 'stable');
+    expect(find.text('发现新版本'), findsNothing);
+
+    // Tapping 预览版 shows confirmation dialog; cancelling stays on stable.
+    await tester.tap(find.descendant(
+      of: find.byKey(AboutScreen.updateChannelControlKey),
+      matching: find.text('预览版'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('切换至预览版通道'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(stableMgr.updateChannel, kReleaseChannelStable);
+
+    // Confirm switching to 预览版 -> persists preview and queries preview channel.
+    await tester.tap(find.descendant(
+      of: find.byKey(AboutScreen.updateChannelControlKey),
+      matching: find.text('预览版'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('切换至预览版'));
+    await tester.pumpAndSettle();
+    expect(stableMgr.updateChannel, kReleaseChannelPreview);
+
+    // Older remote preview offers no update dialog.
     await tester.tap(find.byKey(AboutScreen.checkUpdateRowKey));
     await tester.pumpAndSettle();
     expect(requestedChannels.last, 'preview');
@@ -4192,13 +4246,33 @@ void main() {
     await tester.tap(find.text('稍后'));
     await tester.pumpAndSettle();
 
-    // Dark mode alpha build still has centered version badge and no Alpha badge or channel switcher.
+    // Switching back to 正式版 applies immediately without confirmation dialog.
+    await tester.tap(find.descendant(
+      of: find.byKey(AboutScreen.updateChannelControlKey),
+      matching: find.text('正式版'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('切换至预览版通道'), findsNothing);
+    expect(stableMgr.updateChannel, kReleaseChannelStable);
+
+    // Dark mode alpha build still has centered version badge, channel selector, and no Alpha badge.
+    final alphaMgr = AppUpdateManager(
+      currentVersion: '1.0.0-alpha',
+      currentBuildNumber: 210,
+      currentBuildId: 'P20261229150000',
+      releaseChannel: 'preview',
+      isWebOverride: false,
+      initialUpdateChannel: 'preview',
+    );
+    addTearDown(alphaMgr.dispose);
+
     await tester.pumpWidget(
       MaterialApp(
         theme: CelstColors.darkTheme(),
         home: AboutScreen(
           key: const ValueKey('running-alpha'),
           authController: auth,
+          updateManager: alphaMgr,
           isWebOverride: false,
           currentVersion: '1.0.0-alpha',
           currentBuildNumber: 210,
@@ -4224,7 +4298,7 @@ void main() {
       lessThan(1.0),
     );
     expect(find.text('Alpha 版'), findsNothing);
-    expect(find.text('更新通道'), findsNothing);
+    expect(find.byKey(AboutScreen.updateChannelRowKey), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

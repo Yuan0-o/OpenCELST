@@ -809,6 +809,51 @@ class ReleaseSummaryTests(unittest.TestCase):
                 "https://github.com/Yuan0-o/OpenCELST/releases/download/preview/app-arm64-v8a-release.apk",
             )
 
+    def test_windows_portable_does_not_hijack_installer_asset(self) -> None:
+        rel = {
+            "tag_name": "v1.0.1",
+            "name": "OpenCELST v1.0.1",
+            "html_url": "https://github.com/Yuan0-o/OpenCELST/releases/tag/v1.0.1",
+            "published_at": "2027-01-02T05:00:00Z",
+            "body": "<!-- opencelst-app-version:1.0.1 -->\n<!-- opencelst-build-number:420 -->\n<!-- opencelst-build-id:R20270102050000 -->",
+            "assets": [
+                {
+                    "name": "OpenCELST-Portable-x64.exe",
+                    "size": 100,
+                    "digest": "sha256:" + ("c" * 64),
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v1.0.1/OpenCELST-Portable-x64.exe",
+                },
+                {
+                    "name": "OpenCELST-Setup-x64.exe",
+                    "size": 200,
+                    "digest": "sha256:" + ("d" * 64),
+                    "browser_download_url": "https://github.com/Yuan0-o/OpenCELST/releases/download/v1.0.1/OpenCELST-Setup-x64.exe",
+                },
+            ],
+        }
+        summary = core.summarize_release(
+            rel,
+            channel="stable",
+            mirror_base_url="https://download.opencelst.cv",
+        )
+        self.assertEqual(
+            summary["assets"]["windows"],
+            "https://download.opencelst.cv/releases/v1.0.1/OpenCELST-Setup-x64.exe",
+        )
+        self.assertEqual(
+            summary["assets"]["windows_portable"],
+            "https://download.opencelst.cv/releases/v1.0.1/OpenCELST-Portable-x64.exe",
+        )
+        self.assertEqual(summary["asset_names"]["windows"], "OpenCELST-Setup-x64.exe")
+        self.assertEqual(summary["asset_names"]["windows_portable"], "OpenCELST-Portable-x64.exe")
+        self.assertEqual(summary["asset_sizes"]["windows"], 200)
+        self.assertEqual(summary["asset_sizes"]["windows_portable"], 100)
+        self.assertEqual(len(summary["assets_list"]), 2)
+        self.assertEqual(
+            {a["name"] for a in summary["assets_list"]},
+            {"OpenCELST-Portable-x64.exe", "OpenCELST-Setup-x64.exe"},
+        )
+
 
     def test_thread_view_includes_and_deduplicates_admin_replies(self) -> None:
         rec = {

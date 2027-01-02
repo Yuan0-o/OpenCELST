@@ -79,8 +79,8 @@ class PendingUpdatePackage {
   }
 }
 
-/// Persists the active release channel strictly isolated per build channel
-/// (`stable` stays `stable`; `preview` stays `preview`).
+/// Persists the user-selected update channel (`stable` or `preview`),
+/// defaulting to the installed build's own channel until changed.
 class AppUpdateChannelStore {
   static const String prefsKey = 'app_update_channel_v1';
 
@@ -89,6 +89,13 @@ class AppUpdateChannelStore {
   static Future<String> load({
     String defaultChannel = kAppReleaseChannel,
   }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(prefsKey);
+      if (saved != null && saved.trim().isNotEmpty) {
+        return normalizeReleaseChannel(saved);
+      }
+    } catch (_) {}
     return normalizeReleaseChannel(defaultChannel);
   }
 
