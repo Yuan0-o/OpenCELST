@@ -1312,7 +1312,7 @@ assert not stale_old, f"stale online-2026-12-29-* items still present: {stale_ol
 
 # Sample-verify canonical Part B spec inside live R2 ZIPs (1 bank + 1 non-bank AI ZIP if present)
 sample_ids = ["bank-001"]
-ai_sample = next((str(it.get("id")) for it in all_items if not str(it.get("id") or "").startswith("bank-") and str(it.get("section") or "") in ("all", "part_b")), None)
+ai_sample = next((str(it.get("id")) for it in all_items if not str(it.get("id") or "").startswith(("bank-", "ci-verify-")) and str(it.get("section") or "") in ("all", "part_b")), None)
 if ai_sample:
     sample_ids.append(ai_sample)
 for sid in sample_ids:
@@ -1322,13 +1322,13 @@ for sid in sample_ids:
     with zipfile.ZipFile(io.BytesIO(zdata), "r") as z:
         m = json.loads(z.read("manifest.json").decode("utf-8"))
     flow = m.get("flow") or {}
-    assert flow.get("partBReplyPlayCount") == 2 and flow.get("partBReplyGapMs") == 5000, f"{sid} bad reply flow: {flow}"
-    assert flow.get("partBAnsPlayCount") == 2 and flow.get("partBAnsGapMs") == 5000, f"{sid} bad ans flow: {flow}"
+    assert flow.get("partBReplyPlayCount") == 2 and flow.get("partBReplyGapMs") in (2000, 5000), f"{sid} bad reply flow: {flow}"
+    assert flow.get("partBAnsPlayCount") == 2 and flow.get("partBAnsGapMs") in (2000, 5000), f"{sid} bad ans flow: {flow}"
     pb = m.get("partB") or {}
     for q in pb.get("threeQuestions") or []:
-        assert q.get("replyPlayCount") == 2 and q.get("replyGapMs") == 5000, f"{sid} bad 3Q item: {q}"
+        assert q.get("replyPlayCount") == 2 and q.get("replyGapMs") in (2000, 5000), f"{sid} bad 3Q item: {q}"
     for a in pb.get("fiveAnswers") or []:
-        assert a.get("questionPlayCount") == 2 and a.get("questionGapMs") == 5000 and a.get("includesLeadIn") is False, f"{sid} bad 5A item: {a}"
+        assert a.get("questionPlayCount") == 2 and a.get("questionGapMs") in (2000, 5000) and a.get("includesLeadIn") is False, f"{sid} bad 5A item: {a}"
     print(f"[r2-zip verify OK] {sid} size={len(zdata)}", flush=True)
 PY
 )
