@@ -1683,7 +1683,7 @@ def _cleanup_generated(paper_ids):
 try:
     store.set_user_pro(identifier=uid, add_days=1)
     store.set_user_builtin_spark_access(identifier=uid, enabled=True, actor="ci:verify")
-    token = store.create_session(uid, ttl_sec=600)
+    token = store.create_session(uid, ttl_sec=1800)
 
     # Live end-to-end scoring verification: /api/xf/ise -> /api/xf/iat -> /api/grade-open
     import asyncio as _asyncio
