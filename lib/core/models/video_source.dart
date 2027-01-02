@@ -8,6 +8,7 @@ enum VideoProvider {
   pixabay('pixabay'),
   wikimedia('wikimedia'),
   stockPlaylist('stock_playlist'),
+  r2('r2'),
   directUrl('direct_url');
 
   final String wire;

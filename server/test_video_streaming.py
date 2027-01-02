@@ -7,6 +7,7 @@ import sys
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_DIR = ROOT_DIR.parent
@@ -79,10 +80,11 @@ class VideoResolverUnitTests(unittest.TestCase):
         self.assertEqual(cache.get("a"), 1)
         self.assertEqual(cache.get("c"), 3)
 
-    def test_part_a_video_playlist_and_zero_mp4_contract(self) -> None:
+    def test_part_a_video_playlist_and_r2_hosted_contract(self) -> None:
         src_code = (ROOT_DIR / "server" / "part_a_video.py").read_text(encoding="utf-8")
-        self.assertNotIn("write_bytes(", src_code)
-        self.assertNotIn("libx264", src_code)
+        self.assertIn("libx264", src_code)
+        self.assertIn("host_part_a_video_on_r2", src_code)
+        self.assertIn("videos/part_a/", src_code)
         self.assertNotIn("partA.mp4", src_code)
         self.assertNotIn("filetype:bitmap", src_code)
 
@@ -123,14 +125,112 @@ class VideoResolverUnitTests(unittest.TestCase):
         self.assertEqual(playlist["clips"][0]["width"], 1920)
         self.assertEqual(playlist["clips"][0]["height"], 1080)
 
-    def test_server_app_zero_video_storage_contract(self) -> None:
+    def test_server_app_r2_self_hosted_video_contract(self) -> None:
         app_code = (ROOT_DIR / "server" / "app.py").read_text(encoding="utf-8")
         self.assertIn('@app.get("/api/video/resolve")', app_code)
-        self.assertIn('"vps_video_storage": False', app_code)
+        self.assertNotIn('/api/media/ai-video-proxy', app_code)
+        self.assertIn('"vps_video_storage": part_a_video.is_r2_part_a_hosting_ready()', app_code)
+        self.assertIn("host_part_a_video_on_r2", app_code)
         self.assertIn("status_code=410", app_code)
         self.assertNotIn("stream_video_path", app_code)
         self.assertNotIn('arcname="video/partA.mp4"', app_code)
         self.assertIn('updated_manifest["partA"]["videoSource"] = video_meta["video_source"]', app_code)
+
+    def test_transcode_and_host_part_a_video_on_r2_end_to_end(self) -> None:
+        import asyncio
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe not installed")
+
+        class _FakeR2:
+            public_base_url = "https://download.opencelst.cv"
+
+            def __init__(self) -> None:
+                self.uploaded: dict[str, tuple[bytes, str]] = {}
+
+            def has_public_mirror(self) -> bool:
+                return True
+
+            def upload_file(self, key, file_path, content_type="", cache_control=""):
+                self.uploaded[key] = (Path(file_path).read_bytes(), content_type)
+                return {"ok": True, "key": key, "publicUrl": f"{self.public_base_url}/{key}"}
+
+        with tempfile.TemporaryDirectory(prefix="celst-r2-vid-test-") as td:
+            td_path = Path(td)
+            src_mp4 = td_path / "source_with_audio.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=4",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest",
+                    str(src_mp4),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            out_mp4 = td_path / "hosted.mp4"
+            info = asyncio.run(
+                part_a_video.transcode_clips_to_muted_720p_mp4(
+                    [src_mp4],
+                    out_mp4,
+                    target_duration_sec=10.5,
+                )
+            )
+            self.assertEqual(info["width"], 1280)
+            self.assertEqual(info["height"], 720)
+            self.assertEqual(info["vcodec"], "h264")
+            self.assertEqual(info["audio_streams"], 0)
+            self.assertEqual(info["video_streams"], 1)
+            self.assertGreaterEqual(info["duration"], 10.0)
+            # Verify faststart (moov atom before mdat atom)
+            raw = out_mp4.read_bytes()
+            self.assertIn(b"moov", raw)
+            self.assertIn(b"mdat", raw)
+            self.assertLess(raw.index(b"moov"), raw.index(b"mdat"))
+
+            # Verify host_part_a_video_on_r2 uploads and returns R2-only videoSource
+            fake_r2 = _FakeR2()
+            with mock.patch.object(part_a_video, "_download_clip_to_file") as mock_dl:
+                async def _fake_dl(clip, dest, **_kw):
+                    dest.write_bytes(src_mp4.read_bytes())
+                    return {"duration": 4.0, "width": 640, "height": 360, "vcodec": "h264", "video_streams": 1, "audio_streams": 1, "url": clip["url"], "size_bytes": src_mp4.stat().st_size}
+                mock_dl.side_effect = _fake_dl
+                hosted = asyncio.run(
+                    part_a_video.host_part_a_video_on_r2(
+                        paper_id="test-ai-001",
+                        clips=[{"url": "https://external.example.com/clip.mp4", "kind": "video", "source": "coverr"}],
+                        target_duration_sec=10.0,
+                        r2_client=fake_r2,
+                        allow_refetch=False,
+                    )
+                )
+            self.assertEqual(hosted["hosted_url"], "https://download.opencelst.cv/videos/part_a/test-ai-001.mp4")
+            self.assertIn("videos/part_a/test-ai-001.mp4", fake_r2.uploaded)
+            self.assertEqual(fake_r2.uploaded["videos/part_a/test-ai-001.mp4"][1], "video/mp4")
+            vs = hosted["video_source"]
+            self.assertEqual(vs["provider"], "r2")
+            self.assertEqual(vs["url"], hosted["hosted_url"])
+            self.assertEqual(vs["clips"][0]["url"], hosted["hosted_url"])
+            self.assertNotIn("external.example.com", json.dumps(vs))
+
+            # Verify strict failure (no silent gradient fallback) when no clips can be downloaded
+            with mock.patch.object(part_a_video, "_download_clip_to_file", return_value=None):
+                with self.assertRaises(RuntimeError):
+                    asyncio.run(
+                        part_a_video.host_part_a_video_on_r2(
+                            paper_id="test-ai-fail",
+                            clips=[{"url": "https://external.example.com/dead.mp4", "kind": "video", "source": "coverr"}],
+                            target_duration_sec=10.0,
+                            r2_client=fake_r2,
+                            allow_refetch=False,
+                        )
+                    )
 
     def test_import_real_papers_emits_unified_bilibili_video_source(self) -> None:
         papers_json = WORKSPACE_DIR / "celst" / "data" / "papers.json"

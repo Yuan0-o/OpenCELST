@@ -30,7 +30,7 @@ work/<paper_id>/
 优先从无版权或授权清晰的横屏视频源获取 45~70 秒、分辨率 ≥ 1280×720（16:9）的自然/人文/科普/日常素材：
 
 1. **推荐来源**：Pexels、Pixabay、Coverr、Vimeo（CC 许可）、Europeana、Wikimedia Commons。
-2. **备用抓取（需合规且转存自有域名）**：若源站（如 YouTube / Bilibili）在国内直连受限，使用 `yt-dlp` 拉取后转码为 H.264 + AAC 720p MP4（`faststart`），上传至自有 R2 `ai-videos/<paper_id>.mp4` 或通过 `api.opencelst.cv/api/media/ai-video-proxy` Range 代理分发。
+2. **下载转码自托管（唯一允许播放路径）**：生卷时将选中 clip 下载到临时目录，裁剪/拼接至与 `media/partA/audio.mp3` 等长，转码为静音 720p H.264 MP4（`-an -movflags +faststart`），经 `ffprobe` 校验通过后上传至自有 R2 `videos/part_a/<paper_id>.mp4`，并通过自有 `download.opencelst.cv` 域名播放；禁止外链播放与运行时回源代理。
 
 ```bash
 # 示例：下载并裁剪为 59s 720p MP4（移除原声轨道）

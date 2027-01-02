@@ -1220,7 +1220,8 @@ async def health():
         "part_a_voice": part_a_video.active_voice_engine(),
         "part_a_voice_presets": part_a_video.PARTA_VOICES,
         "stock_video_source": part_a_video.active_video_source(),
-        "vps_video_storage": False,
+        "vps_video_storage": part_a_video.is_r2_part_a_hosting_ready(),
+        "part_a_video_hosting": "r2_self_hosted" if part_a_video.is_r2_part_a_hosting_ready() else "disabled",
         "video_resolvers": ["bilibili", "youtube", "vimeo", "europeana", "pexels", "pixabay", "coverr", "wikimedia"],
         "generated_papers": count,
         "auth_required": bool(os.environ.get("ACCESS_TOKEN", "").strip()),
@@ -1900,69 +1901,6 @@ def _canonical_paper_audio_part(part: str) -> str:
     raise ValueError("不支持的音频分卷")
 
 
-@app.get("/api/media/ai-video-proxy")
-async def proxy_ai_video(
-    request: Request,
-    u: str = Query(...),
-    exp: int = Query(default=0),
-    sig: str = Query(default=""),
-):
-    """HMAC-signed Range-supporting own-domain proxy for AI Part A videos (China playback)."""
-    import hashlib as _hashlib
-    import hmac as _hmac
-    import httpx as _httpx
-    from fastapi.responses import StreamingResponse
-
-    raw_url = (u or "").strip()
-    if not raw_url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="无效的视频地址")
-    secret = (os.environ.get("API_ACCESS_TOKEN") or os.environ.get("AUTH_SECRET") or "").encode("utf-8")
-    if secret:
-        if exp < int(time.time()):
-            raise HTTPException(status_code=403, detail="链接已过期")
-        msg = f"{raw_url}|{exp}".encode("utf-8")
-        expected_sig = _hmac.new(secret, msg, _hashlib.sha256).hexdigest()[:32]
-        if not _hmac.compare_digest(expected_sig, (sig or "").strip()):
-            raise HTTPException(status_code=403, detail="签名无效")
-
-    fwd_headers: dict[str, str] = {"User-Agent": "OpenCELST-VideoProxy/1.0"}
-    rng = request.headers.get("range")
-    if rng:
-        fwd_headers["Range"] = rng
-
-    client = _httpx.AsyncClient(follow_redirects=True, timeout=30.0)
-    try:
-        upstream_req = client.build_request("GET", raw_url, headers=fwd_headers)
-        upstream = await client.send(upstream_req, stream=True)
-    except Exception as exc:
-        await client.aclose()
-        raise HTTPException(status_code=503, detail="视频代理拉取失败") from exc
-
-    resp_headers: dict[str, str] = {
-        "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
-    }
-    for hk in ("content-type", "content-length", "content-range"):
-        hv = upstream.headers.get(hk)
-        if hv:
-            resp_headers[hk.title()] = hv
-
-    async def _stream():
-        try:
-            async for chunk in upstream.aiter_bytes(chunk_size=65536):
-                yield chunk
-        finally:
-            await upstream.aclose()
-            await client.aclose()
-
-    return StreamingResponse(
-        _stream(),
-        status_code=upstream.status_code,
-        headers=resp_headers,
-        media_type=upstream.headers.get("content-type", "video/mp4"),
-    )
-
-
 @app.get("/api/media/paper-audio/{paper_id}/{part}")
 async def proxy_real_paper_audio(paper_id: str, part: str):
     """Cached VPS audio endpoint for real papers (Part A / B / C) to avoid jsDelivr/GitHub blocks."""
@@ -2376,12 +2314,17 @@ def _repack_part_a_metadata(
             skip.add("audio/partA.mp3")
             skip.add("media/partA/audio.mp3")
         updated_manifest["partA"].pop("videoAsset", None)
-        updated_manifest["partA"].pop("videoUrl", None)
+        hosted_url = str(video_meta.get("hosted_video_url") or "").strip()
+        if hosted_url:
+            updated_manifest["partA"]["videoUrl"] = hosted_url
+        else:
+            updated_manifest["partA"].pop("videoUrl", None)
         updated_manifest["partA"]["modelAudio"] = model_audio_path
         updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
         updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
         updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
-        updated_manifest["partC"]["recordSec"] = 120
+        if isinstance(updated_manifest.get("partC"), dict):
+            updated_manifest["partC"]["recordSec"] = 120
         manifest_bytes = json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8")
         disk_files = (
             [(model_audio_path, str(video_meta["audio_path"]))]
@@ -2411,12 +2354,17 @@ def _repack_part_a_metadata(
                     continue
                 zout.writestr(item, zin.read(item.filename))
             updated_manifest["partA"].pop("videoAsset", None)
-            updated_manifest["partA"].pop("videoUrl", None)
+            hosted_url = str(video_meta.get("hosted_video_url") or "").strip()
+            if hosted_url:
+                updated_manifest["partA"]["videoUrl"] = hosted_url
+            else:
+                updated_manifest["partA"].pop("videoUrl", None)
             updated_manifest["partA"]["modelAudio"] = model_audio_path
             updated_manifest["partA"]["videoSource"] = video_meta["video_source"]
             updated_manifest["partA"]["subtitles"] = video_meta["subtitles"]
             updated_manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
-            updated_manifest["partC"]["recordSec"] = 120
+            if isinstance(updated_manifest.get("partC"), dict):
+                updated_manifest["partC"]["recordSec"] = 120
             zout.writestr(
                 "manifest.json",
                 json.dumps(updated_manifest, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -2488,16 +2436,19 @@ def _publish_generated_paper(staged_zip: Path, manifest: dict, topic: str) -> Pa
         video_url = ""
         part_a = manifest.get("partA")
         if isinstance(part_a, dict):
+            video_url = str(part_a.get("videoUrl") or "").strip()
             vs = part_a.get("videoSource")
             if isinstance(vs, dict):
-                clips = vs.get("clips")
-                if isinstance(clips, list) and clips and isinstance(clips[0], dict):
-                    poster_url = str(clips[0].get("posterUrl") or "").strip()
-                    video_url = str(clips[0].get("url") or "").strip()
-                if not poster_url:
-                    poster_url = str(vs.get("posterUrl") or "").strip()
                 if not video_url:
                     video_url = str(vs.get("url") or "").strip()
+                clips = vs.get("clips")
+                if isinstance(clips, list) and clips and isinstance(clips[0], dict):
+                    if not video_url:
+                        video_url = str(clips[0].get("url") or "").strip()
+                    if str(vs.get("provider") or "").lower() != "r2":
+                        poster_url = str(clips[0].get("posterUrl") or "").strip()
+                if not poster_url and str(vs.get("provider") or "").lower() != "r2":
+                    poster_url = str(vs.get("posterUrl") or "").strip()
         EXERCISE_CATALOG.register_paper(
             paper_id=paper_id,
             title=str(manifest.get("title") or paper_id),
@@ -2898,47 +2849,74 @@ async def _run_section_generation(
                     zip_path,
                     section=section,
                     prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
-                    on_progress=lambda frac, msg: _emit_prog(step_key, frac, msg),
+                    on_progress=lambda frac, msg: _emit_prog(step_key, frac * (0.50 if section == "part_a" else 1.0), msg),
                     is_cancelled=is_cancelled,
                 )
                 if section == "part_a":
-                    _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕")
+                    try:
+                        hosted = await part_a_video.host_part_a_video_on_r2(
+                            paper_id=paper_id,
+                            clips=(prefetched or {}).get("clips") or [],
+                            target_duration_sec=float(video_meta.get("duration_sec") or 60.0),
+                            on_progress=lambda frac, msg: _emit_prog("part_a_audio", 0.50 + frac * 0.48, msg),
+                            is_cancelled=is_cancelled,
+                            query_hint=topic,
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        raise HTTPException(status_code=503, detail=f"Part A 视频自托管失败: {exc}") from exc
+                    video_meta["video_source"] = hosted["video_source"]
+                    video_meta["hosted_video_url"] = hosted["hosted_url"]
+                    video_meta["video_source_name"] = "r2"
+                    manifest["partA"]["videoSource"] = hosted["video_source"]
+                    manifest["partA"]["videoUrl"] = hosted["hosted_url"]
+                    repacked_ok = await asyncio.to_thread(
+                        _repack_part_a_metadata,
+                        zip_path,
+                        Path(tmpdir),
+                        paper_id,
+                        video_meta,
+                        replace_audio=False,
+                    )
+                    if not repacked_ok:
+                        raise HTTPException(status_code=500, detail="写入 Part A 自托管视频元数据失败")
+                    _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕并托管 720p MP4")
                 else:
                     _emit("tts_packaging", "done", f"{_section_label_zh(section)} 配音已打包")
             elif section == "part_a":
-                _emit("part_a_audio", "running", "正在合成 Part A 朗读音频与毫秒级字幕...")
+                _emit("part_a_audio", "running", "正在合成 Part A 朗读音频并托管 720p 视频...")
                 vid_out_dir = Path(tmpdir) / "partA_audio"
+                video_meta = await part_a_video.build_part_a_audio_and_playlist(
+                    part_a_text=manifest["partA"]["text"],
+                    out_dir=vid_out_dir,
+                    prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
+                    on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac * 0.50, msg),
+                )
                 try:
-                    video_meta = await part_a_video.build_part_a_audio_and_playlist(
-                        part_a_text=manifest["partA"]["text"],
-                        out_dir=vid_out_dir,
-                        prefetched=prefetched or {"clips": [], "video_source": "gradient_fallback"},
-                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                    hosted = await part_a_video.host_part_a_video_on_r2(
+                        paper_id=paper_id,
+                        clips=(prefetched or {}).get("clips") or [],
+                        target_duration_sec=float(video_meta.get("duration_sec") or 60.0),
+                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", 0.50 + frac * 0.48, msg),
+                        is_cancelled=is_cancelled,
+                        query_hint=topic,
                     )
-                    manifest["partA"]["videoSource"] = video_meta["video_source"]
-                    manifest["partA"]["subtitles"] = video_meta["subtitles"]
-                    manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
-                    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-                        zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
-                        zout.write(video_meta["audio_path"], arcname="media/partA/audio.mp3")
+                except asyncio.CancelledError:
+                    raise
                 except Exception as exc:
-                    if not (prefetched or {}).get("clips"):
-                        raise
-                    _emit("part_a_audio", "running", f"高清素材对齐降级为纯朗读音频：{exc}")
-                    fb_audio_meta = await part_a_video.build_part_a_audio_and_playlist(
-                        part_a_text=manifest["partA"]["text"],
-                        out_dir=vid_out_dir,
-                        prefetched={"clips": [], "video_source": "gradient_fallback"},
-                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
-                    )
-                    manifest["partA"]["videoSource"] = fb_audio_meta["video_source"]
-                    manifest["partA"]["subtitles"] = fb_audio_meta["subtitles"]
-                    manifest["partA"]["recordSec"] = int(round(fb_audio_meta["duration_sec"]))
-                    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-                        zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
-                        zout.write(fb_audio_meta["audio_path"], arcname="media/partA/audio.mp3")
-                    video_meta = fb_audio_meta
-                _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕")
+                    raise HTTPException(status_code=503, detail=f"Part A 视频自托管失败: {exc}") from exc
+                video_meta["video_source"] = hosted["video_source"]
+                video_meta["hosted_video_url"] = hosted["hosted_url"]
+                video_meta["video_source_name"] = "r2"
+                manifest["partA"]["videoSource"] = hosted["video_source"]
+                manifest["partA"]["videoUrl"] = hosted["hosted_url"]
+                manifest["partA"]["subtitles"] = video_meta["subtitles"]
+                manifest["partA"]["recordSec"] = int(round(video_meta["duration_sec"]))
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                    zout.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+                    zout.write(video_meta["audio_path"], arcname="media/partA/audio.mp3")
+                _emit("part_a_audio", "done", f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕并托管 720p MP4")
             else:
                 _emit("tts_packaging", "running", f"正在合成 {_section_label_zh(section)} 考试配音...")
                 work_dir = Path(tmpdir) / "work"
@@ -3179,13 +3157,13 @@ async def _run_paper_generation(
             video_meta = None
 
             if _use_lightweight_tts():
-                _emit(current_step, "running", "正在轻量合成全卷考试配音（零 ffmpeg）...")
+                _emit(current_step, "running", "正在轻量合成全卷考试配音...")
 
                 def _on_lw_progress(frac: float, msg: str) -> None:
                     if frac < 0.72:
                         _emit_prog("tts_packaging", min(0.95, frac / 0.72), msg)
                     else:
-                        _emit_prog("part_a_audio", min(0.98, (frac - 0.72) / 0.28), msg)
+                        _emit_prog("part_a_audio", min(0.45, ((frac - 0.72) / 0.28) * 0.45), msg)
 
                 video_meta = await lightweight_tts.package_paper_lightweight(
                     manifest,
@@ -3198,10 +3176,40 @@ async def _run_paper_generation(
                 )
                 _check_cancelled()
                 _emit("tts_packaging", "done", "Part B/C 配音已打包")
+                current_step = "part_a_audio"
+                _emit(current_step, "running", "正在下载转码并上传 Part A 自托管 720p 视频...")
+                try:
+                    hosted = await part_a_video.host_part_a_video_on_r2(
+                        paper_id=paper_id,
+                        clips=(prefetched or {}).get("clips") or [],
+                        target_duration_sec=float(video_meta.get("duration_sec") or 60.0),
+                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", 0.45 + frac * 0.52, msg),
+                        is_cancelled=is_cancelled,
+                        query_hint=topic,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    raise HTTPException(status_code=503, detail=f"Part A 视频自托管失败: {exc}") from exc
+                video_meta["video_source"] = hosted["video_source"]
+                video_meta["hosted_video_url"] = hosted["hosted_url"]
+                video_meta["video_source_name"] = "r2"
+                manifest["partA"]["videoSource"] = hosted["video_source"]
+                manifest["partA"]["videoUrl"] = hosted["hosted_url"]
+                repacked_ok = await asyncio.to_thread(
+                    _repack_part_a_metadata,
+                    zip_path,
+                    Path(tmpdir),
+                    paper_id,
+                    video_meta,
+                    replace_audio=False,
+                )
+                if not repacked_ok:
+                    raise HTTPException(status_code=500, detail="写入 Part A 自托管视频元数据失败")
                 _emit(
                     "part_a_audio",
                     "done",
-                    f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
+                    f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕并托管 720p MP4（{video_meta.get('voice_engine', '')}）",
                 )
             else:
                 _emit(current_step, "running", "正在合成 Part B / Part C 考试配音...")
@@ -3259,64 +3267,51 @@ async def _run_paper_generation(
                     raise HTTPException(status_code=500, detail=f"题包校验失败: {'; '.join(v_errors)}")
                 _emit(current_step, "done", "Part B/C 配音已打包")
 
-                # Synthesize Part A audio narration & attach remote stock clip playlist (zero .mp4 stored on VPS)
+                # Synthesize Part A audio narration & transcode/upload muted 720p MP4 to R2
                 current_step = "part_a_audio"
-                _emit(current_step, "running", "正在合成 Part A 朗读音频与毫秒级字幕时间轴...")
-                repacked_ok = False
+                _emit(current_step, "running", "正在合成 Part A 朗读音频并托管 720p 视频...")
+                vid_out_dir = Path(tmpdir) / "partA_audio"
+                video_meta = await part_a_video.build_part_a_audio_and_playlist(
+                    part_a_text=manifest["partA"]["text"],
+                    out_dir=vid_out_dir,
+                    prefetched=prefetched,
+                    on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac * 0.45, msg),
+                )
+                _check_cancelled()
                 try:
-                    vid_out_dir = Path(tmpdir) / "partA_audio"
-                    video_meta = await part_a_video.build_part_a_audio_and_playlist(
-                        part_a_text=manifest["partA"]["text"],
-                        out_dir=vid_out_dir,
-                        prefetched=prefetched,
-                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", frac, msg),
+                    hosted = await part_a_video.host_part_a_video_on_r2(
+                        paper_id=paper_id,
+                        clips=(prefetched or {}).get("clips") or [],
+                        target_duration_sec=float(video_meta.get("duration_sec") or 60.0),
+                        on_progress=lambda frac, msg: _emit_prog("part_a_audio", 0.45 + frac * 0.50, msg),
+                        is_cancelled=is_cancelled,
+                        query_hint=topic,
                     )
-                    _check_cancelled()
-                    _emit_prog("part_a_audio", 0.95, "正在封装 Part A 字幕与播放列表...")
-                    repacked_ok = await asyncio.to_thread(
-                        _repack_part_a_metadata,
-                        zip_path,
-                        Path(tmpdir),
-                        paper_id,
-                        video_meta,
-                        replace_audio=True,
-                    )
-                    if repacked_ok:
-                        _emit(
-                            current_step,
-                            "done",
-                            f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕（{video_meta.get('voice_engine', '')}）",
-                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    print(f"[OpenCELST] Part A audio/playlist generation skipped: {exc}", flush=True)
-
-                _check_cancelled()
+                    raise HTTPException(status_code=503, detail=f"Part A 视频自托管失败: {exc}") from exc
+                video_meta["video_source"] = hosted["video_source"]
+                video_meta["hosted_video_url"] = hosted["hosted_url"]
+                video_meta["video_source_name"] = "r2"
+                manifest["partA"]["videoSource"] = hosted["video_source"]
+                manifest["partA"]["videoUrl"] = hosted["hosted_url"]
+                _emit_prog("part_a_audio", 0.96, "正在封装 Part A 字幕与自托管视频地址...")
+                repacked_ok = await asyncio.to_thread(
+                    _repack_part_a_metadata,
+                    zip_path,
+                    Path(tmpdir),
+                    paper_id,
+                    video_meta,
+                    replace_audio=True,
+                )
                 if not repacked_ok:
-                    fallback_meta = await asyncio.to_thread(
-                        _build_fallback_part_a_meta,
-                        zip_path,
-                        manifest["partA"]["text"],
-                        prefetched,
-                        Path(tmpdir),
-                    )
-                    if fallback_meta and await asyncio.to_thread(
-                        _repack_part_a_metadata,
-                        zip_path,
-                        Path(tmpdir),
-                        paper_id,
-                        fallback_meta,
-                        replace_audio=False,
-                    ):
-                        video_meta = fallback_meta
-                        _emit(
-                            current_step,
-                            "done",
-                            f"已保留基础配音并兜底挂载 {len(fallback_meta['video_source'].get('clips') or [])} 段视频与估算字幕",
-                        )
-                    else:
-                        _emit(current_step, "done", "Part A 独立音轨已跳过，保留标准配音")
+                    raise HTTPException(status_code=500, detail="写入 Part A 自托管视频元数据失败")
+                _emit(
+                    current_step,
+                    "done",
+                    f"已对齐 {len(video_meta.get('subtitles') or [])} 条字幕并托管 720p MP4（{video_meta.get('voice_engine', '')}）",
+                )
 
             current_step = "zip_verify"
             _emit(current_step, "running", "正在执行最终题包完整性校验...")
@@ -3485,15 +3480,22 @@ async def _generate_validated_paper_script(
             part_a_words = count_english_words(manifest["partA"]["text"])
 
         part_a_video_source: Optional[dict[str, Any]] = None
-        if section in ("full", "part_a") and prefetched:
+        if section in ("full", "part_a"):
             est_sec = max(45.0, min(75.0, part_a_words * 0.52))
-            est_subs = lightweight_tts.build_subtitles_from_boundaries(
-                str(manifest["partA"].get("text") or ""),
-                [],
-                int(round(est_sec * 1000)),
-            )
-            part_a_video_source = lightweight_tts._build_video_source_simple(est_subs, prefetched, est_sec)
+            try:
+                hosted = await part_a_video.host_part_a_video_on_r2(
+                    paper_id=paper_id,
+                    clips=(prefetched or {}).get("clips") or [],
+                    target_duration_sec=max(62.0, est_sec + 2.0),
+                    query_hint=topic,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=f"Part A 视频自托管失败: {exc}") from exc
+            part_a_video_source = hosted["video_source"]
             manifest["partA"]["videoSource"] = part_a_video_source
+            manifest["partA"]["videoUrl"] = hosted["hosted_url"]
 
         return {
             "ok": True,

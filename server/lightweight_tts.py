@@ -329,6 +329,8 @@ async def package_paper_lightweight(
     *,
     section: str = "full",
     prefetched: Optional[dict[str, Any]] = None,
+    hosted_video_source: Optional[dict[str, Any]] = None,
+    hosted_video_url: str = "",
     on_progress: Optional[Callable[[float, str], None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> dict[str, Any]:
@@ -447,11 +449,17 @@ async def package_paper_lightweight(
             part_a_boundaries,
             total_ms,
         )
-        video_source_obj = _build_video_source_simple(subtitles, prefetched, duration_sec)
+        if hosted_video_source is not None and hosted_video_url:
+            video_source_obj = hosted_video_source
+        else:
+            video_source_obj = _build_video_source_simple(subtitles, prefetched, duration_sec)
         srt_text = format_srt(subtitles)
         manifest.setdefault("partA", {})
         manifest["partA"].pop("videoAsset", None)
-        manifest["partA"].pop("videoUrl", None)
+        if hosted_video_url:
+            manifest["partA"]["videoUrl"] = hosted_video_url
+        else:
+            manifest["partA"].pop("videoUrl", None)
         manifest["partA"]["modelAudio"] = part_a_rel
         manifest["partA"]["videoSource"] = video_source_obj
         manifest["partA"]["subtitles"] = subtitles

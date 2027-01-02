@@ -1433,9 +1433,23 @@ class GeneratePaperEndToEndTests(unittest.TestCase):
                         return types.SimpleNamespace(provider="spark (spark-x2.6-4b)", parsed=val)
                 raise AssertionError("unexpected system prompt")
 
+            async def _fake_host_part_a(paper_id, clips, target_duration_sec, r2_client=None, on_progress=None, is_cancelled=None, allow_refetch=True, query_hint=""):
+                hosted_url = f"https://download.opencelst.cv/videos/part_a/{paper_id}.mp4"
+                return {
+                    "r2_key": f"videos/part_a/{paper_id}.mp4",
+                    "hosted_url": hosted_url,
+                    "video_source": part_a_video.build_r2_hosted_video_source(hosted_url, target_duration_sec, asset_id=paper_id),
+                    "duration_sec": float(target_duration_sec),
+                    "size_bytes": 123456,
+                    "width": 1280,
+                    "height": 720,
+                    "source_providers": ["coverr"],
+                }
+
             fake_part_a_video = types.SimpleNamespace(
                 prefetch_random_part_a_clips=_fake_prefetch,
                 build_part_a_audio_and_playlist=_fake_build_part_a,
+                host_part_a_video_on_r2=_fake_host_part_a,
                 _safe_float=part_a_video._safe_float,
                 split_sentences=part_a_video.split_sentences,
                 _run_subprocess_streaming_async=_fake_stream_subproc,

@@ -276,7 +276,8 @@ class VideoSourceResolver {
       return;
     }
     if (source.mode == VideoPlaybackMode.singleStream &&
-        source.provider == VideoProvider.directUrl) {
+        (source.provider == VideoProvider.directUrl ||
+            source.provider == VideoProvider.r2)) {
       final cacheKey = source.effectiveCacheKey;
       final candidates = <String>[
         if ((source.url ?? '').trim().isNotEmpty) source.url!.trim(),

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""OpenCELST Part A 音频旁白合成与无版权高清长视频直链管线（运行于洛杉矶 Linux VPS）。
+"""OpenCELST Part A 音频旁白合成与 R2 自托管静音 720p MP4 视频管线（运行于洛杉矶 Linux VPS）。
 
-零 VPS 视频存储 & 零静态图拼接设计：
-  - 绝不下载、转码、落盘或分发任何平台视频文件（.mp4 / .jpg）。
-  - 仅调用 Vimeo / Europeana（AI 生卷优先）/ Pexels / Pixabay / Coverr / Wikimedia Commons HD 视频 API 获取完整
-    横屏高清视频直链元数据，写入 manifest.json 的 partA.videoSource（mode: clip_playlist），
-    由客户端直接从原平台 CDN 流式播放，禁止静态图片拼接。
-  - VPS 仅负责轻量级 edge-tts 纯音频合成（58~62s partA.mp3，约 480 KB）
-    以及毫秒级零误差字幕时间轴规划。
+自托管视频设计（禁止外部播放链接 & 禁止播放时回源代理）：
+  - 生卷阶段调用 Vimeo / Europeana / Pexels / Pixabay / Coverr / Wikimedia Commons HD 视频 API
+    获取候选源视频直链，将 clip 下载到临时目录，裁剪/拼接到目标时长，转码为静音 720p H.264 MP4
+    （`-an -movflags +faststart`），经 `ffprobe` 校验通过后上传至 Cloudflare R2
+    `videos/part_a/<paper_id>.mp4`，通过自有 download 域名播放。
+  - manifest.json 的 `partA.videoUrl` 与 `partA.videoSource` 仅写入自有 download 域名 MP4 地址，
+    绝不写入外部视频 URL、绝不回源代理、绝不静默降级成渐变或静止图。
+  - 临时视频文件上传完成后立即清理，VPS 不永久落盘视频文件。
 """
 import asyncio
 import base64
 import datetime
+import json
 import os
 import random
 import re
@@ -54,6 +56,11 @@ PARTA_SUBTITLE_MAX_CHARS = 76
 PARTA_SUBTITLE_MIN_CHUNK_CHARS = 18
 PARTA_MIN_HD_WIDTH = 1280
 PARTA_MIN_HD_HEIGHT = 720
+PARTA_HOSTED_WIDTH = 1280
+PARTA_HOSTED_HEIGHT = 720
+PARTA_HOSTED_FPS = 25
+PARTA_MAX_SOURCE_CLIP_BYTES = 120 * 1024 * 1024
+PARTA_MIN_HOSTED_MP4_BYTES = 32 * 1024
 PARTA_WIKIMEDIA_MAX_ORIG_BYTES = 80 * 1024 * 1024
 PLAYABLE_VIDEO_KINDS = frozenset({"video", "vimeo_embed"})
 AI_PAPER_PRIMARY_PROVIDERS = ("vimeo", "europeana", "coverr")
@@ -3676,3 +3683,498 @@ async def build_part_a_video(
         "keyframes_b64": [],
     }
     return await build_part_a_audio_and_playlist(part_a_text, out_dir, prefetched)
+
+
+# ---------------------------------------------------------------------------
+# R2 self-hosted Part A muted 720p MP4 pipeline (download -> trim -> transcode -> verify -> upload)
+# ---------------------------------------------------------------------------
+
+def _get_r2_client_default() -> Any:
+    try:
+        from server import r2_storage as _r2_mod
+    except ImportError:
+        import r2_storage as _r2_mod  # type: ignore[no-redef]
+    return _r2_mod.get_r2_client()
+
+
+def is_r2_part_a_hosting_ready(r2_client: Optional[Any] = None) -> bool:
+    """Return True iff ffmpeg, ffprobe, and an HTTPS public R2 download domain are ready."""
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        return False
+    try:
+        r2 = r2_client if r2_client is not None else _get_r2_client_default()
+        return bool(r2.has_public_mirror())
+    except Exception:
+        return False
+
+
+def build_r2_hosted_video_source(
+    hosted_url: str,
+    duration_sec: float,
+    *,
+    width: int = PARTA_HOSTED_WIDTH,
+    height: int = PARTA_HOSTED_HEIGHT,
+    asset_id: str = "",
+) -> dict[str, Any]:
+    """Build manifest `partA.videoSource` pointing exclusively to our R2 download URL."""
+    url = str(hosted_url or "").strip()
+    if not url.startswith("https://"):
+        raise ValueError(f"hosted_url must be https://, got {url!r}")
+    dur = max(1.0, float(duration_sec))
+    total_ms = int(round(dur * 1000))
+    clip: dict[str, Any] = {
+        "url": url,
+        "kind": "video",
+        "startMs": 0,
+        "endMs": total_ms,
+        "provider": "r2",
+        "width": int(width),
+        "height": int(height),
+        "durationSec": round(dur, 2),
+    }
+    if asset_id:
+        clip["assetId"] = str(asset_id).strip()
+    return {
+        "provider": "r2",
+        "mode": "clip_playlist",
+        "hasAudioTrack": False,
+        "durationMs": total_ms,
+        "url": url,
+        "clips": [clip],
+    }
+
+
+async def _probe_video_streams_async(path: Path) -> dict[str, Any]:
+    """Probe duration, dimensions, codec, and stream counts via ffprobe."""
+    rc, out, _err = await _run_subprocess_async(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-of",
+            "json",
+            str(path),
+        ],
+        timeout=20.0,
+        capture_output=True,
+    )
+    if rc != 0:
+        return {
+            "duration": 0.0,
+            "width": 0,
+            "height": 0,
+            "vcodec": "",
+            "video_streams": 0,
+            "audio_streams": 0,
+        }
+    try:
+        info = json.loads(out.decode("utf-8", "replace"))
+    except Exception:
+        return {
+            "duration": 0.0,
+            "width": 0,
+            "height": 0,
+            "vcodec": "",
+            "video_streams": 0,
+            "audio_streams": 0,
+        }
+    streams = info.get("streams") or []
+    fmt = info.get("format") or {}
+    video_streams = [s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"]
+    audio_streams = [s for s in streams if isinstance(s, dict) and s.get("codec_type") == "audio"]
+    dur = _safe_float(fmt.get("duration"), 0.0)
+    w = 0
+    h = 0
+    vcodec = ""
+    if video_streams:
+        vs = video_streams[0]
+        w = _safe_int(vs.get("width"), 0)
+        h = _safe_int(vs.get("height"), 0)
+        vcodec = str(vs.get("codec_name") or "").strip().lower()
+        if dur <= 0:
+            dur = _safe_float(vs.get("duration"), 0.0)
+    return {
+        "duration": dur,
+        "width": w,
+        "height": h,
+        "vcodec": vcodec,
+        "video_streams": len(video_streams),
+        "audio_streams": len(audio_streams),
+    }
+
+
+def _candidate_download_urls(clip: Mapping[str, Any]) -> list[str]:
+    primary = str(clip.get("url") or "").strip()
+    fallback = str(clip.get("fallback_url") or clip.get("fallbackUrl") or "").strip()
+    urls: list[str] = []
+    # Prefer lighter 720p/1080p stream before 4K/2160p to stay well within VPS RAM/time budgets.
+    prim_low = primary.lower()
+    if fallback and any(tag in prim_low for tag in ("2160", "4k", "uhd")):
+        urls.extend([fallback, primary])
+    else:
+        urls.extend([primary, fallback])
+    out: list[str] = []
+    seen: set[str] = set()
+    for u in urls:
+        if not u or not u.startswith(("http://", "https://")):
+            continue
+        low = u.lower()
+        if "player.vimeo.com/" in low or _is_image_like_url(u):
+            continue
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+async def _download_clip_to_file(
+    clip: Mapping[str, Any],
+    dest: Path,
+    *,
+    timeout_sec: float = 45.0,
+    max_bytes: int = PARTA_MAX_SOURCE_CLIP_BYTES,
+) -> Optional[dict[str, Any]]:
+    if httpx is None:
+        return None
+    kind = str(clip.get("kind") or "video").strip().lower()
+    if kind != "video":
+        return None
+    cand_urls = _candidate_download_urls(clip)
+    if not cand_urls:
+        return None
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "video/*,*/*;q=0.8",
+    }
+    for url in cand_urls:
+        deadline = time.monotonic() + max(10.0, float(timeout_sec))
+        try:
+            async with httpx.AsyncClient(
+                follow_redirects=True,
+                timeout=httpx.Timeout(connect=12.0, read=25.0, write=10.0, pool=10.0),
+            ) as client:
+                async with client.stream("GET", url, headers=headers) as resp:
+                    if resp.status_code not in (200, 206):
+                        continue
+                    ctype = str(resp.headers.get("content-type") or "").strip().lower()
+                    if ctype.startswith(("text/", "application/json", "image/", "application/xml")):
+                        continue
+                    clen = _safe_int(resp.headers.get("content-length"), 0)
+                    if clen > max_bytes:
+                        continue
+                    total = 0
+                    with dest.open("wb") as fh:
+                        async for chunk in resp.aiter_bytes(chunk_size=65536):
+                            if not chunk:
+                                continue
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("clip download deadline exceeded")
+                            total += len(chunk)
+                            if total > max_bytes:
+                                raise ValueError("clip exceeds max_bytes")
+                            fh.write(chunk)
+            if total < 16 * 1024:
+                dest.unlink(missing_ok=True)
+                continue
+            probe = await _probe_video_streams_async(dest)
+            if (
+                probe["video_streams"] >= 1
+                and probe["width"] >= 320
+                and probe["height"] >= 180
+                and probe["duration"] >= 3.0
+            ):
+                return {**probe, "url": url, "size_bytes": total}
+            dest.unlink(missing_ok=True)
+        except Exception:
+            dest.unlink(missing_ok=True)
+            continue
+    return None
+
+
+async def transcode_clips_to_muted_720p_mp4(
+    clip_paths: Sequence[Path],
+    out_mp4: Path,
+    target_duration_sec: float,
+    *,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+) -> dict[str, Any]:
+    """Trim/loop/concat downloaded clips into a muted 1280x720 H.264 faststart MP4."""
+    if not clip_paths:
+        raise ValueError("clip_paths is empty")
+    if is_cancelled is not None and is_cancelled():
+        raise asyncio.CancelledError()
+    target_sec = max(10.0, min(120.0, float(target_duration_sec)))
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    probed_clips: list[tuple[Path, float]] = []
+    for cp in clip_paths:
+        info = await _probe_video_streams_async(Path(cp))
+        if info["video_streams"] < 1 or info["duration"] <= 0.5:
+            continue
+        probed_clips.append((Path(cp), float(info["duration"])))
+    if not probed_clips:
+        raise RuntimeError("没有可用的有效视频流用于转码")
+
+    vf_norm = (
+        f"scale={PARTA_HOSTED_WIDTH}:{PARTA_HOSTED_HEIGHT}:"
+        f"force_original_aspect_ratio=increase,"
+        f"crop={PARTA_HOSTED_WIDTH}:{PARTA_HOSTED_HEIGHT},"
+        f"fps={PARTA_HOSTED_FPS},setsar=1,format=yuv420p"
+    )
+    encode_args = [
+        "-an",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "24",
+        "-maxrate", "1500k",
+        "-bufsize", "3000k",
+        "-profile:v", "main",
+        "-level", "3.1",
+        "-g", "50",
+        "-keyint_min", "25",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        "-threads", "1",
+        str(out_mp4),
+    ]
+
+    if len(probed_clips) == 1:
+        single_path, single_dur = probed_clips[0]
+        cmd = ["ffmpeg", "-y", "-threads", "1"]
+        if single_dur >= target_sec:
+            if single_dur - 2.0 >= target_sec:
+                cmd.extend(["-ss", "2.0"])
+            cmd.extend(["-i", str(single_path)])
+        else:
+            cmd.extend(["-stream_loop", "-1", "-i", str(single_path)])
+        cmd.extend(["-t", f"{target_sec:.3f}", "-vf", vf_norm, *encode_args])
+    else:
+        expanded: list[tuple[Path, float]] = list(probed_clips)
+        total_avail = sum(d for _, d in expanded)
+        idx = 0
+        while total_avail < target_sec and len(expanded) < 12:
+            item = probed_clips[idx % len(probed_clips)]
+            expanded.append(item)
+            total_avail += item[1]
+            idx += 1
+        cmd = ["ffmpeg", "-y", "-threads", "1"]
+        filter_parts: list[str] = []
+        concat_inputs: list[str] = []
+        for i, (cp, _dur) in enumerate(expanded):
+            cmd.extend(["-i", str(cp)])
+            filter_parts.append(f"[{i}:v]{vf_norm}[v{i}]")
+            concat_inputs.append(f"[v{i}]")
+        filter_complex = ";".join(filter_parts) + f";{''.join(concat_inputs)}concat=n={len(expanded)}:v=1:a=0[v]"
+        cmd.extend(["-filter_complex", filter_complex, "-map", "[v]", "-t", f"{target_sec:.3f}", *encode_args])
+
+    rc, _out, err = await _run_subprocess_async(cmd, timeout=240.0, capture_output=True)
+    if is_cancelled is not None and is_cancelled():
+        out_mp4.unlink(missing_ok=True)
+        raise asyncio.CancelledError()
+    if rc != 0:
+        detail = err.decode("utf-8", "replace").strip()[-400:]
+        out_mp4.unlink(missing_ok=True)
+        raise RuntimeError(f"ffmpeg 转码失败 ({rc}): {detail}")
+
+    if not out_mp4.is_file():
+        raise RuntimeError("ffmpeg 未生成目标 MP4 文件")
+    size_bytes = out_mp4.stat().st_size
+    if size_bytes < PARTA_MIN_HOSTED_MP4_BYTES:
+        raise RuntimeError(f"转码输出 MP4 过小 ({size_bytes} bytes)")
+
+    final_probe = await _probe_video_streams_async(out_mp4)
+    if (
+        final_probe["video_streams"] < 1
+        or final_probe["audio_streams"] != 0
+        or final_probe["vcodec"] != "h264"
+        or final_probe["width"] != PARTA_HOSTED_WIDTH
+        or final_probe["height"] != PARTA_HOSTED_HEIGHT
+        or final_probe["duration"] < max(8.0, target_sec - 2.0)
+    ):
+        raise RuntimeError(f"转码输出 MP4 未通过校验: {final_probe}")
+
+    return {**final_probe, "size_bytes": size_bytes}
+
+
+async def search_topic_part_a_clips(
+    query: str,
+    *,
+    target_duration_sec: float = PARTA_TARGET_CLIP_SEC,
+    exclude_urls: Optional[set[str]] = None,
+) -> list[dict[str, Any]]:
+    """Search HD landscape video candidates matching a specific English topic query."""
+    cleaned = re.sub(r"\s+", " ", (query or "").strip()) or "nature landscape"
+    used: set[str] = set(exclude_urls or ())
+    coverr_headers_by_asset: dict[str, dict[str, str]] = {}
+    primary_raw, fallback_raw = _resolve_ai_provider_tiers()
+    providers: list[str] = []
+    for p in (*primary_raw, *fallback_raw):
+        if p not in providers:
+            providers.append(p)
+    collected: list[dict[str, Any]] = []
+    for provider in providers:
+        try:
+            cands = await _collect_provider_candidates(
+                provider,
+                cleaned,
+                used,
+                coverr_headers_by_asset,
+                min_duration=0.0,
+                max_duration=PARTA_MAX_CLIP_SEC,
+            )
+            direct_hd = [
+                c for c in cands
+                if _is_direct_video_candidate(c)
+                and (_safe_float(c.get("duration_sec"), 0.0) >= PARTA_FLOOR_MIN_CLIP_SEC
+                     or _safe_float(c.get("duration_sec"), 0.0) == 0.0)
+            ]
+            if direct_hd:
+                collected.extend(direct_hd)
+                if len(collected) >= 8:
+                    break
+        except Exception:
+            continue
+    # Wikimedia fallback if stock providers yielded too few direct clips
+    if len(collected) < 2:
+        try:
+            wiki = await _fetch_wikimedia_video_candidates(
+                cleaned,
+                used,
+                min_duration=PARTA_RELAXED_MIN_CLIP_SEC,
+                max_duration=PARTA_MAX_CLIP_SEC,
+            )
+            collected.extend(c for c in (wiki or []) if _is_direct_video_candidate(c))
+        except Exception:
+            pass
+    return collected
+
+
+async def host_part_a_video_on_r2(
+    *,
+    paper_id: str,
+    clips: Sequence[Mapping[str, Any]],
+    target_duration_sec: float,
+    r2_client: Optional[Any] = None,
+    on_progress: Optional[Callable[[float, str], None]] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+    allow_refetch: bool = True,
+    query_hint: str = "",
+) -> dict[str, Any]:
+    """Download clip(s), trim/concat to muted 720p H.264 MP4, verify with ffprobe, and upload to R2."""
+    def _check_cancel() -> None:
+        if is_cancelled is not None and is_cancelled():
+            raise asyncio.CancelledError()
+
+    def _prog(frac: float, msg: str) -> None:
+        _check_cancel()
+        if on_progress is not None:
+            on_progress(max(0.0, min(1.0, frac)), msg)
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise RuntimeError("服务器缺少 ffmpeg / ffprobe，无法转码自托管 Part A 视频")
+    r2 = r2_client if r2_client is not None else _get_r2_client_default()
+    if not r2.has_public_mirror():
+        raise RuntimeError("R2 公共视频托管域名未配置，无法自托管 Part A 视频")
+
+    safe_pid = re.sub(r"[^A-Za-z0-9._-]", "_", str(paper_id or "").strip())[:96]
+    if not safe_pid:
+        raise ValueError("paper_id 不能为空")
+    target_sec = max(10.0, min(120.0, float(target_duration_sec)))
+
+    with tempfile.TemporaryDirectory(prefix="celst-partA-r2-") as td:
+        td_path = Path(td)
+        downloaded_paths: list[Path] = []
+        downloaded_providers: set[str] = set()
+        acc_dur = 0.0
+        tried_urls: set[str] = set()
+
+        async def _try_pool(pool: Sequence[Mapping[str, Any]]) -> None:
+            nonlocal acc_dur
+            for i, clip in enumerate(pool):
+                _check_cancel()
+                if acc_dur >= target_sec or len(downloaded_paths) >= 4:
+                    break
+                u = str(clip.get("url") or "").strip()
+                if not u or u in tried_urls:
+                    continue
+                tried_urls.add(u)
+                cand_path = td_path / f"src_{len(downloaded_paths)}_{i}.mp4"
+                _prog(0.05 + min(0.35, (acc_dur / target_sec) * 0.35), "正在下载 Part A 源视频素材...")
+                info = await _download_clip_to_file(clip, cand_path)
+                if info is None:
+                    continue
+                downloaded_paths.append(cand_path)
+                downloaded_providers.add(str(clip.get("source") or clip.get("provider") or "stock"))
+                acc_dur += float(info["duration"])
+
+        await _try_pool(list(clips or []))
+
+        if allow_refetch and (not downloaded_paths):
+            for attempt in range(2):
+                _check_cancel()
+                _prog(0.15, "源视频下载失败，正在重新筛选可下载高清素材...")
+                refetch_clips: list[dict[str, Any]] = []
+                if attempt == 0 and query_hint.strip():
+                    refetch_clips = await search_topic_part_a_clips(
+                        query_hint,
+                        target_duration_sec=target_sec,
+                        exclude_urls=tried_urls,
+                    )
+                if not refetch_clips:
+                    ref = await prefetch_random_part_a_clips(target_duration_sec=target_sec)
+                    refetch_clips = list(ref.get("clips") or [])
+                await _try_pool(refetch_clips)
+                if downloaded_paths:
+                    break
+
+        if not downloaded_paths:
+            raise RuntimeError("未能下载到可用的 Part A 源视频素材")
+
+        _prog(0.45, "正在裁剪并转码为静音 720p MP4...")
+        out_mp4 = td_path / f"{safe_pid}.mp4"
+        transcoded = await transcode_clips_to_muted_720p_mp4(
+            downloaded_paths,
+            out_mp4,
+            target_sec,
+            is_cancelled=is_cancelled,
+        )
+
+        _prog(0.82, "正在上传 Part A 视频至自有 R2 存储...")
+        r2_key = f"videos/part_a/{safe_pid}.mp4"
+        upload_res = await asyncio.to_thread(
+            r2.upload_file,
+            r2_key,
+            out_mp4,
+            content_type="video/mp4",
+            cache_control="public, max-age=86400",
+        )
+        if not upload_res.get("ok"):
+            raise RuntimeError(f"R2 视频上传失败: {upload_res}")
+        hosted_url = str(upload_res.get("publicUrl") or "").strip()
+        if not hosted_url.startswith("https://"):
+            raise RuntimeError(f"R2 未返回有效 HTTPS 视频地址: {hosted_url!r}")
+
+        actual_dur = float(transcoded["duration"])
+        video_source = build_r2_hosted_video_source(
+            hosted_url,
+            actual_dur,
+            width=int(transcoded["width"]),
+            height=int(transcoded["height"]),
+            asset_id=safe_pid,
+        )
+        _prog(1.0, "Part A 自托管视频已就绪")
+        return {
+            "r2_key": r2_key,
+            "hosted_url": hosted_url,
+            "video_source": video_source,
+            "duration_sec": round(actual_dur, 2),
+            "size_bytes": int(transcoded["size_bytes"]),
+            "width": int(transcoded["width"]),
+            "height": int(transcoded["height"]),
+            "source_providers": sorted(downloaded_providers),
+        }
