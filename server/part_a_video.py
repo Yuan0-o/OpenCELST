@@ -3926,10 +3926,11 @@ async def transcode_clips_to_muted_720p_mp4(
         f"crop={PARTA_HOSTED_WIDTH}:{PARTA_HOSTED_HEIGHT},"
         f"fps={PARTA_HOSTED_FPS},setsar=1,format=yuv420p"
     )
+    preset = os.environ.get("PARTA_X264_PRESET", "ultrafast").strip() or "ultrafast"
     encode_args = [
         "-an",
         "-c:v", "libx264",
-        "-preset", "veryfast",
+        "-preset", preset,
         "-crf", "24",
         "-maxrate", "1500k",
         "-bufsize", "3000k",

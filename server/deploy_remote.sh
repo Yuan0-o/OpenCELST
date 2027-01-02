@@ -2071,7 +2071,7 @@ try:
             f"{section}: steps mismatch: got {actual_keys}, expected {expected_step_keys}"
         )
 
-        wait_sec = 300.0 if section == "full" else 180.0
+        wait_sec = 360.0 if section == "full" else 240.0
         deadline = time.monotonic() + wait_sec
         final_snap = None
         last_snap = {}
@@ -2134,6 +2134,17 @@ try:
                     assert any(n.startswith("media/partA/") for n in mp3s), f"full missing partA: {mp3s}"
                     assert any(n.startswith("media/partB/") for n in mp3s), f"full missing partB: {mp3s}"
                     assert any(n.startswith("media/partC/") for n in mp3s), f"full missing partC: {mp3s}"
+                if section in ("full", "part_a"):
+                    pa = manifest.get("partA") or {}
+                    vurl = str(pa.get("videoUrl") or "").strip()
+                    vs = pa.get("videoSource") or {}
+                    assert vurl.startswith("https://download.opencelst.cv/videos/part_a/"), f"{section}: videoUrl not R2 self-hosted: {vurl!r}"
+                    assert vs.get("provider") == "r2", f"{section}: videoSource.provider != r2: {vs!r}"
+                    vclips = vs.get("clips") or []
+                    assert vclips and all(str(c.get("url") or "").startswith("https://download.opencelst.cv/videos/part_a/") for c in vclips), f"{section}: non-R2 clip url in {vclips!r}"
+                    vreq = urllib.request.Request(vurl, method="HEAD", headers={"User-Agent": "OpenCELST-Deploy-Verify/1.0"})
+                    with urllib.request.urlopen(vreq, timeout=20.0) as vresp:
+                        assert vresp.status == 200 and "video/mp4" in vresp.headers.get("Content-Type", "").lower(), f"{section}: bad video HEAD {vresp.status} {vresp.headers.get('Content-Type')}"
         elapsed = time.monotonic() - t0
         print(f"[ai-gen verify OK] section={section} paper_id={paper_id} files={len(mp3s)} elapsed={elapsed:.1f}s", flush=True)
 finally:
